@@ -144,7 +144,41 @@ jobs:
           cache-from: type=registry,ref=${{ env.REPO }}/minutes-transcriber-rocm:buildcache
           cache-to: ${{ steps.daemon.outputs.up != 'true' && format('type=registry,ref={0}/minutes-transcriber-rocm:buildcache,mode=max', env.REPO) || '' }}
 
-      # The GPU encoder: k3s-07's Radeon through VAAPI (Dockerfile.encoder, src/encoder.ts).
+  # The GPU encoder (Dockerfile.encoder, src/encoder.ts) in a job of its own: its Debian
+  # packages are a build of their own, and sharing the images job's 90 minutes let one slow
+  # build starve the rest (and made a timeout cancel the images that had built fine).
+  encoder-image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: minutes-arc-runners
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REPO: ghcr.io/langfordogsociety
+      BUILDKITD_HOST: minutes-buildkitd.arc-runners.svc.cluster.local
+    steps:
+      - uses: actions/checkout@v5
+      - name: is the build daemon up?
+        id: daemon
+        run: |
+          if timeout 5 bash -c "exec 3<>/dev/tcp/$BUILDKITD_HOST/1234" 2>/dev/null; then
+            echo "up=true" >> "$GITHUB_OUTPUT"; echo "building on $BUILDKITD_HOST"
+          else
+            echo "up=false" >> "$GITHUB_OUTPUT"; echo "::warning::$BUILDKITD_HOST unreachable; building in dind from the registry cache"
+          fi
+      - if: steps.daemon.outputs.up == 'true'
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver: remote
+          endpoint: tcp://${{ env.BUILDKITD_HOST }}:1234
+      - if: steps.daemon.outputs.up != 'true'
+        uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: encoder image (VAAPI)
         uses: docker/build-push-action@v7
         with:
@@ -157,7 +191,7 @@ jobs:
           cache-to: ${{ steps.daemon.outputs.up != 'true' && format('type=registry,ref={0}/minutes-encoder:buildcache,mode=max', env.REPO) || '' }}
 
   release:
-    needs: [check, test, images]
+    needs: [check, test, images, encoder-image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
