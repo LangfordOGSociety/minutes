@@ -19,8 +19,14 @@ RUN npm run build
 
 FROM debian:13-slim
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg mesa-va-drivers libva-drm2 vainfo ca-certificates \
+# ffmpeg alone is ~210 packages. dpkg syncs every file to disk, which on the CI build
+# daemon's storage once took 10 s a package (the first CI build of this image ran out
+# the job's 90 minutes): the image is rebuilt from scratch on failure anyway, so skip
+# the syncs. vainfo (a debugging tool that pulls the X11 and Wayland libraries) is
+# left out; `apt-get install vainfo` in a running container if it is wanted.
+RUN echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/unsafe-io \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends -o Acquire::Languages=none ffmpeg mesa-va-drivers libva-drm2 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app

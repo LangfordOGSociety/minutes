@@ -332,6 +332,22 @@ captures).
   `part_NNN.mkv` of a finished capture once the MP4 is that old, its length
   matches the manifest's offsets and its size is within 3% of the parts'
   (a stream copy; a re-encoded stitch keeps its parts). Audited.
+- `src/encoder.ts` + `Dockerfile.encoder` (image `minutes-encoder`): the
+  GPU worker that makes the renditions on k3s-07 (Deployment
+  `minutes-encoder`, `devic.es/dri-render: 1`, render group 110). A loop
+  over `/recordings` (`scan`: manifest + stitched video, skips `audioOnly`,
+  newest first) feeding `Renditions` with `encoder: vaapi` (VBR at
+  `targetKbps x 1.43`, CPU decode/scale then `hwupload`; falls back to
+  x264 if the GPU fails). Never opens the database; clears stale
+  `*.tmp.mp4` at start; SIGTERM aborts the copy in progress. The web pod has
+  `RENDITIONS=off` (deploy/k8s/minutes.yaml). Numbers and why the CPU path
+  was moved: docs/streaming-quality.md. Debian 13 for Mesa 25 (gfx1151).
+  CI builds it in its own job (`encoder-image` in ci.yml, 60 min; release
+  needs it): the first build ran out the shared `images` job's 90 minutes
+  because dpkg's per-file syncs took ~10 s a package on the build daemon, so
+  the Dockerfile sets `force-unsafe-io` and leaves out vainfo. The
+  Deployment must be applied once (`kubectl apply -k deploy/k8s`): CI only
+  sets its image.
 - `src/speakers.ts` speaker names added by hand. `<slug>/speaker-names.json`
   maps the transcriber's label ("Speaker 4", or a Zoom name) to a name;
   APPLIED WHEN SERVING (public /media, /admin/media and the API's file
