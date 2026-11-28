@@ -3,7 +3,7 @@
  * The GPU itself can't be tested here (no VAAPI in CI); the worker's CPU encoder stands in, and renditions.test.ts covers the fallback.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -69,4 +69,26 @@ describe("encoder worker", () => {
     assert.equal(existsSync(path.join(sound, "sound.240p.mp4")), false);
     assert.equal(readFileSync(path.join(d, "manifest.json"), "utf8").includes("council.mp4"), true, "the manifest is never touched");
   });
+
+  it("the worker process stays up between passes, picks up new recordings, and stops on SIGTERM", { skip: ffmpeg }, async (t) => {
+    const root = path.join(tmpDir(t), "rec");
+    mkdirSync(root, { recursive: true });
+    const child = spawn(process.execPath, [path.resolve(".test-build/src/encoder.js")], { env: { ...process.env, RECORDINGS: root, RENDITIONS: "240", ENCODER: "x264", SCAN_S: "1" }, stdio: "ignore" });
+    t.after(() => { child.kill("SIGKILL"); });
+    let exited: number | null | undefined;
+    child.on("exit", (code) => { exited = code; });
+    // Nothing to do for a few passes: it must still be running (an unref'd timer ends the process with exit code 0 here).
+    await new Promise((r) => setTimeout(r, 3500));
+    assert.equal(exited, undefined, "the worker exited between passes");
+    // A recording that appears later is found on a later pass.
+    const d = recording(root, "later", { copies: [] });
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=2", "-c:v", "libx264", path.join(d, "later.mp4")]);
+    const until = Date.now() + 15_000;
+    while (!existsSync(path.join(d, "later.240p.mp4")) && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+    assert.equal(existsSync(path.join(d, "later.240p.mp4")), true);
+    child.kill("SIGTERM");
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(exited, 0, "SIGTERM ends it cleanly");
+  });
 });
+
