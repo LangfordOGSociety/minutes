@@ -90,7 +90,8 @@ export async function main(env = process.env): Promise<void> {
       if (made) log.info(`pass done: ${made} copy(ies) made`);
     } catch (e) { log.warn("a pass failed", e); }
     if (stopping || env.ENCODE_ONCE === "1") return;
-    await new Promise<void>((res) => { wake = res; setTimeout(res, every).unref?.(); });
+    // The timer must keep the process alive: an unref'd one lets Node exit between passes (exit 0, a crash loop under Kubernetes).
+    await new Promise<void>((res) => { wake = res; setTimeout(res, every); });
     wake = null;
     if (stopping) return;
   }
