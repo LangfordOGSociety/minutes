@@ -32,10 +32,13 @@ describe("sign-up and password reset", () => {
     assert.equal(r.status, 202);
     assert.equal(r.setCookie, null);                         // not signed in until verified
     const msg = mailer.sent.at(-1)!;
-    assert.equal(msg.to, "New@Example.com");
-    assert.match(msg.subject, /^Your minutes code: \d{6}$/);
-    assert.match(msg.text, /https:\/\/minutes\.example/);
     const code = mailer.code("New@Example.com")!;
+    assert.equal(msg.to, "New@Example.com");
+    assert.equal(msg.subject, "Your minutes code");
+    assert.equal(msg.note, "signup code");
+    assert.match(msg.text, new RegExp(`\\b${code}\\b`));
+    assert.doesNotMatch(msg.subject, /\d/);
+    assert.match(msg.text, /https:\/\/minutes\.example/);
 
     // Before verifying, signing in works but the account can't have tokens.
     const early = client();
@@ -84,16 +87,21 @@ describe("sign-up and password reset", () => {
 
   it("resets a password by emailed code, once, and signs out everywhere", async () => {
     await app.accounts.create({ email: "forgetful@example.com", role: "user", password: "old password 123" });
+    const tok = app.tokens.create(app.accounts.byEmail("forgetful@example.com")!.id, { label: "script" }).token;
     const old = client();
     await old.login("forgetful@example.com", "old password 123");
     const c = client();
     assert.equal((await c.post("/api/password/forgot", { email: "forgetful@example.com" })).status, 202);
     const code = mailer.code("forgetful@example.com")!;
-    assert.match(mailer.sent.at(-1)!.subject, /^Your minutes password reset code: \d{6}$/);
+    assert.equal(mailer.sent.at(-1)!.subject, "Your minutes password reset code");
+    assert.equal(mailer.sent.at(-1)!.note, "password reset");
+    assert.match(mailer.sent.at(-1)!.text, new RegExp(`\\b${code}\\b`));
+    assert.doesNotMatch(mailer.sent.at(-1)!.subject, /\d/);
     assert.equal((await c.post("/api/password/reset", { email: "forgetful@example.com", code, password: "short" })).status, 400);
     assert.equal((await c.post("/api/password/reset", { email: "forgetful@example.com", code, password: "new password 456" })).status, 200);
     assert.equal((await c.post("/api/password/reset", { email: "forgetful@example.com", code, password: "again password 789" })).status, 400);
     assert.equal((await old.get("/api/me")).json.user, null);
+    assert.equal((await client().req("GET", "/api/v1/me", undefined, { authorization: `Bearer ${tok}` })).status, 401);
     assert.equal((await client().login("forgetful@example.com", "old password 123")).status, 401);
     const li = await client().login("forgetful@example.com", "new password 456");
     assert.equal(li.json.user.verified, true);   // reading the mail proved the address

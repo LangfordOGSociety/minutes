@@ -11,6 +11,10 @@ import type { Audience } from "./metrics.js";
 const clean = (s: string, max: number) => s.replace(/[\u0000-\u001f\u007f"\\]/g, "").slice(0, max);
 
 export function accessLine(e: { method: string; path: string; route: string; audience: Audience; status: number; ms: number; ip: string; ua: string | undefined; now?: Date }): string {
-  const path = e.route === "/alerts/:token/stop" ? e.route : clean(e.path.split("?")[0], 200);
+  const raw = e.path.split("?")[0];
+  // A path segment after /api/alerts is the unsubscribe token. The metrics route stays /api/alerts.
+  const path = e.route === "/alerts/:token/stop" ? e.route
+    : e.route === "/api/alerts" && raw.split("/").length > 3 ? "/api/alerts/:token"
+    : clean(raw, 200);
   return `ts=${(e.now ?? new Date()).toISOString()} level=info component=access method=${e.method} path="${path}" route="${e.route}" audience=${e.audience} status=${e.status} ms=${Math.round(e.ms)} ip=${clean(e.ip, 64) || "-"} ua="${e.ua ? clean(e.ua, 200) : "-"}"\n`;
 }

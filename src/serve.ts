@@ -470,8 +470,8 @@ export function createApp(o: ServeOpts, entry: string): App {
   pruneTimer.unref();
   log.info(mailer ? `mail from ${mailer.from}: sign-up and password reset are on` : "no SMTP_URL: sign-up and password reset are off");
   /** Send without failing the request; mail problems go to the log. */
-  const mail = (to: string, subject: string, text: string) =>
-    mailer!.send({ to, subject, text: text + `\n\n-- \nminutes${site ? " · " + site : ""}\nAn automatic message; replies aren't read.\n` })
+  const mail = (to: string, subject: string, text: string, note?: string) =>
+    mailer!.send({ to, subject, text: text + `\n\n-- \nminutes${site ? " · " + site : ""}\nAn automatic message; replies aren't read.\n`, note })
       .catch((e) => log.error("sending mail failed", e));
   if (!accounts.count("admin")) {
     log.warn("no admin account yet: run `minutes user add --admin <email>` on the server to create one");
@@ -1361,9 +1361,13 @@ export function createApp(o: ServeOpts, entry: string): App {
           const w = codeFailsByIp.blockedFor(ip);
           return w > 0 ? send(res, 429, { error: `too many wrong codes; try again in ${Math.ceil(w / 60_000)} min` }, { "Retry-After": String(Math.ceil(w / 1000)) }) : null;
         };
-        const sendVerify = (u: User) => mail(u.email, `Your minutes code: ${accounts.issueCode(u.id, "verify")}`,
-          `Enter this code to confirm your email for minutes${site ? " (" + site + ")" : ""}. It works for 24 hours.\n\n` +
-          "If you didn't sign up, ignore this message: the account is deleted unless it's confirmed within 7 days.");
+        const sendVerify = (u: User) => {
+          const code = accounts.issueCode(u.id, "verify");
+          return mail(u.email, "Your minutes code",
+            `Enter this code to confirm your email for minutes${site ? " (" + site + ")" : ""}. It works for 24 hours.\n\n${code}\n\n` +
+            "If you didn't sign up, ignore this message: the account is deleted unless it's confirmed within 7 days.",
+            "signup code");
+        };
 
         if (parts[1] === "signup" && parts.length === 2) {
           const w = signupsByIp.blockedFor(ip);
@@ -1433,9 +1437,11 @@ export function createApp(o: ServeOpts, entry: string): App {
           const u = accounts.byEmail(email);
           if (u && !u.disabledAt && mailsByAccount.blockedFor(u.email.toLowerCase()) === 0) {
             mailsByAccount.fail(u.email.toLowerCase());
-            void mail(u.email, `Your minutes password reset code: ${accounts.issueCode(u.id, "reset")}`,
-              "Enter this code to choose a new password for minutes. It works for 15 minutes, once.\n\n" +
-              "If you didn't ask for this, ignore this message: your password hasn't changed.");
+            const code = accounts.issueCode(u.id, "reset");
+            void mail(u.email, "Your minutes password reset code",
+              `Enter this code to choose a new password for minutes. It works for 15 minutes, once.\n\n${code}\n\n` +
+              "If you didn't ask for this, ignore this message: your password hasn't changed.",
+              "password reset");
           }
           return send(res, 202, { ok: true });
         }
