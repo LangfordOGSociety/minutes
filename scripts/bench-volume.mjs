@@ -15,7 +15,8 @@ import path from "node:path";
 
 const dist = process.env.DIST ? `file://${process.env.DIST}/` : new URL("../dist/", import.meta.url).href;
 const { listRecordings } = await import(dist + "recordings.js");
-const { Scanner, scan } = await import(dist + "encoder.js");
+const encoder = await import(dist + "encoder.js");
+const { Scanner, scan } = encoder;   // Scanner is missing from an older build: then only the old scan is timed
 const dir = path.resolve(process.argv[2] ?? ".");
 const N = Number(process.argv[3] ?? 1000);
 const root = path.join(dir, `.bench-${process.pid}`);
@@ -42,8 +43,7 @@ try {
   t0 = performance.now(); for (const s of readdirSync(root)) statSync(path.join(root, s)); console.log(`one stat per folder:                       ${ms(t0)}`);
   t0 = performance.now(); const todo = scan(root); console.log(`encoder scan() cold:                       ${ms(t0)}  (${todo.length} folders)`);
   console.log(`encoder scan, no memory (the old worker):  ${best(() => scan(root))}`);
-  const sc = new Scanner(); sc.scan(root);
-  console.log(`encoder Scanner, quiet volume (now):       ${best(() => sc.scan(root))}`);
+  if (Scanner) { const sc = new Scanner(); sc.scan(root); console.log(`encoder Scanner, quiet volume (now):       ${best(() => sc.scan(root))}`); }
 } finally {
   const t0 = performance.now();
   rmSync(root, { recursive: true, force: true });

@@ -280,6 +280,9 @@ captures).
   overrides the per-token one. Token buckets paced through a Transform in
   `serveFile`, so Range works and usage counts what was written; /media
   (playback) is never throttled.
+- `src/background.ts` (`startBackground`) the server's periodic passes, out of serve.ts: search index slices, transcript history + operator messages, posters, copies (when RENDITIONS is on), KEEP_PARTS_DAYS and KEEP_FAILED_DAYS (`parts.ts pruneAttempts`: failed attempt folders with no video, under 1 MB or a good sibling attempt), YouTube sound deletion. All read `recordings()`, `stop()` on close.
+- Search visibility (migration 19): `transcript_index.listed/body/source/start_at`, set by `Search.setListing` from the public model (only changes written), read by `Search.searchListed`. The snapshot's `e.m` has no `link`.
+- GPU order: the transcriber touches `<recordings>/.transcriber-busy` while a final transcript runs; the encoder (`transcriberBusy`) skips recordings older than 36 h meanwhile.
 - `src/search.ts` public transcript search (migration 11: FTS5
   `transcript_search` of ~30 s passages cut at speaker changes, porter +
   unicode61, plus `transcript_index` of each file's size/mtime so changed

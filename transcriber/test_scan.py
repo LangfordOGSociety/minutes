@@ -32,6 +32,9 @@ def recording(slug, age_s=0, output=True, status=None, outcome="ended"):
 class Scan(unittest.TestCase):
     def setUp(self):
         for p in Path(ROOT).iterdir():
+            if not p.is_dir():
+                p.unlink()
+                continue
             for f in p.iterdir():
                 f.unlink()
             p.rmdir()
@@ -89,6 +92,26 @@ class Scan(unittest.TestCase):
         (d / "manifest.json").write_text(json.dumps(m))
         recording("other", outcome="pending")
         self.assertEqual([p.name for p in transcribe.live_candidates()], ["now"])
+
+
+class Busy(unittest.TestCase):
+    def test_a_running_transcript_marks_the_gpu_busy_and_finishing_clears_it(self):
+        d = recording("tonight")
+        transcribe.BUSY.unlink(missing_ok=True)
+        transcribe.set_status(d, status="running", stage="transcribing", progress=5)
+        self.assertEqual(json.loads(transcribe.BUSY.read_text())["slug"], "tonight")
+        # Another recording finishing does not clear the mark of the one still running.
+        other = recording("other")
+        transcribe.set_status(other, status="done")
+        self.assertTrue(transcribe.BUSY.exists())
+        transcribe.set_status(d, status="done")
+        self.assertFalse(transcribe.BUSY.exists())
+        # Failing clears it too; a queued status (waiting for a capture) is not busy.
+        transcribe.set_status(d, status="running")
+        transcribe.set_status(d, status="failed", error="x")
+        self.assertFalse(transcribe.BUSY.exists())
+        transcribe.set_status(d, status="queued", stage="waiting for live captures")
+        self.assertFalse(transcribe.BUSY.exists())
 
 
 if __name__ == "__main__":

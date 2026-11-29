@@ -7,7 +7,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { Scanner, clearStale, heightsFromEnv, main, scan } from "../src/encoder.js";
+import { Renditions } from "../src/renditions.js";
+import { Scanner, clearStale, heightsFromEnv, main, scan, transcriberBusy } from "../src/encoder.js";
 import { need, tmpDir } from "./helpers.js";
 
 const ffmpeg = need("ffmpeg");
@@ -111,6 +112,38 @@ describe("encoder worker", () => {
     recording(root, "c", { age: 0 });
     rmSync(path.join(root, "b"), { recursive: true });
     assert.deepEqual(sc.scan(root).map((x) => x.slug), ["c", "a"]);
+  });
+
+  it("the transcriber's busy mark counts for ten minutes", (t) => {
+    const root = path.join(tmpDir(t), "rec");
+    mkdirSync(root, { recursive: true });
+    assert.equal(transcriberBusy(root), false, "no mark: not busy");
+    const mark = path.join(root, ".transcriber-busy");
+    writeFileSync(mark, "{}");
+    assert.equal(transcriberBusy(root), true);
+    const old = (Date.now() - 11 * 60_000) / 1000;
+    utimesSync(mark, old, old);
+    assert.equal(transcriberBusy(root), false, "a mark nobody has touched for 11 minutes is a crash, not work");
+  });
+
+  it("while the transcriber is busy the worker encodes a recent recording and leaves an old one for later", { skip: ffmpeg }, async (t) => {
+    const root = path.join(tmpDir(t), "rec");
+    const mk = (slug: string) => {
+      const d = recording(root, slug);
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=2", "-c:v", "libx264", path.join(d, `${slug}.mp4`)]);
+      return d;
+    };
+    const fresh = mk("fresh"), old = mk("old");
+    const r = new Renditions([240], { encoder: "x264" });
+    const tasks = scan(root).map((x) => ({ ...x, videoMtime: x.slug === "old" ? Date.now() - 5 * 86_400_000 : Date.now() }));
+    // The same rule the worker applies: busy transcriber, and the recording older than 36 hours: wait.
+    const made = await r.run(tasks, (task) => task?.slug === "old");
+    assert.equal(made, 1);
+    assert.equal(existsSync(path.join(fresh, "fresh.240p.mp4")), true);
+    assert.equal(existsSync(path.join(old, "old.240p.mp4")), false, "waits");
+    const next = scan(root);   // the worker looks again each pass: the fresh recording now has its copy
+    assert.equal(await r.run(next), 1, "and the old one is encoded once the transcriber is quiet");
+    assert.equal(existsSync(path.join(old, "old.240p.mp4")), true);
   });
 });
 

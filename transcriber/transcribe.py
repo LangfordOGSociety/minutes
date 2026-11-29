@@ -134,10 +134,23 @@ def read_json(path: Path):
         return None
 
 
+# While a final transcript is being made the transcriber touches this file (every status update does), and the encoder on the same
+# GPU waits for older recordings until it has been quiet for a while: transcripts come first, copies fill the gaps. The
+# encoder reads it with src/encoder.ts transcriberBusy(); a stale file (a crash) stops counting after ten minutes.
+BUSY = ROOT / ".transcriber-busy"
+
+
 def set_status(d: Path, **fields) -> dict:
     st = read_json(d / STATUS) or {}
     st.update(fields, updated=now())
     write_atomic(d / STATUS, json.dumps(st, indent=1))
+    try:
+        if st.get("status") == "running":
+            write_atomic(BUSY, json.dumps({"slug": d.name, "at": now()}))
+        elif st.get("status") in ("done", "failed", "queued") and (read_json(BUSY) or {}).get("slug") == d.name:
+            BUSY.unlink(missing_ok=True)
+    except OSError:
+        pass  # a hint for another worker: never a reason to fail a transcript
     return st
 
 
@@ -781,6 +794,7 @@ def main() -> int:
         transcribe(d)
         return 0 if (read_json(d / STATUS) or {}).get("status") == "done" else 1
 
+    BUSY.unlink(missing_ok=True)  # a leftover from a stopped run
     # On startup, give failed and interrupted jobs another go.
     for d in ROOT.iterdir():
         st = read_json(d / STATUS) if d.is_dir() else None

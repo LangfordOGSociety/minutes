@@ -121,19 +121,18 @@ import { OVER_AFTER_MS, PUBLIC_KINDS, collapseDocFlaps, filterMeetings, publicCh
 import type { Recording } from "./recordings.js";
 import { zonedTime } from "./feeds/time.js";
 import { platformFor } from "./platforms/registry.js";
-import { deleteAudio, pruneParts } from "./parts.js";
-import { Renditions } from "./renditions.js";
+import { startBackground } from "./background.js";
 import { FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search } from "./search.js";
-import { NAMES_FILE, NamesError, applyNames, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
+import { NamesError, applyNames, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
-import { Thumbs, latestFrame } from "./thumbs.js";
+import { latestFrame } from "./thumbs.js";
 import { SEARCH_PAGE } from "./pages/search.js";
 import { SLUG_RE, logger, notify, setOperatorSink } from "./util.js";
 
@@ -163,6 +162,8 @@ export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
   renditions?: number[] | false;
   /** How many days to keep the sound of a YouTube meeting after its transcript is done, for transcribing again (default 0: delete at once; parts.ts). */
   keepAudioDays?: number;
+  /** Remove a failed capture attempt's folder this many days after it, when it recorded nothing worth keeping or a later attempt succeeded (parts.ts). Unset = keep. */
+  keepFailedDays?: number;
   /** Delete a recording's raw capture parts once its MP4 is verified and this many days old (parts.ts). Unset = keep them. */
   keepPartsDays?: number;
   /** How long the recordings list and the public model are kept before being rebuilt, in ms (default 5000; 0 = rebuild every time,
@@ -531,36 +532,10 @@ export function createApp(o: ServeOpts, entry: string): App {
     return { list, bySlug: new Map(list.map((r) => [r.slug, r])) };
   });
   const publicRecordings = () => publicRecs().list;
+  let listedFor: ReturnType<typeof publicSite> | null = null;   // the public model the search index's listing was last brought in step with
   let sitemapKept: { site: ReturnType<typeof publicSite>; base: string; xml: string } | null = null;
 
-  /** Bring the transcript search index in step with the files on disk (cheap when nothing changed). */
-  let searchSyncedAt = 0, closed = false;
-  let searchBusy = false;
-  const syncSearch = (force = false) => {
-    if (closed || searchBusy || (!force && Date.now() - searchSyncedAt < 30_000)) return;
-    searchSyncedAt = Date.now();
-    searchBusy = true;
-    let items: Parameters<Search["sync"]>[0];
-    let indexed = 0, removed = 0;
-    try {
-      items = sched.list().map((j) => ({ recSlug: j.slug, meetingId: j.meetingRef, file: path.join(o.out, j.slug, `${j.slug}.transcript.json`), namesFile: path.join(o.out, j.slug, NAMES_FILE) }))
-        .filter((i) => existsSync(i.file));
-    } catch (e) { searchBusy = false; log.warn("indexing transcripts for search failed", e); return; }
-    // In slices of about 40 ms with the event loop free in between, so a first pass over thousands of transcripts
-    // doesn't stall the site (video included) while it runs.
-    const slice = () => {
-      try {
-        if (closed) { searchBusy = false; return; }
-        const r = search.sync(items, new Date(), 40);
-        indexed += r.indexed; removed += r.removed;
-        if (r.more) { setImmediate(slice); return; }
-        searchBusy = false;
-        if (indexed || removed) log.info(`transcript search: indexed ${indexed}, dropped ${removed}`);
-        void processAlerts();
-      } catch (e) { searchBusy = false; log.warn("indexing transcripts for search failed", e); }
-    };
-    slice();
-  };
+  let closed = false;   // set by close(); the alert pass checks it
   /** Email people whose alerts match meetings that got transcripts (alerts.ts). Needs mail; harmless without. */
   let alertsBusy = false;
   const processAlerts = async (): Promise<number> => {
@@ -596,95 +571,11 @@ export function createApp(o: ServeOpts, entry: string): App {
       text: `${text}\n\n-- \nminutes${site ? " · " + site : ""}${opts.priority === "high" || opts.priority === "urgent" ? "\nThis one needs a look." : ""}\n` }));
     log.info(`operator messages are also emailed to ${o.operatorEmail}`);
   }
-  /** Put transcription start, finish and failure in the meetings' history, at the times the transcriber wrote. */
-  const transcriptsSeen = new Map<string, string>();
-  const recordTranscripts = () => {
-    if (closed) return;
-    try {
-      const seen = transcriptsSeen;
-      const when = (s: string | null | undefined) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
-      for (const r of recordings()) {
-        const t = r.transcript;
-        const sig = t ? `${t.status}|${t.started}|${t.finished}|${t.updated}` : "";
-        if (seen.get(r.slug) === sig) continue;   // nothing new since the last pass
-        const job = t ? sched.jobBySlug(r.slug) : undefined;
-        const m = t && job ? sched.meetings.get(job.meetingRef) : undefined;
-        if (!t || !m) continue;
-        seen.set(r.slug, sig);
-        const started = when(t.started);
-        if (started) sync.transcriptEvent(m, `${r.slug}:started:${t.started}`, "transcript_started", started, { recording: r.slug }, "transcription started");
-        if (t.status === "done" && when(t.finished)) sync.transcriptEvent(m, `${r.slug}:done:${t.finished}`, "transcript_done", when(t.finished)!, { recording: r.slug }, "transcript ready");
-        if (t.status === "failed") sync.transcriptEvent(m, `${r.slug}:failed:${t.started ?? ""}`, "transcript_failed", when(t.updated) ?? new Date(), { recording: r.slug }, "transcription failed");
-      }
-    } catch (e) { log.warn("recording transcription history failed", e); }
-  };
-  const opsTranscripts = () => {
-    recordTranscripts();
-    if (closed || (!o.session.notifyUrl && !emailOperator)) return;
-    try { ops.transcripts(recordings()); } catch (e) { log.warn("checking transcripts for the operator failed", e); }
-  };
-  const searchTimer = setInterval(() => { syncSearch(true); opsTranscripts(); }, 120_000);
-  searchTimer.unref();
-  setImmediate(() => { syncSearch(true); opsTranscripts(); });
-
-  /** Poster images: a frame of each recording's video, made one at a time in the background. */
-  const thumbs = new Thumbs();
-  const syncThumbs = (): Promise<number> => {
-    const todo = recordings().filter((r) => r.video && !r.audioOnly && !r.files.thumb)
-      .map((r) => ({ slug: r.slug, video: path.join(o.out, r.slug, r.video!), dest: path.join(o.out, r.slug, `${r.slug}.jpg`), duration: r.duration }));
-    return todo.length ? thumbs.run(todo).catch((e) => { log.warn("making posters failed", e); return 0; }) : Promise.resolve(0);
-  };
-  const thumbTimer = setInterval(() => { if (o.thumbnails !== false) void syncThumbs(); }, 120_000);
-  thumbTimer.unref();
-  if (o.thumbnails !== false) setImmediate(() => void syncThumbs());
-
-  /** Smaller copies for slow connections, one at a time and never while a capture runs or is about to (renditions.ts). */
-  const renditions = new Renditions(o.renditions === false ? [] : o.renditions);
-  const captureBusy = () => {
-    const now = Date.now();
-    return sched.list().some((j) => j.status === "running" || j.status === "stopping" || j.status === "queued" ||
-      (j.status === "scheduled" && Date.parse(j.start) - now < 30 * 60_000));
-  };
-  const syncRenditions = (): Promise<number> => {
-    if (o.renditions === false || closed || captureBusy()) return Promise.resolve(0);
-    const todo = recordings().filter((r) => r.video && r.public && !r.audioOnly)
-      .map((r) => ({ slug: r.slug, video: r.video!, dir: path.join(o.out, r.slug), duration: r.duration, have: r.renditions.map((x) => x.height) }));
-    return renditions.run(todo, () => closed || captureBusy()).then((n) => { if (n) epoch++; return n; }, (e) => { log.warn("making smaller copies failed", e); return 0; });
-  };
-  const renditionTimer = setInterval(() => void syncRenditions(), 5 * 60_000);
-  renditionTimer.unref();
-  if (o.renditions !== false) setTimeout(() => void syncRenditions(), 30_000).unref();
-
-  /** Raw parts of finished, verified recordings, when KEEP_PARTS_DAYS says to (parts.ts). One pass at a time, an hour apart. */
-  let pruning = false;
-  const syncParts = async () => {
-    if (!o.keepPartsDays || closed || pruning) return;
-    pruning = true;
-    try {
-      const gone = await pruneParts({ out: o.out, days: o.keepPartsDays, isBusy: (slug) => sched.activeSlugs().has(slug) || sched.jobBySlug(slug)?.status !== "done" });
-      if (gone.length) audit.record({ id: null, label: "system", ip: null }, "recording.parts.prune", { type: "recording", id: "", label: `${gone.length} recording(s)` }, null,
-        { recordings: gone.map(([s, b]) => `${s} (${Math.round(b / 1e6)} MB)`).join(", ").slice(0, 500) });
-    } catch (e) { log.warn("removing raw parts failed", e); }
-    finally { pruning = false; }
-  };
-  const partsTimer = setInterval(() => void syncParts(), 3_600_000);
-  partsTimer.unref();
-  if (o.keepPartsDays) setTimeout(() => void syncParts(), 120_000).unref();
-
-  /** The sound of YouTube meetings, once their transcripts are done (parts.ts deleteAudio): nothing of YouTube's video is kept. */
-  const syncAudio = () => {
-    if (closed) return;
-    try {
-      for (const r of recordings()) {
-        if (!r.audioOnly || r.audioGone || r.active || r.transcript?.status !== "done" || sched.activeSlugs().has(r.slug)) continue;
-        const freed = deleteAudio({ out: o.out, slug: r.slug, days: o.keepAudioDays ?? 0 });
-        if (freed !== null) epoch++;
-      }
-    } catch (e) { log.warn("deleting the sound of finished transcripts failed", e); }
-  };
-  const audioTimer = setInterval(syncAudio, 5 * 60_000);
-  audioTimer.unref();
-  setTimeout(syncAudio, 60_000).unref();
+  // The periodic passes (search index, transcript history, posters, copies, parts, failed attempts, sound): src/background.ts.
+  const bg = startBackground({ out: o.out, thumbnails: o.thumbnails, renditions: o.renditions, keepPartsDays: o.keepPartsDays, keepFailedDays: o.keepFailedDays,
+    keepAudioDays: o.keepAudioDays, notifyOperator: !!o.session.notifyUrl || emailOperator },
+  { sched, sync, search, ops, audit, recordings, invalidate: () => { epoch++; }, indexed: () => void processAlerts() });
+  const { syncSearch, syncThumbs, checkTranscripts: opsTranscripts } = bg;
 
   /** The feed a meeting came from, by its name: what the public pages call its municipality. */
   const sourceOf = (m: Meeting): string | null => (m.feedId ? feeds.get(m.feedId)?.name ?? null : null);
@@ -702,14 +593,17 @@ export function createApp(o: ServeOpts, entry: string): App {
       // Gone from its feed before it happened: nothing to show (a recording keeps it).
       if (m.removedAt && !rec?.video && Date.parse(m.start) > now - OVER_AFTER_MS) continue;
       const f = m.feedId ? feedBy.get(m.feedId) : undefined;
-      const e = { m, p: toPublicMeeting(m, jobs, rec, now, copies.get(m.id), f?.name ?? null, f?.color ?? null), rec, jobs };
+      const p = toPublicMeeting(m, jobs, rec, now, copies.get(m.id), f?.name ?? null, f?.color ?? null);   // the only place the secret link is read: for the join and embed it yields
+      // What the snapshot keeps of the meeting has no link (or the feed's own id): nothing later in a request can leak it by being handed `e.m`.
+      const e = { m: { ...m, link: "", externalId: undefined, lastSeenAt: undefined } as Meeting, p, rec, jobs };
       entries.push(e);
       bySlug.set(m.slug, e);
       for (const j of jobs) if (!byJobSlug.has(j.slug)) byJobSlug.set(j.slug, e);
     }
     // A shared link may carry a capture's folder name (slug-2, or an old recording link).
     const find = (slug: string) => bySlug.get(slug) ?? byJobSlug.get(slug);
-    return { entries, find, now };
+    const byId = new Map(entries.map((e) => [e.m.id, e]));
+    return { entries, find, byId, now };
   });
 
   const server = http.createServer({ maxHeaderSize: 16 * 1024, requestTimeout: 30_000, headersTimeout: 15_000 }, async (req, res) => {
@@ -928,12 +822,14 @@ export function createApp(o: ServeOpts, entry: string): App {
         const from = day(sp.get("from")), to = day(sp.get("to"), 1), body = sp.get("body")?.slice(0, 100).toLowerCase(), source = sp.get("source")?.slice(0, 100).toLowerCase();
         syncSearch();
         const site = publicSite();
-        const eligible = site.entries.filter((e) => e.rec?.public && e.rec.files.transcript
-          && (!body || (e.m.body ?? "").toLowerCase() === body) && (!source || (e.p.source ?? "").toLowerCase() === source) && (!from || Date.parse(e.m.start) >= from.getTime()) && (!to || Date.parse(e.m.start) < to.getTime()));
-        const byId = new Map(eligible.map((e) => [e.m.id, e]));
-        const r = search.search(q, { meetingIds: [...byId.keys()], limit: int(sp.get("limit"), 20, 1, 50), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) });
+        // Who may be found is kept on the index rows (migration 19), refreshed whenever the public model was rebuilt: a hide shows at the next search.
+        if (listedFor !== site) {
+          search.setListing(site.entries.filter((e) => e.rec?.public && e.rec.files.transcript).map((e) => ({ recSlug: e.rec!.slug, meetingId: e.m.id, body: e.m.body ?? null, source: e.p.source, start: e.m.start })));
+          listedFor = site;
+        }
+        const r = search.searchListed(q, { body, source, from: from?.toISOString(), to: to?.toISOString(), limit: int(sp.get("limit"), 20, 1, 50), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) });
         return send(res, 200, { query: q, terms: r.terms, total: r.total, hits: r.hits.flatMap((h) => {
-          const e = byId.get(h.meetingId);
+          const e = site.byId.get(h.meetingId);
           return e ? [{ meeting: { id: e.p.id, title: e.p.title, body: e.p.body, source: e.p.source, sourceColor: e.p.sourceColor, start: e.p.start }, t: Math.floor(h.start), speaker: h.speaker || null, parts: h.parts,
             url: `/m/${encodeURIComponent(e.p.id)}?t=${Math.floor(h.start)}` }] : [];
         }) });
@@ -1647,13 +1543,9 @@ export function createApp(o: ServeOpts, entry: string): App {
       server.close();
       server.closeAllConnections();
       clearInterval(pruneTimer);
+      bg.stop();
       closed = true;
       if (emailOperator) setOperatorSink(null);
-      clearInterval(searchTimer);
-      clearInterval(thumbTimer);
-      clearInterval(renditionTimer);
-      clearInterval(partsTimer);
-      clearInterval(audioTimer);
       keeper.stop();
       backups?.stop();
       poller.stop();

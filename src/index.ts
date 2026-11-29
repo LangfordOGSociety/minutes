@@ -347,6 +347,7 @@ if (process.argv[2] === "serve") {
     renditions: renditionsEnv(env.RENDITIONS),
     contactUrl: contactEnv(env.CONTACT_URL),
     keepPartsDays: keepPartsEnv(env.KEEP_PARTS_DAYS),
+    keepFailedDays: keepPartsEnv(env.KEEP_FAILED_DAYS),
     keepAudioDays: keepAudioEnv(env.KEEP_AUDIO_DAYS),
     out: v.out!, auth: v.auth ?? null, defaultName: v.name!,
     leadMs: n("lead-min", v["lead-min"]) * 60_000, noShowMs: n("no-show-min", v["no-show-min"]) * 60_000,

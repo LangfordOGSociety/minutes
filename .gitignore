@@ -1,6 +1,8 @@
 node_modules/
 dist/
 recordings/
+# The local dev stack's data folder (CAPTURE_OUT=./data): database, recordings, saved logins.
+data/
 *.tmp
 *.log
 .DS_Store

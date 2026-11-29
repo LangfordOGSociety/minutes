@@ -78,6 +78,55 @@ const HI = "\u0002", LO = "\u0003";
 export class Search {
   constructor(private db: DB) {}
 
+  /** What the index rows last said about who may find them (recording slug -> "meeting|body|source|start"), so only a change is written. */
+  private listing = new Map<string, string>();
+  private listingLoaded = false;
+
+  /**
+   * Record which recordings a search may show: exactly `rows` (public meeting, public recording, transcript there), with what a search filters by.
+   * Called with the public model each time it is rebuilt; writes only the rows that changed, so a hide or an edit shows at the next search and a
+   * quiet site writes nothing.
+   */
+  setListing(rows: { recSlug: string; meetingId: string; body: string | null; source: string | null; start: string }[]): void {
+    if (!this.listingLoaded) {
+      for (const r of this.db.prepare("SELECT rec_slug, meeting_id, body, source, start_at FROM transcript_index WHERE listed = 1").all() as { rec_slug: string; meeting_id: string; body: string | null; source: string | null; start_at: string | null }[]) {
+        this.listing.set(r.rec_slug, `${r.meeting_id}|${r.body ?? ""}|${r.source ?? ""}|${r.start_at ?? ""}`);
+      }
+      this.listingLoaded = true;
+    }
+    const now = new Map(rows.map((r) => [r.recSlug, r]));
+    tx(this.db, () => {
+      const on = this.db.prepare("UPDATE transcript_index SET listed = 1, meeting_id = ?, body = ?, source = ?, start_at = ? WHERE rec_slug = ?");
+      const off = this.db.prepare("UPDATE transcript_index SET listed = 0 WHERE rec_slug = ?");
+      for (const [slug, r] of now) {
+        const key = `${r.meetingId}|${r.body ?? ""}|${r.source ?? ""}|${r.start}`;
+        if (this.listing.get(slug) === key) continue;
+        // Not recorded as listed unless the row is there (a transcript still being indexed is listed once it is).
+        if (Number(on.run(r.meetingId, r.body, r.source, r.start, slug).changes) > 0) this.listing.set(slug, key); else this.listing.delete(slug);
+      }
+      for (const slug of [...this.listing.keys()]) if (!now.has(slug)) { off.run(slug); this.listing.delete(slug); }
+    });
+  }
+
+  /** Passages matching `q` in the listed recordings (setListing), best first, narrowed by municipality, body and day. */
+  searchListed(q: string, o: { body?: string; source?: string; from?: string; to?: string; limit?: number; offset?: number }): { total: number; hits: Hit[]; terms: string[] } {
+    const parsed = parseQuery(q);
+    if (!parsed) return { total: 0, hits: [], terms: [] };
+    const limit = Math.min(Math.max(Math.floor(o.limit ?? 20), 1), 100), offset = Math.max(Math.floor(o.offset ?? 0), 0);
+    const conds = ["transcript_search MATCH ?", "i.listed = 1"], args: (string | number)[] = [parsed.match];
+    if (o.body) { conds.push("lower(i.body) = ?"); args.push(o.body.toLowerCase()); }
+    if (o.source) { conds.push("lower(i.source) = ?"); args.push(o.source.toLowerCase()); }
+    if (o.from) { conds.push("i.start_at >= ?"); args.push(o.from); }
+    if (o.to) { conds.push("i.start_at < ?"); args.push(o.to); }
+    const from = "FROM transcript_search JOIN transcript_index i ON i.rec_slug = transcript_search.rec_slug", where = conds.join(" AND ");
+    const total = Number((this.db.prepare(`SELECT count(*) AS n ${from} WHERE ${where}`).get(...args) as { n: number }).n);
+    const rows = this.db.prepare(`SELECT transcript_search.meeting_id AS meeting_id, transcript_search.rec_slug AS rec_slug, transcript_search.start AS start, transcript_search.speaker AS speaker,
+        snippet(transcript_search, 0, '${HI}', '${LO}', '…', 24) AS snip ${from} WHERE ${where}
+        ORDER BY bm25(transcript_search, 1.0, 0.5), transcript_search.meeting_id, CAST(transcript_search.start AS REAL) LIMIT ? OFFSET ?`)
+      .all(...args, limit, offset) as { meeting_id: string; rec_slug: string; start: number; speaker: string; snip: string }[];
+    return { total, terms: parsed.terms, hits: rows.map((r) => ({ meetingId: r.meeting_id, recSlug: r.rec_slug, start: Number(r.start), speaker: r.speaker, parts: split(r.snip) })) };
+  }
+
   /**
    * Bring the index in step with these transcripts: index new or changed
    * files, drop what's no longer there. `items` are every recording that

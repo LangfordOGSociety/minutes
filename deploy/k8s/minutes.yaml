@@ -158,6 +158,9 @@ spec:
             # parts 14 days after its MP4 was made, once the MP4 checks out (same length as the stitch
             # recorded, same size as the parts): about 0.8 GB a two-hour meeting. src/parts.ts.
             - { name: KEEP_PARTS_DAYS, value: "14" }
+            # A capture attempt that failed (blocked, never started, interrupted) leaves a folder of logs next to the meeting's
+            # later, good attempt: remove it 30 days on if it recorded nothing worth keeping or another attempt succeeded.
+            - { name: KEEP_FAILED_DAYS, value: "30" }
           resources:
             # x264 1080p30 + Chromium per meeting; two overlapping captures fit.
             # Requests are what's free to reserve on k3s-04; limits use its idle cores.

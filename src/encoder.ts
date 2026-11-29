@@ -15,6 +15,9 @@
  *   SCAN_S           seconds between looks at the volume (default 120)
  *   ENCODE_ONCE=1    one pass, then exit (tests, a manual run)
  *
+ * It yields to the transcriber on the same GPU: while the transcriber has been touching `.transcriber-busy`, recordings older than
+ * 36 hours wait for it to be quiet (`transcriberBusy`).
+ *
  * Recordings whose parts hold sound only (a YouTube meeting: the video is embedded from YouTube) are skipped.
  */
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -23,6 +26,7 @@ import { DEFAULT_LADDER, RENDITION_RE, Renditions, type RenditionTask } from "./
 import { logger, SLUG_RE } from "./util.js";
 
 const log = logger("encoder");
+const FRESH_MS = 36 * 3_600_000;
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 interface Seen { sig: string; task: RenditionTask | null; videoMtime: number }
@@ -43,7 +47,7 @@ function readFolder(root: string, slug: string): { task: RenditionTask | null; v
     }
   } catch { return { task: null, videoMtime: 0 }; }
   const dur = (m.offsets ?? []).reduce((s, o) => s + (Number(o.dur) || 0), 0);
-  return { task: { slug, video: m.output, dir, duration: dur > 0 ? dur : null, have }, videoMtime };
+  return { task: { slug, video: m.output, dir, duration: dur > 0 ? dur : null, have, videoMtime }, videoMtime };
 }
 
 const stamp = (p: string): string => { try { const s = statSync(p); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
@@ -75,6 +79,11 @@ export class Scanner {
 
 /** The recordings that have a stitched video and may want copies (a fresh read of everything: tests, one-off runs). */
 export function scan(root: string): RenditionTask[] { return new Scanner().scan(root); }
+
+/** True while the transcriber is making a final transcript (it touches `.transcriber-busy` with every status update; one older than ten minutes is a crash). */
+export function transcriberBusy(root: string, now = Date.now()): boolean {
+  try { return now - statSync(path.join(root, ".transcriber-busy")).mtimeMs < 10 * 60_000; } catch { return false; }
+}
 
 /** Half-made copies from a worker that was stopped hard: this is the only worker, so every temporary copy is stale at start. */
 export function clearStale(root: string): number {
@@ -113,7 +122,14 @@ export async function main(env = process.env): Promise<void> {
   if (cleared) log.info(`removed ${cleared} half-made copy(ies) from a stopped run`);
   for (;;) {
     try {
-      const made = await r.run(scanner.scan(root));
+      // The GPU does the transcripts first: while the transcriber is at work, only a recording from the last day and a half is encoded (so
+      // tonight's meeting has its copies in the morning); an older one waits until it is quiet. The transcriber never waits for this worker.
+      let yielded = false;
+      const made = await r.run(scanner.scan(root), (task) => {
+        const wait = transcriberBusy(root) && Date.now() - (task?.videoMtime ?? 0) > FRESH_MS;
+        if (wait && !yielded) { yielded = true; log.info("the transcriber is busy: older recordings wait"); }
+        return wait;
+      });
       if (made) log.info(`pass done: ${made} copy(ies) made`);
     } catch (e) { log.warn("a pass failed", e); }
     if (stopping || env.ENCODE_ONCE === "1") return;

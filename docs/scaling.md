@@ -48,3 +48,8 @@ documents, and did all of it synchronously, so one visitor stalled everyone else
 - The first scan after a start reads every folder once, on the main thread.
 - If the public site ever needs more than this: put a cache or CDN in front of the read-only
   pages, or persist each meeting's stage so the listing can be paged in SQL.
+
+## Measured on CephFS (28 Nov 2026)
+
+`scripts/bench-volume.mjs` on the web pod's CephFS volume, 1000 folders of 11 files: `listRecordings` cold 2.8 s, warm 47-126 ms; one `stat` per folder 12 ms; encoder `scan()` 150-220 ms. About 20x slower than a laptop disk for reading, so the warm path (3 stats a folder, unchanged folders never read) is what keeps a request fast, and the snapshot lifetime scales with the rebuild time. Search visibility is on the index rows (migration 19) so a search never sends a list of meeting ids. See `docs/architecture-review.md`.
+
