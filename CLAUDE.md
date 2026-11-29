@@ -284,6 +284,7 @@ captures).
 - `src/background.ts` (`startBackground`) the server's periodic passes, out of serve.ts: search index slices, transcript history + operator messages, posters, copies (when RENDITIONS is on), KEEP_PARTS_DAYS and KEEP_FAILED_DAYS (`parts.ts pruneAttempts`: failed attempt folders with no video, under 1 MB or a good sibling attempt), YouTube sound deletion. All read `recordings()`, `stop()` on close.
 - Search visibility (migration 19): `transcript_index.listed/body/source/start_at`, set by `Search.setListing` from the public model (only changes written), read by `Search.searchListed`. The snapshot's `e.m` has no `link`.
 - GPU order: the transcriber touches `<recordings>/.transcriber-busy` while a final transcript runs; the encoder (`transcriberBusy`) skips recordings older than 36 h meanwhile.
+- `src/mcp.ts` the MCP endpoint (`POST /mcp`, `docs/mcp.md`): JSON-RPC over plain HTTP, tools list_municipalities / find_meetings (municipality, date range, time of day, local to the server tz) / get_meeting / get_transcript / search_transcripts, over a `McpBackend` that serve.ts fills from the PUBLIC snapshot only (never `e.m`, links or manifests). Exempt from the same-origin write rule because it takes no cookies; own limiter `mcpByIp`. Add a tool = an entry in `TOOLS`, public data only.
 - `src/search.ts` public transcript search (migration 11: FTS5
   `transcript_search` of ~30 s passages cut at speaker changes, porter +
   unicode61, plus `transcript_index` of each file's size/mtime so changed
