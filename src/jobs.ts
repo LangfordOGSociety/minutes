@@ -113,9 +113,14 @@ export class Scheduler {
   private ticking = false;
   /** Called for a capture starting, finishing, or not starting when it should have. Must not throw (errors are logged). */
   onEvent: (e: JobEvent) => void = () => {};
+  /** Called when a capture is put on the calendar (a new meeting, a feed's link, or another attempt). Must not throw. */
+  onScheduled: (j: Job) => void = () => {};
   private overdueSeen = new Set<string>();
   private emit(kind: JobEvent["kind"], j: Job): void {
     try { this.onEvent({ kind, job: { ...j } }); } catch (e) { log.warn(`job event ${kind} for ${j.slug} failed`, e); }
+  }
+  private announceScheduled(j: Job): void {
+    try { this.onScheduled({ ...j }); } catch (e) { log.warn(`schedule event for ${j.slug} failed`, e); }
   }
 
   constructor(private o: SchedulerOpts, private db: DB) {
@@ -256,6 +261,7 @@ export class Scheduler {
     this.writeActive();
     log.info(`scheduled ${slug} for ${job.start}`);
     void this.tick();
+    this.announceScheduled(job);
     return { ...job };
   }
 
@@ -365,6 +371,7 @@ export class Scheduler {
     this.writeActive();
     log.info(`another attempt at ${m.slug}: ${slug} for ${job.start}`);
     void this.tick();
+    this.announceScheduled(job);
     return { ...job };
   }
 
@@ -398,6 +405,7 @@ export class Scheduler {
     this.writeActive();
     log.info(`scheduled ${slug} for ${job.start} (meeting ${m.title})`);
     void this.tick();
+    this.announceScheduled(job);
     return { ...job };
   }
 

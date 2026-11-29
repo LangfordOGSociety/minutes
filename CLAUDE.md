@@ -419,6 +419,21 @@ captures).
   `notify()` call (login, backups, feeds, ops) also email that address
   (module-level sink, set by createApp, cleared on close). Production had
   no CAPTURE_NOTIFY_URL and no push service in the cluster, hence this.
+- `src/webhooks.ts` admin webhooks (migration 20, `/admin#webhooks`):
+  `meeting.scheduled`, `recording.started`, `recording.ended`,
+  `transcription.ended`, `diarization.ended` (when the status file has a
+  speaker count), `encoding.ended` (each set of smaller-copy heights).
+  JSON POST, HMAC-SHA256 `X-Minutes-Signature: t=<unix>,v1=<hex>` over
+  `<unix>.<body>`, secret shown once. Payload is the public meeting
+  (including `embedUrl`, `/embed/<slug>?transcript=1`) and the capture or
+  recording, never the join link, passcode or email. Address
+  must be public https (`checkUrl` again at send time; redirects refused).
+  Failed deliveries retry (8 tries, backoff); 4xx and redirects do not.
+  Each attempt is logged with the host and status (a success at info, a
+  failure at warn); the path and the signing secret are not.
+  The first scan of transcripts and copies only records them
+  (`webhook_seen`), same as operator messages. A test button sends
+  `webhook.test`.
 - `src/docs.ts` + `src/docfetch.ts` the document mirror (migration 15
   `meeting_documents`). Every document a feed lists for a meeting (within
   120 days) is fetched once and stored under `<out>/.documents/<meeting>/

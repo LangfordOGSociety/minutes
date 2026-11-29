@@ -79,6 +79,12 @@
  *   GET    /api/admin/meetings/:id/changes            its history
  *   GET    /api/admin/users          accounts
  *   PATCH  /api/admin/users/:id      {role?, disabled?}
+ *   GET    /api/admin/webhooks       registered webhooks (no signing secret)
+ *   POST   /api/admin/webhooks       {label, url, events} -> {webhook, secret (shown once)}
+ *   PATCH  /api/admin/webhooks/:id   {label?, url?, events?, enabled?, rotateSecret?}
+ *   DELETE /api/admin/webhooks/:id
+ *   POST   /api/admin/webhooks/:id/test   send a webhook.test delivery
+ *   GET    /api/admin/webhooks/:id/deliveries
  *
  * Every admin write, and every password change, is recorded in the audit
  * log (audit.ts) with the fields it changed, redacted.
@@ -134,6 +140,7 @@ import { Search, type Seg as SearchSeg } from "./search.js";
 import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
+import { WebhookError, Webhooks, type DeliveryResult } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
 import { latestFrame } from "./thumbs.js";
@@ -407,6 +414,8 @@ export interface App {
   docs: DocMirror;
   /** Look at transcript status now and tell the operator about new ones (it also runs by itself). */
   checkTranscripts(): void;
+  /** Outbound webhooks (webhooks.ts). */
+  webhooks: Webhooks;
   /** Email alert matches for meetings not handled yet (it also runs after each search index pass). */
   processAlerts(): Promise<number>;
   /** Re-read transcripts into the search index now (it also runs by itself). */
@@ -587,7 +596,64 @@ export function createApp(o: ServeOpts, entry: string): App {
     if (!m?.agendaUrl) return;
     prepareVocab({ dir: path.join(o.out, j.slug), agendaUrl: m.agendaUrl }).catch((e) => log.warn(`agenda vocabulary for ${j.slug} failed`, e));
   };
-  sched.onEvent = (e) => { ops.job(e); if (e.kind === "started" || e.kind === "finished") agendaVocab(e.job); };
+  // The counter is created with the other metrics, after this. Deliveries that happen first are still counted.
+  let noteDelivery: (event: string, result: DeliveryResult) => void = () => {};
+  const webhooks = new Webhooks(db, { onDelivery: (event, result) => noteDelivery(event, result) });
+  /** What a webhook may say about a meeting: the public page, never the join link. */
+  const hookMeeting = (id: string) => {
+    const m = sched.meetings.get(id);
+    if (!m) return null;
+    const slug = encodeURIComponent(m.slug);
+    return {
+      id: m.id, slug: m.slug, title: m.title, body: m.body ?? null, start: m.start, status: m.status,
+      url: site ? `${site}/m/${slug}` : null,
+      // The iframe src, transcript panel on. A root path when PUBLIC_URL is unset.
+      embedUrl: `${site}/embed/${slug}?transcript=1`,
+    };
+  };
+  const hookCapture = (j: Job) => ({
+    id: j.id, slug: j.slug, status: j.status, outcome: j.outcome ?? null, start: j.start,
+    launchedAt: j.launchedAt ?? null, endedAt: j.endedAt ?? null,
+    error: j.error ? j.error.replace(/([?&]pwd=)[^&\s]*/gi, "$1[redacted]").slice(0, 300) : null,
+  });
+  const speakersOf = (slug: string): number | null => {
+    try {
+      const st = JSON.parse(readFileSync(path.join(o.out, slug, "transcript.status.json"), "utf8")) as { speakers?: unknown };
+      return typeof st.speakers === "number" ? st.speakers : null;
+    } catch { return null; }
+  };
+  /** Transcripts and smaller copies. The first pass only records what is already on disk. */
+  const observeRecordings = (recs: Recording[]): void => {
+    const holdT = !webhooks.seen("seeded:transcripts");
+    const holdE = !webhooks.seen("seeded:encoding");
+    for (const r of recs) {
+      const job = sched.jobBySlug(r.slug);
+      const meeting = job ? hookMeeting(job.meetingRef) : null;
+      const t = r.transcript;
+      if (t?.status === "done" && t.finished) {
+        webhooks.emit("transcription.ended", `transcription.ended:${r.slug}:${t.finished}`, { meeting, recording: { slug: r.slug, finished: t.finished } }, holdT);
+        const dKey = `diarization.ended:${r.slug}:${t.finished}`;
+        if (!webhooks.seen(dKey)) {
+          const speakers = speakersOf(r.slug);
+          if (typeof speakers === "number") webhooks.emit("diarization.ended", dKey, { meeting, recording: { slug: r.slug, speakers } }, holdT);
+          else webhooks.mark(dKey);
+        }
+      }
+      if (!r.active && !r.audioOnly && r.renditions.length) {
+        const heights = r.renditions.map((x) => x.height).sort((a, b) => a - b);
+        webhooks.emit("encoding.ended", `encoding.ended:${r.slug}:${heights.join(",")}`, { meeting, recording: { slug: r.slug, heights } }, holdE);
+      }
+    }
+    if (holdT) webhooks.mark("seeded:transcripts");
+    if (holdE) webhooks.mark("seeded:encoding");
+  };
+  sched.onScheduled = (j) => webhooks.emit("meeting.scheduled", `meeting.scheduled:${j.id}`, { meeting: hookMeeting(j.meetingRef), capture: hookCapture(j) });
+  sched.onEvent = (e) => {
+    ops.job(e);
+    if (e.kind === "started" || e.kind === "finished") agendaVocab(e.job);
+    if (e.kind === "started") webhooks.emit("recording.started", `recording.started:${e.job.id}`, { meeting: hookMeeting(e.job.meetingRef), capture: hookCapture(e.job) });
+    if (e.kind === "finished") webhooks.emit("recording.ended", `recording.ended:${e.job.id}`, { meeting: hookMeeting(e.job.meetingRef), capture: hookCapture(e.job) });
+  };
   const emailOperator = !!mailer && !!o.operatorEmail;
   if (emailOperator) {
     setOperatorSink((text, opts) => mailer!.send({ to: o.operatorEmail!, subject: `minutes: ${text.split("\n")[0]}`.slice(0, 150),
@@ -597,7 +663,8 @@ export function createApp(o: ServeOpts, entry: string): App {
   // The periodic passes (search index, transcript history, posters, copies, parts, failed attempts, sound): src/background.ts.
   const bg = startBackground({ out: o.out, thumbnails: o.thumbnails, renditions: o.renditions, keepPartsDays: o.keepPartsDays, keepFailedDays: o.keepFailedDays,
     keepAudioDays: o.keepAudioDays, notifyOperator: !!o.session.notifyUrl || emailOperator },
-  { sched, sync, search, ops, audit, recordings, invalidate: () => { epoch++; }, indexed: () => void processAlerts() });
+  { sched, sync, search, ops, audit, recordings, invalidate: () => { epoch++; }, indexed: () => void processAlerts(),
+    observe: observeRecordings, deliver: () => webhooks.pump() });
   const { syncSearch, syncThumbs, checkTranscripts: opsTranscripts } = bg;
 
   /** The feed a meeting came from, by its name: what the public pages call its municipality. */
@@ -639,6 +706,9 @@ export function createApp(o: ServeOpts, entry: string): App {
   const mFeedRuns = reg.counter("minutes_feed_runs_total", "Feed runs finished, by feed, trigger and status.");
   const mFeedDur = reg.histogram("minutes_feed_run_duration_seconds", "How long a feed run took.", [0.5, 1, 2, 5, 10, 20, 30, 60]);
   const mFeedChanges = reg.counter("minutes_feed_changes_total", "Meeting changes found by feed runs.");
+  const mHooks = reg.counter("minutes_webhook_deliveries_total", "Webhook deliveries by event and result (ok, retry or dropped).");
+  noteDelivery = (event, result) => mHooks.inc({ event, result });
+  const gHooks = reg.gauge("minutes_webhooks", "Webhooks, by whether they are enabled.");
   const gMeetings = reg.gauge("minutes_meetings", "Public meetings by municipality and stage.");
   const gMeetingsAll = reg.gauge("minutes_meetings_known", "Meetings in the database, by visibility: public, hidden or duplicate, and waiting for review.");
   const gTranscribed = reg.gauge("minutes_meetings_with_transcript", "Public meetings that have a transcript, by municipality.");
@@ -695,6 +765,9 @@ export function createApp(o: ServeOpts, entry: string): App {
       if (f.nextRunAt && f.enabled) gFeedNext.set(l, Date.parse(f.nextRunAt) / 1000);
       gFeedFail.set(l, f.failures);
     }
+    const hooksN = webhooks.counts();
+    gHooks.set({ enabled: "true" }, hooksN.enabled);
+    gHooks.set({ enabled: "false" }, hooksN.disabled);
     let db = 0;
     for (const f of ["minutes.db", "minutes.db-wal"]) { try { db += statSync(path.join(o.out, f)).size; } catch { /* no wal yet */ } }
     gDb.set({}, db);
@@ -1663,6 +1736,42 @@ export function createApp(o: ServeOpts, entry: string): App {
             return send(res, 200, s);
           }
         }
+        if (what === "webhooks") {
+          if (parts.length === 3 && read) return send(res, 200, { webhooks: webhooks.list() });
+          if (parts.length === 3 && method === "POST") {
+            const body = await jsonBody();
+            if (!body) return;
+            const made = await webhooks.create(body);
+            audit.record(actor, "webhook.create", { type: "webhook", id: made.webhook.id, label: made.webhook.label }, null,
+              { url: made.webhook.url, events: made.webhook.events, enabled: made.webhook.enabled });
+            return send(res, 201, made);
+          }
+          if (!id) return send(res, 404, { error: "no such webhook" });
+          if (parts.length === 4 && method === "PATCH") {
+            const body = await jsonBody();
+            if (!body) return;
+            const before = webhooks.get(id);
+            if (!before) return send(res, 404, { error: "no such webhook" });
+            const updated = await webhooks.update(id, body);
+            audit.record(actor, "webhook.update", { type: "webhook", id, label: updated.webhook.label },
+              { label: before.label, url: before.url, events: before.events, enabled: before.enabled },
+              { label: updated.webhook.label, url: updated.webhook.url, events: updated.webhook.events, enabled: updated.webhook.enabled });
+            return send(res, 200, updated);
+          }
+          if (parts.length === 4 && method === "DELETE") {
+            const gone = webhooks.remove(id);
+            audit.record(actor, "webhook.delete", { type: "webhook", id, label: gone.label }, { url: gone.url, events: gone.events }, null);
+            return send(res, 200, { ok: true });
+          }
+          if (parts.length === 5 && sub === "test" && method === "POST") {
+            const w = webhooks.get(id);
+            if (!w) return send(res, 404, { error: "no such webhook" });
+            webhooks.test(id);
+            audit.record(actor, "webhook.test", { type: "webhook", id, label: w.label }, null, { event: "webhook.test" });
+            return send(res, 202, { ok: true });
+          }
+          if (parts.length === 5 && sub === "deliveries" && read) return send(res, 200, { deliveries: webhooks.deliveries(id) });
+        }
         if (what === "jobs") {
           if (parts.length === 3 && read) {
             // ?limit=N: every capture that hasn't finished, and the latest N that have (the page shows ten).
@@ -1715,7 +1824,7 @@ export function createApp(o: ServeOpts, entry: string): App {
       }
       return send(res, 404, parts[0] === "api" ? { error: "not found" } : "not found");
     } catch (e) {
-      if (e instanceof BadRequest || e instanceof AccountError || e instanceof FeedError) return send(res, e.status, { error: e.message });
+      if (e instanceof BadRequest || e instanceof AccountError || e instanceof FeedError || e instanceof WebhookError) return send(res, e.status, { error: e.message });
       log.error("request failed", e);
       if (!res.headersSent) send(res, 500, { error: "internal error" });
       else res.destroy();
@@ -1723,7 +1832,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
 
   return {
-    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts,
+    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks,
     async close() {
       server.close();
       server.closeAllConnections();
