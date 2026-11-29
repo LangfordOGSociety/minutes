@@ -61,11 +61,13 @@ describe("public vs admin", () => {
     const all = await admin.get("/api/admin/recordings");
     assert.deepEqual(all.json.map((x: { slug: string; public: boolean }) => x.slug + ":" + x.public).sort(),
       ["council-a:true", "failed-d:false", "hidden-b:false", "live-e:true", "orphan-c:false"]);
-    for (const p of ["council-a/manifest.json", "hidden-b/hidden-b.mp4", "orphan-c/part_001.mkv"]) {
+    for (const p of ["hidden-b/hidden-b.mp4", "orphan-c/part_001.mkv"]) {
       assert.equal((await admin.get(`/admin/media/${p}`)).status, 200, p);
       assert.equal((await new Client(base).get(`/admin/media/${p}`)).status, 401, p);
     }
     assert.equal((await admin.get("/admin/media/council-a/capture.log")).status, 404);   // not a media type
+    // The manifest holds the join link with its passcode: not even the admin's file route serves it (the JSON API strips the passcode).
+    for (const f of ["council-a/manifest.json", "orphan-c/manifest.json"]) assert.equal((await admin.get(`/admin/media/${f}`)).status, 404, f);
     for (const p of ["/api/admin/jobs", "/api/admin/session", "/api/admin/info", "/api/admin/recordings"]) {
       assert.equal((await new Client(base).get(p)).status, 401, p);
     }

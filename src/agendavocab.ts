@@ -15,9 +15,8 @@
  * prompt past what Whisper keeps.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import dns from "node:dns/promises";
-import net from "node:net";
 import path from "node:path";
+import { guardedFetch, isPublicAddress } from "./netguard.js";
 import { textOf } from "./feeds/parsers/escribe.js";
 import { logger } from "./util.js";
 
@@ -126,18 +125,7 @@ export const hasVocabExtra = (dir: string): boolean => {
 
 // --- fetching the agenda ---
 
-/** An address a public web page is served from: not loopback, private, link-local or unspecified. */
-export function isPublicAddress(a: string): boolean {
-  if (net.isIPv4(a)) {
-    const [x, y] = a.split(".").map(Number);
-    return !(x === 10 || x === 127 || x === 0 || (x === 169 && y === 254) || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y <= 127) || x >= 224);
-  }
-  if (net.isIPv6(a)) {
-    const l = a.toLowerCase();
-    return !(l === "::1" || l === "::" || l.startsWith("fe80") || l.startsWith("fc") || l.startsWith("fd") || l.startsWith("::ffff:"));
-  }
-  return false;
-}
+export { isPublicAddress };
 
 export type FetchText = (url: string) => Promise<{ type: string; body: string } | null>;
 
@@ -147,10 +135,8 @@ export const fetchAgenda: FetchText = async (url) => {
   try { u = new URL(url); } catch { return null; }
   if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) return null;
   try {
-    const addrs = net.isIP(u.hostname) ? [{ address: u.hostname }] : await dns.lookup(u.hostname, { all: true });
-    if (!addrs.length || !addrs.every((a) => isPublicAddress(a.address))) return null;
-    const r = await fetch(u, { headers: { "User-Agent": "minutes/0.2 (meeting recorder; +https://github.com/LangfordOGSociety/minutes)", Accept: "text/html" },
-      redirect: "follow", signal: AbortSignal.timeout(20_000) });
+    const r = await guardedFetch(u.toString(), { headers: { "User-Agent": "minutes/0.2 (meeting recorder; +https://github.com/LangfordOGSociety/minutes)", Accept: "text/html" },
+      signal: AbortSignal.timeout(20_000) });
     if (!r.ok) return null;
     const type = r.headers.get("content-type") ?? "";
     if (!/html/i.test(type) || Number(r.headers.get("content-length") ?? 0) > 3_000_000) return null;

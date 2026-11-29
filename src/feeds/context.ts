@@ -1,5 +1,6 @@
 /** The FeedContext a parser runs with: careful HTTP, and a headless page when needed. */
 import type { Browser, Page } from "playwright";
+import { guardBrowser, guardedFetch } from "../netguard.js";
 import { logger } from "../util.js";
 import type { Resolver } from "./fixture.js";
 import type { FeedContext, HttpOptions, HttpResponse } from "./types.js";
@@ -33,7 +34,8 @@ export function feedContext(o: { tz: string; now?: Date; cache?: Record<string, 
         if (!f) throw missing(method, String(url));
         return new Response(f.body, { status: 200, headers: { "content-type": f.type } });
       }
-    : o.fetchImpl ?? fetch;
+    // Over the real network every hop (not just the first) must be a public address: a feed can't point the pod at its own cluster.
+    : o.fetchImpl ?? ((url, init) => guardedFetch(String(url), init));
 
   async function http(url: string, h: HttpOptions = {}): Promise<HttpResponse> {
     const u = new URL(url);
@@ -73,7 +75,9 @@ export function feedContext(o: { tz: string; now?: Date; cache?: Record<string, 
       const { chromium } = await import("playwright");
       browser = await chromium.launch({ headless: true });
     }
-    const p = await browser.newPage({ userAgent: USER_AGENT });
+    const ctx = await browser.newContext({ userAgent: USER_AGENT });
+    if (!fx) await guardBrowser(ctx);
+    const p = await ctx.newPage();
     pages.push(p);
     if (fx) {
       // Documents come from the fixtures; scripts the page asks for have none, so they're refused.
