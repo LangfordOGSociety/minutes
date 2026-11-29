@@ -28,6 +28,7 @@ describe("transcribe again", () => {
     const r = await admin.post(url);
     assert.deepEqual([r.status, r.json], [200, { requested: true }]);                                              // fixtures: status done
     assert.equal(existsSync(path.join(out, "council-a", "transcript.status.json")), false);
+    assert.equal(existsSync(path.join(out, "council-a", ".audio-hold")), false);
     for (const f of ["council-a.transcript.json", "council-a.vtt", "council-a.mp4"]) assert.ok(existsSync(path.join(out, "council-a", f)), f);   // nothing else touched
     assert.match((await admin.get("/api/admin/audit?limit=10")).text, /transcript\.redo/);
     // It's waiting now: asking again is refused (nothing to do), and so is asking while it works.
