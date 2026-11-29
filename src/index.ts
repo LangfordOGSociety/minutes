@@ -348,6 +348,7 @@ if (process.argv[2] === "serve") {
     contactUrl: contactEnv(env.CONTACT_URL),
     keepPartsDays: keepPartsEnv(env.KEEP_PARTS_DAYS),
     keepFailedDays: keepPartsEnv(env.KEEP_FAILED_DAYS),
+    logUserAgent: env.LOG_USER_AGENT === "1",
     metricsPort: env.METRICS_PORT ? n("METRICS_PORT", env.METRICS_PORT, 1) : undefined,
     keepAudioDays: keepAudioEnv(env.KEEP_AUDIO_DAYS),
     out: v.out!, auth: v.auth ?? null, defaultName: v.name!,

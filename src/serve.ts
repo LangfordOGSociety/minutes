@@ -126,6 +126,7 @@ import { platformFor } from "./platforms/registry.js";
 import { startBackground } from "./background.js";
 import { mcpHandle, type McpBackend } from "./mcp.js";
 import { Registry, routeOf } from "./metrics.js";
+import { accessLine } from "./accesslog.js";
 import { FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
@@ -170,6 +171,8 @@ export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
   keepFailedDays?: number;
   /** Serve Prometheus metrics on this port (its own listener: never reachable through the ingress). Unset = no metrics server. */
   metricsPort?: number;
+  /** Write an access-log line with the User-Agent for every request (LOG_USER_AGENT=1): off by default, see accesslog.ts. */
+  logUserAgent?: boolean;
   /** Delete a recording's raw capture parts once its MP4 is verified and this many days old (parts.ts). Unset = keep them. */
   keepPartsDays?: number;
   /** How long the recordings list and the public model are kept before being rebuilt, in ms (default 5000; 0 = rebuild every time,
@@ -721,6 +724,11 @@ export function createApp(o: ServeOpts, entry: string): App {
         mReq.inc({ route, audience, method, status: `${Math.floor(res.statusCode / 100)}xx` });
         mDur.observe({ route }, Number(process.hrtime.bigint() - t0) / 1e9);
         mBytes.inc({ route }, written());
+        if (o.logUserAgent) {
+          const ua = req.headers["user-agent"];
+          process.stderr.write(accessLine({ method, path: rpath, route, audience, status: res.statusCode, ms: Number(process.hrtime.bigint() - t0) / 1e6,
+            ip: proxies.clientIp(req), ua: typeof ua === "string" ? ua : undefined }));
+        }
         if (slug && method === "GET" && res.statusCode === 200) {
           let id = slug.slice(0, 100);
           try { id = decodeURIComponent(id); } catch { /* keep it raw */ }

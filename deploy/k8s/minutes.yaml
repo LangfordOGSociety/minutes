@@ -164,6 +164,9 @@ spec:
             # Prometheus metrics on their own port (never through the ingress); the Service below is annotated for the
             # monitoring namespace's endpoints scrape, and the NetworkPolicy lets only that namespace in.
             - { name: METRICS_PORT, value: "9464" }
+            # One logfmt access line per request with the User-Agent and client address (src/accesslog.ts), for telling browsers,
+            # scripts and scanners apart in Loki: {namespace="minutes"} | logfmt | component="access". Personal data: remove to stop.
+            - { name: LOG_USER_AGENT, value: "1" }
           resources:
             # x264 1080p30 + Chromium per meeting; two overlapping captures fit.
             # Requests are what's free to reserve on k3s-04; limits use its idle cores.
