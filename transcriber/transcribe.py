@@ -475,6 +475,13 @@ def live_candidates() -> list[Path]:
     return out
 
 
+def finish_tail(done: float, avail: float, last: bool) -> tuple[float, bool] | None:
+    """A closed part with under a second left is finished. None when a real chunk is still due."""
+    if not last or avail - done >= 1.0:
+        return None
+    return round(avail, 3), True
+
+
 def live_step(d: Path, final: bool = False) -> bool:
     """Transcribe the next chunk of d's parts. True if it did any work.
     final: the capture has ended, take every part to its end."""
@@ -511,6 +518,8 @@ def live_step(d: Path, final: bool = False) -> bool:
         target = min(avail, base + LIVE_CHUNK_MAX_S)
         last = closed and not more
         end = avail if last else quiet_cut(audio, max(0.0, target - 15 - base), target - base) + base
+        changed = False
+        tail = finish_tail(base, avail, last) if end - base < 1.0 else None
         if end - base >= 1.0:
             t0 = time.monotonic()
             keep, dropped, tim = recognise(d, audio[:int((end - base) * SR)])
@@ -521,7 +530,17 @@ def live_step(d: Path, final: bool = False) -> bool:
             log(f"{d.name}: live part {key} {ps['done']:.0f}-{end:.0f}s, {len(keep)} segment(s) in {time.monotonic() - t0:.0f}s"
                 f" (read {t_read:.0f}s)")
             ps["done"] = round(end, 3)
-        ps["complete"] = last and ps["done"] >= avail - 0.01
+            changed = True
+        elif tail and ps["done"] != tail[0]:
+            # The leftover is too short to transcribe. Mark the part done so the loop can move on.
+            ps["done"] = tail[0]
+            changed = True
+        was = ps["complete"]
+        ps["complete"] = bool(tail) or (last and ps["done"] >= avail - 0.01)
+        if ps["complete"] != was:
+            changed = True
+        if not changed:
+            return False
         sdir.mkdir(exist_ok=True)
         write_atomic(sdir / "state.json", json.dumps(st))
         write_live(d, m, st)
@@ -750,6 +769,8 @@ def transcribe(d: Path) -> None:
         labels = name_speakers(result["segments"])
         if diar_meta is not None:
             diar_meta["labels"] = labels
+        # Voice embeddings stay beside the transcript. The public file list does not include them.
+        embeddings = diar_meta.pop("embeddings", None) if diar_meta else None
         meta = {"model": MODEL, "compute_type": compute_type(), "device": device(), "language": LANGUAGE, "created": now(),
                 "audio_seconds": round(audio_s, 1), "source": video.name, "silence_db": SILENCE_DB,
                 "vocab": vocab_files,
@@ -757,6 +778,8 @@ def transcribe(d: Path) -> None:
                 "dropped_quiet": [{"start": x.get("start"), "end": x.get("end"), "level_db": x["level_db"],
                                    "text": x.get("text", "").strip()} for x in dropped]}
         write_outputs(d, slug, result, meta)
+        if embeddings:
+            write_atomic(d / f"{slug}.embeddings.json", json.dumps({"embeddings": embeddings}))
         total = round(time.monotonic() - t0, 1)
         work = timings["transcribe"] + timings["align"] + timings.get("diarize", 0)
         if live:

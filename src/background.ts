@@ -159,11 +159,11 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
     } catch (e) { log.warn("removing raw parts failed", e); }
     finally { pruning = false; }
   };
-  const syncFailed = (): void => {
+  const syncFailed = async (): Promise<void> => {
     if (!o.keepFailedDays || stopped) return;
     try {
       const have = new Set(recordings().filter((r) => r.video).map((r) => r.slug));
-      const gone = pruneAttempts({ out: o.out, days: o.keepFailedDays, jobs: sched.list().map((j) => ({ slug: j.slug, meetingRef: j.meetingRef, status: j.status })),
+      const gone = await pruneAttempts({ out: o.out, days: o.keepFailedDays, jobs: sched.list().map((j) => ({ slug: j.slug, meetingRef: j.meetingRef, status: j.status })),
         hasVideo: (slug) => have.has(slug), isBusy: (slug) => sched.activeSlugs().has(slug) });
       if (gone.length) {
         d.invalidate();
@@ -171,9 +171,9 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
       }
     } catch (e) { log.warn("removing failed attempts failed", e); }
   };
-  every(3_600_000, () => { void syncParts(); syncFailed(); });
+  every(3_600_000, () => { void syncParts(); void syncFailed(); });
   if (o.keepPartsDays) later(120_000, () => void syncParts());
-  if (o.keepFailedDays) later(150_000, syncFailed);
+  if (o.keepFailedDays) later(150_000, () => void syncFailed());
 
   // --- the sound of YouTube meetings, once their transcripts are done: nothing of YouTube's video is kept ---
   const syncAudio = (): void => {

@@ -17,6 +17,8 @@ import { SLUG_RE } from "./util.js";
 
 /** Marker the server leaves in a folder once it has deleted the sound of a YouTube meeting (parts.ts `pruneAudio`). */
 export const AUDIO_DELETED = "audio.deleted";
+/** Present while "Transcribe again" is reading the agenda, so the sound is not deleted out from under it. */
+export const AUDIO_HOLD = ".audio-hold";
 export const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Whether /media and the public lists may show this capture. A cancelled meeting keeps a video it already has. */

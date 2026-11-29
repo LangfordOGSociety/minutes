@@ -11,7 +11,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { AUDIO_DELETED } from "./recordings.js";
+import { AUDIO_DELETED, AUDIO_HOLD } from "./recordings.js";
 import { logger, SLUG_RE } from "./util.js";
 
 const log = logger("parts");
@@ -69,13 +69,16 @@ export function deleteAudio(o: { out: string; slug: string; days: number; now?: 
   const dir = path.join(o.out, o.slug);
   try {
     const m = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { audioOnly?: boolean; output?: unknown };
-    if (m.audioOnly !== true || existsSync(path.join(dir, AUDIO_DELETED))) return null;
+    if (m.audioOnly !== true || existsSync(path.join(dir, AUDIO_DELETED)) || existsSync(path.join(dir, AUDIO_HOLD))) return null;
     const st = JSON.parse(readFileSync(path.join(dir, "transcript.status.json"), "utf8")) as { status?: string; finished?: string; updated?: string };
     if (st.status !== "done" || !existsSync(path.join(dir, `${o.slug}.transcript.json`))) return null;
     const done = Date.parse(st.finished ?? st.updated ?? "") || statSync(path.join(dir, "transcript.status.json")).mtimeMs;
     if ((o.now ?? Date.now()) - done < o.days * 86_400_000) return null;
     let freed = 0;
-    const rm = (f: string) => { try { freed += statSync(f).size; unlinkSync(f); } catch { /* not there */ } };
+    const rm = (f: string) => {
+      try { freed += statSync(f).size; unlinkSync(f); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+    };
     for (const f of readdirSync(dir)) if (PART_RE.test(f) || /\.fixed\.mkv$/.test(f)) rm(path.join(dir, f));
     if (typeof m.output === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(m.output)) rm(path.join(dir, m.output));
     rmSync(path.join(dir, ".live"), { recursive: true, force: true });
@@ -101,10 +104,21 @@ function bytesIn(dir: string): number {
   return n;
 }
 
-export function pruneAttempts(o: { out: string; days: number; now?: number; jobs: AttemptInfo[]; hasVideo: (slug: string) => boolean; isBusy: (slug: string) => boolean }): [string, number][] {
+export async function pruneAttempts(o: { out: string; days: number; now?: number; jobs: AttemptInfo[]; hasVideo: (slug: string) => boolean; isBusy: (slug: string) => boolean; probe?: (file: string) => Promise<number | null> | number | null }): Promise<[string, number][]> {
   const now = o.now ?? Date.now();
   const freed: [string, number][] = [];
-  const goodBy = new Set(o.jobs.filter((j) => o.hasVideo(j.slug)).map((j) => j.meetingRef));
+  const probe = o.probe ?? duration;
+  const good = new Set<string>();
+  for (const j of o.jobs) {
+    if (!o.hasVideo(j.slug)) continue;
+    let m: { output?: unknown; offsets?: { dur?: number }[] };
+    try { m = JSON.parse(readFileSync(path.join(o.out, j.slug, "manifest.json"), "utf8")); } catch { continue; }
+    if (typeof m.output !== "string") continue;
+    const want = (m.offsets ?? []).reduce((s, x) => s + (Number(x.dur) || 0), 0);
+    if (!(want > 0)) continue;
+    const got = await probe(path.join(o.out, j.slug, m.output));
+    if (got !== null && Math.abs(got - want) <= Math.max(2, want * 0.01)) good.add(j.meetingRef);
+  }
   for (const j of o.jobs) {
     if (!["failed", "interrupted", "stopped", "cancelled"].includes(j.status) || o.hasVideo(j.slug) || o.isBusy(j.slug) || !SLUG_RE.test(j.slug)) continue;
     const dir = path.join(o.out, j.slug);
@@ -115,7 +129,7 @@ export function pruneAttempts(o: { out: string; days: number; now?: number; jobs
     } catch { continue; }   // no folder, or no manifest to date it by
     if (typeof m.output === "string" && existsSync(path.join(dir, m.output))) continue;   // a stitched video is there
     const recorded = readdirSync(dir).filter((f) => PART_RE.test(f)).reduce((s, f) => s + statSync(path.join(dir, f)).size, 0);
-    if (!goodBy.has(j.meetingRef) && recorded >= 1_000_000) continue;
+    if (!good.has(j.meetingRef) && recorded >= 1_000_000) continue;
     const size = bytesIn(dir);
     rmSync(dir, { recursive: true, force: true });
     freed.push([j.slug, size]);

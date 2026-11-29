@@ -97,7 +97,7 @@
 import { execFile } from "node:child_process";
 import { pipeline } from "node:stream";
 import { Bucket, Throttle, paced } from "./throttle.js";
-import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -133,7 +133,7 @@ import { startBackground } from "./background.js";
 import { mcpHandle, type McpBackend } from "./mcp.js";
 import { Registry, routeOf } from "./metrics.js";
 import { accessLine } from "./accesslog.js";
-import { FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
+import { AUDIO_DELETED, AUDIO_HOLD, FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
@@ -1505,13 +1505,22 @@ export function createApp(o: ServeOpts, entry: string): App {
           const st = rec.transcript?.status;
           if (st && st !== "done" && st !== "failed") return send(res, 409, { error: `the transcriber is already working on it (${st})` });
           if (!rec.transcript) return send(res, 409, { error: "it's already waiting for the transcriber" });
-          // The agenda may have been updated since the first pass: take its names again before the transcriber starts.
           const job = sched.jobBySlug(id);
           const meeting = job && sched.meetings.get(job.meetingRef);
-          if (meeting?.agendaUrl) await prepareVocab({ dir: path.join(o.out, id), agendaUrl: meeting.agendaUrl }).catch(() => false);
-          rmSync(path.join(o.out, id, "transcript.status.json"), { force: true });
-          audit.record(actor, "transcript.redo", { type: "recording", id, label: id }, { status: st }, { status: "requested" });
-          return send(res, 200, { requested: true });
+          const hold = path.join(o.out, id, AUDIO_HOLD);
+          writeFileSync(hold, new Date().toISOString() + "\n");
+          try {
+            // The agenda may have been updated since the first pass: take its names again before the transcriber starts.
+            if (meeting?.agendaUrl) await prepareVocab({ dir: path.join(o.out, id), agendaUrl: meeting.agendaUrl }).catch(() => false);
+            if (existsSync(path.join(o.out, id, AUDIO_DELETED))) {
+              return send(res, 409, { error: "the sound of this YouTube meeting was deleted once its transcript was done (KEEP_AUDIO_DAYS), so there is nothing to transcribe again" });
+            }
+            rmSync(path.join(o.out, id, "transcript.status.json"), { force: true });
+            audit.record(actor, "transcript.redo", { type: "recording", id, label: id }, { status: st }, { status: "requested" });
+            return send(res, 200, { requested: true });
+          } finally {
+            rmSync(hold, { force: true });
+          }
         }
         if (what === "recordings" && parts.length === 5 && sub === "speakers" && id && SLUG_RE.test(id)) {
           // Who the transcriber's "Speaker N" labels are, added by hand (speakers.ts). Shown to everyone once saved.
