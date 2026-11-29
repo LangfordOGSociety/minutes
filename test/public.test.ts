@@ -93,7 +93,7 @@ describe("public vs admin", () => {
       const csp = r.headers.get("content-security-policy") ?? "";
       assert.match(csp, /script-src 'sha256-[A-Za-z0-9+/=]{44}'(;|$)/, p);
       assert.match(csp, /frame-ancestors 'none'/);
-      assert.equal(csp, pageCsp(r.text));
+      assert.equal(csp, pageCsp(r.text, "'none'", p === "/login" ? "'self'" : ""));   // the account page previews the embeds it builds
       assert.equal(r.headers.get("strict-transport-security"), null);   // plain http, no trusted proxy
     }
     assert.equal((await new Client(base).get("/api/recordings")).headers.get("x-frame-options"), "DENY");

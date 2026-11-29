@@ -48,6 +48,8 @@ table.list th { color: var(--muted); font-weight: 600; }
 .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid currentColor; }
 .links-line a { overflow-wrap: anywhere; }
 #preview[hidden], #runsbox[hidden] { display: none; }
+.row .actions button.quiet { background: none; border-color: transparent; color: var(--muted); }
+.row .actions button.quiet:hover { color: var(--ink); }
 .muni { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); }
 .colorrow { display: flex; gap: 10px; align-items: center; }
 .colorrow input[type=color] { width: 44px; height: 32px; padding: 2px; }
@@ -217,14 +219,16 @@ function render() {
     var sub = f.parserLabel + " · " + f.policy.replace("_", " ") + " · every " + f.intervalMin + " min" +
       (last ? " · last run " + ago(last.startedAt) + ": " + last.status + (last.items !== null ? " (" + last.items + " meetings)" : "") : "") +
       (f.enabled && f.nextRunAt ? " · next " + fmt(f.nextRunAt) : "") + (f.lastError ? " · " + f.lastError : "");
-    var actions = el("div", { "class": "actions" },
-      el("button", { text: f.running ? "Running..." : "Run now", disabled: f.running ? "" : null, on: { click: function (ev) { runNow(f, ev.target); } } }),
-      el("button", { text: "Preview", on: { click: function () { preview(f.parser, f.config, f); } } }),
-      el("button", { text: "Runs", on: { click: function () { showRuns(f); } } }),
-      el("button", { text: "Edit", on: { click: function () { setMode(f); $("formbox").scrollIntoView({ behavior: "smooth", block: "start" }); } } }),
-      el("button", { "class": "danger", text: "Delete", on: { click: function () {
-        if (confirm("Delete the feed " + f.name + "? Meetings it found stay.")) aapi("DELETE", "/api/admin/feeds/" + f.id).then(load, function (e) { alert(e.message); });
-      } } }));
+    // A disabled feed leads with Edit (turn it back on); Run now and Delete are quieter there.
+    var off = !f.enabled;
+    var bRun = el("button", { "class": off ? "quiet" : "", text: f.running ? "Running..." : "Run now", disabled: f.running ? "" : null, on: { click: function (ev) { runNow(f, ev.target); } } });
+    var bPrev = el("button", { text: "Preview", on: { click: function () { preview(f.parser, f.config, f); } } });
+    var bRuns = el("button", { text: "Runs", on: { click: function () { showRuns(f); } } });
+    var bEdit = el("button", { "class": off ? "primary" : "", text: "Edit", on: { click: function () { setMode(f); $("formbox").scrollIntoView({ behavior: "smooth", block: "start" }); } } });
+    var bDel = el("button", { "class": off ? "quiet" : "danger", text: "Delete", on: { click: function () {
+      if (confirm("Delete the feed " + f.name + "? Meetings it found stay.")) aapi("DELETE", "/api/admin/feeds/" + f.id).then(load, function (e) { alert(e.message); });
+    } } });
+    var actions = off ? el("div", { "class": "actions" }, bEdit, bPrev, bRuns, bRun, bDel) : el("div", { "class": "actions" }, bRun, bPrev, bRuns, bEdit, bDel);
     box.appendChild(el("div", { "class": "row" },
       el("div", { "class": "title" }, el("span", { "class": "pill h-" + f.health, text: HEALTH[f.health] || f.health }), f.name,
         f.color ? el("span", { "class": "swatch", title: "Badge color " + f.color, style: "background:" + f.color }) : null),
@@ -338,7 +342,8 @@ function meetingRow(m, inQueue) {
   // el() takes children one by one, not an array.
   var title = el("div", { "class": "title" });
   pills.forEach(function (p) { title.appendChild(p); });
-  title.appendChild(document.createTextNode(m.title));
+  // In the queue: the municipality first, since a meeting titled just "Council" can come from any of them.
+  title.appendChild(document.createTextNode(inQueue && m.feedName ? m.feedName + ": " + m.title : m.title));
   var row = el("div", { "class": "row", id: (inQueue ? "q-" : "m-") + m.id }, title, actions, el("div", { "class": "sub", text: sub }),
     linksLine(m), hist);
   return row;

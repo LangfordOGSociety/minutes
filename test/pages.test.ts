@@ -554,6 +554,31 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.match(await page.textContent("#sitenav") ?? "", /Admin/);
   });
 
+  it("ui review: one nav label, lengths and zones in words, numbers grouped, the embed previewed in the page", async () => {
+    await app.accounts.create({ email: "ui@example.com", role: "admin", password: "ui password 123", verified: true });
+    const page = await signIn("ui@example.com", "ui password 123", "/account");
+    await page.waitForSelector("#sitenav a");
+    const nav = await page.textContent("#sitenav") ?? "";
+    assert.match(nav, /For developers/);
+    assert.doesNotMatch(nav, /Embed & API/);
+    // Lengths read as lengths, not clock times; the zone has a name.
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".mtitle");
+    assert.deepEqual(await page.evaluate(() => { const g = globalThis as unknown as { lenOf(n: number): string }; return [60, 3600, 3900, 7260, 20].map((n) => g.lenOf(n)); }), ["1 min", "1 hour", "1 hour 5 min", "2 hours 1 min", "1 min"]);
+    assert.match(await page.evaluate(() => (globalThis as unknown as { TZNAME: string }).TZNAME), /^Pacific Time/);
+    await page.goto(base + "/admin");
+    await page.waitForSelector("#feedsum");
+    assert.deepEqual(await page.evaluate(() => { const g = globalThis as unknown as { groupId(s: string): string }; return ["84342909811", "8434290981", "843429098", "abc"].map((x) => g.groupId(x)); }), ["843 4290 9811", "843 429 0981", "843 429 098", "abc"]);
+    // The embed builder previews in the page, under the code, and keeps the options just set.
+    await page.goto(base + "/account#embed");
+    await page.waitForSelector("#em-m option", { state: "attached" });
+    await page.check("#em-tr");
+    await page.click("#em-prev");
+    await page.waitForSelector("#em-frame iframe");
+    assert.match(await page.getAttribute("#em-frame iframe", "src") ?? "", /\/embed\/.+transcript=1/);
+    assert.match(await page.textContent("#oe-example") ?? "", /^\/oembed\?url=http/);
+  });
+
   it("meeting page: edit and delete controls for admins only", async () => {
     const hand = app.sched.meetings.create({ title: "Parks hearing", platform: "zoom", link: "", start: new Date(Date.now() + 72 * 3_600_000).toISOString(), slug: "parks-hearing" });
     // The public never sees the controls.
@@ -565,6 +590,10 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     await app.accounts.create({ email: "editor@example.com", role: "admin", password: "editor password 1", verified: true });
     const page = await signIn("editor@example.com", "editor password 1", "/m/parks-hearing");
     await page.waitForSelector("#adminbox:not([hidden])");
+    // Closed until asked: Open in admin is what shows; Edit and Delete are behind "Edit or delete".
+    assert.equal(await page.isVisible("#adminbox a:has-text('Open in admin')"), true);
+    assert.equal(await page.isVisible("#adminbox button:has-text('Delete meeting')"), false);
+    await page.click("#adminbox summary");
     await page.click("#adminbox button:has-text('Edit details')");
     await page.waitForSelector("#ed-title");
     assert.equal(await page.inputValue("#ed-title"), "Parks hearing");
@@ -573,6 +602,7 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     await page.click("#adminbox button:has-text('Save')");
     await page.waitForSelector(".mtitle:has-text('Parks and trails hearing')");
     assert.equal(app.sched.meetings.get(hand.id)!.body, "Parks");
+    await page.click("#adminbox summary");
     await page.click("#adminbox button:has-text('Delete meeting')");   // the dialog is accepted
     await page.waitForURL(base + "/");
     assert.equal(app.sched.meetings.get(hand.id), undefined);
@@ -768,6 +798,9 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const top = (sel: string) => page.evaluate((s) => document.querySelector(s)!.getBoundingClientRect().top, sel);
     const [attn, now, next, feeds, recent] = [await top(".o-attn"), await top(".o-now"), await top(".o-next"), await top(".o-feeds"), await top(".o-recent")];
     assert.ok(attn < now && now < next && next < feeds && feeds < recent, JSON.stringify({ attn, now, next, feeds, recent }));
+    // The settings line is under the cards, as one wrapping flex row (not laid out as loose items above them).
+    assert.ok(await top(".ovmeta") > recent, "settings line under the cards");
+    assert.equal(await page.$eval(".ovmeta", (e) => getComputedStyle(e).display), "flex");
     await page.setViewportSize({ width: 1280, height: 900 });
     // On a wide window the two columns are as before: attention beside "Right now".
     const wide = await page.evaluate(() => ({ a: document.querySelector(".o-attn")!.getBoundingClientRect().left, n: document.querySelector(".o-now")!.getBoundingClientRect().left }));
@@ -783,6 +816,9 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     // Recordings: "recorded" rather than the raw outcome, and a way to the public page.
     await page.goto(base + "/admin#recordings");
     await page.waitForSelector("#recs .row:has-text('council-a')");
+    // The replay header no longer offers the manifest (the server refuses it: it holds the passcode).
+    assert.equal(await page.locator("#recs .row .sub.small").first().isVisible(), true);
+    assert.doesNotMatch(await page.textContent("#recs") ?? "", /\(transcribing\)|manifest/);
     assert.match(await page.textContent("#recs .row:has-text('council-a') .pill") ?? "", /^recorded$/);
     assert.equal(await page.locator("#recs .row:has-text('council-a') a:has-text('Public page')").getAttribute("href"), "/m/council-a");
   });

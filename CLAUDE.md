@@ -193,6 +193,7 @@ captures).
   and IP are behind "Details"); capture outcomes are in plain words;
   revoked/expired API keys are folded away; the account page has no
   "Signed in / Continue" card.
+  UI review follow-up (`docs/ui-review.md`, 2026-11-28): `lenOf`/`TZNAME` (common.ts) for lengths and the zone, `groupId` and `recTranscript` (admin.ts), the meeting page's admin box is closed behind "Edit or delete", the account page previews embeds in a same-origin frame (`frame-src 'self'` on that page only).
 - Architecture review follow-up (`docs/architecture-review.md`): the
   snapshot's lifetime is `max(snapshotMs, 20 x the last rebuild)` so a slow
   volume costs ~5% however many folders; the background timers read the

@@ -194,7 +194,7 @@ function loadUpdates() {
     fill.apply(null, [box].concat(ups.map(function (u) {
       return el("div", { "class": "upd" }, el("span", { "class": "w", text: ago(u.at) }),
         el("span", {}, u.meeting.source && !muni ? el("span", { "class": "src", text: u.meeting.source + " · " }) : null,
-          el("a", { href: "/m/" + encodeURIComponent(u.meeting.id), text: u.meeting.title }), ": " + u.text));
+          el("a", { href: "/m/" + encodeURIComponent(u.meeting.id), text: u.meeting.title }), " ", el("span", { "class": "ev", text: u.text })));
     })));
   }, function (e) { offline(box, e); });
 }

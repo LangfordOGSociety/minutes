@@ -32,7 +32,9 @@ ${PUBLIC_CSS}
 .sharebox > summary, .histbox > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .sharebox[open] > summary, .histbox[open] > summary { margin-bottom: 10px; }
 .adminbox { border: 1px dashed var(--line, #8886); border-radius: 10px; padding: 10px 14px; }
-.adminbox h2 { font-size: 14px; margin: 0 0 8px; }
+.adminbox .adminmore { flex-basis: 100%; }
+.adminbox .adminmore summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.adminbox .adminmore .btns { margin-top: 8px; }
 .adminbox .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .adminbox form { display: grid; gap: 6px; margin-top: 10px; max-width: 560px; }
 .adminbox label { font-size: 13px; color: var(--muted); }
@@ -126,7 +128,7 @@ function banner(m) {
 }
 
 function renderHead(m) {
-  var facts = el("div", { "class": "facts" }, m.source ? muniBadge(m) : null, stagePill(m.stage), whenOf(m.start), m.body && m.body !== m.title ? " · " + m.body : null, m.duration ? " · " + hms(m.duration) : null);
+  var facts = el("div", { "class": "facts" }, m.source ? muniBadge(m) : null, stagePill(m.stage), whenOf(m.start), m.body && m.body !== m.title ? " · " + m.body : null, m.duration ? " · " + lenOf(m.duration) : null);
   fill(document.getElementById("head"), el("h2", { "class": "mtitle", text: m.title }), facts, banner(m));
 }
 
@@ -278,7 +280,7 @@ function renderHistory(m) {
   var d = el("details", { "class": "histbox" }, el("summary", { text: "History (" + m.history.length + (m.history.length === 1 ? " change)" : " changes)") }),
     wrap("div", {}, m.history.map(function (c) {
       return el("div", { "class": "upd" }, el("span", { "class": "w", text: whenOf(c.at) }), el("span", { text: changeText(c) }));
-    })), el("div", { "class": "hint", text: "Changes found on the city's own site, newest first. Times in " + TZ + "." }));
+    })), el("div", { "class": "hint", text: "Changes found on the city's own site, newest first. Times in " + TZNAME + "." }));
   d.open = historyOpen;
   d.addEventListener("toggle", function () { historyOpen = d.open; });
   fill(box, d);
@@ -309,8 +311,10 @@ function renderAdmin(m) {
     api("DELETE", "/api/admin/meetings/" + encodeURIComponent(m.id)).then(function () { location.href = "/"; },
       function (e) { msg.textContent = e.message; });
   } } });
-  fill(box, el("h2", { text: "Admin" }), el("div", { "class": "btns" }, editing ? null : edit, editing ? null : del,
-    el("a", { href: "/admin#recordings", text: "Open in admin" })), el("div", { id: "editform" }), msg);
+  // Closed until asked: the visible action is Open in admin; Edit and Delete sit behind "Edit or delete", out of the public reading order.
+  var more = el("details", { "class": "adminmore" }, el("summary", { text: "Edit or delete" }), el("div", { "class": "btns" }, edit, del));
+  fill(box, el("div", { "class": "btns" }, el("strong", { text: "Admin" }), el("a", { href: "/admin#recordings", text: "Open in admin" }), editing ? null : more),
+    el("div", { id: "editform" }), msg);
   if (editing) openForm();
 }
 function openForm() {
@@ -326,7 +330,7 @@ function openForm() {
     var kids = [].concat(
       field("title", "Title", "text", d.title),
       field("body", "Body or committee", "text", d.body),
-      d.feedId ? [el("div", { "class": "hint", text: "Starts at " + whenOf(d.start) + ". The start comes from " + d.feedName + " and can't be edited here." })]
+      d.feedId ? [el("div", { "class": "hint", text: "Starts at " + whenOf(d.start).replace(/\.$/, "") + ". The start comes from " + d.feedName + " and can't be edited here." })]
         : field("start", "Starts (" + TZ + ")", "datetime-local", localInput(d.start)),
       field("agendaUrl", "Agenda address", "url", d.agendaUrl),
       field("pageUrl", "Meeting page address", "url", d.pageUrl),
