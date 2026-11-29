@@ -2,9 +2,10 @@
  * Recordings on disk (<out>/<slug>/manifest.json), as the admin sees them
  * and as the public sees them.
  *
- * Public = a capture job made this folder, its meeting is public and not
- * cancelled, and there's a video or it's being recorded now. Folders no job
- * points at (made by the CLI, or whose job was deleted) are admin only.
+ * Public = a capture job made this folder, its meeting is public (not hidden,
+ * merged or waiting on review), and there's a video or it's being recorded
+ * now. A cancelled meeting stays public when it already has a video. Folders
+ * no job points at (made by the CLI, or whose job was deleted) are admin only.
  * The public view has no link, outcome, parts or event log, and its `files`
  * are the only files /media will serve for it.
  */
@@ -17,6 +18,13 @@ import { SLUG_RE } from "./util.js";
 /** Marker the server leaves in a folder once it has deleted the sound of a YouTube meeting (parts.ts `pruneAudio`). */
 export const AUDIO_DELETED = "audio.deleted";
 export const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Whether /media and the public lists may show this capture. A cancelled meeting keeps a video it already has. */
+export function shownPublicly(m: { visibility: string; status: string; duplicateOf?: string; review?: string | null }, hasVideo: boolean, active: boolean): boolean {
+  if (m.visibility !== "public" || m.duplicateOf || m.review === "pending" || m.review === "rejected") return false;
+  if (m.status === "cancelled" && !hasVideo) return false;
+  return hasVideo || active;
+}
 
 export interface Recording {
   slug: string;
@@ -137,7 +145,7 @@ export function listRecordings(out: string, sched: Scheduler, tz: string): Recor
     recs.push({
       ...d.rec, files,
       title: meeting && meeting.title !== slug ? meeting.title : slug,
-      public: !!meeting && meeting.visibility === "public" && meeting.status !== "cancelled" && (!!d.rec.video || isActive),
+      public: !!meeting && shownPublicly(meeting, !!d.rec.video, isActive),
       active: isActive,
     });
   }
@@ -148,8 +156,9 @@ export function listRecordings(out: string, sched: Scheduler, tz: string): Recor
 export function toPublic(r: Recording): PublicRecording {
   const { speakers: _, ...files } = r.files;
   // Sound-only recordings have no public video: the page embeds the video from YouTube and the sound is never served.
+  const transcript = r.transcript ? { ...r.transcript, error: null } : null;
   return { slug: r.slug, title: r.title, scheduledStart: r.scheduledStart, active: r.active, video: r.audioOnly ? null : r.video,
-    videoBytes: r.audioOnly ? null : r.videoBytes, duration: r.duration, chapters: r.chapters, transcript: r.transcript, renditions: r.renditions, files };
+    videoBytes: r.audioOnly ? null : r.videoBytes, duration: r.duration, chapters: r.chapters, transcript, renditions: r.renditions, files };
 }
 
 /** The files /media may serve for a public recording. */

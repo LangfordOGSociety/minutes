@@ -87,11 +87,12 @@ export function visible(m: Meeting): boolean {
 
 /** Where a meeting is, for the page's "stage". */
 export function stageOf(m: Meeting, jobs: readonly Job[], rec: Recording | undefined, now: number): Stage {
-  if (m.status === "cancelled") return "cancelled";
   // A finished video being imported (a Granicus clip) isn't a meeting in progress, whatever its date: it is being processed.
   const running = jobs.filter((j) => j.status === "running" || j.status === "stopping");
   if (running.length) return running.every((j) => isArchive(j.link)) ? "stitching" : "live";
   if (rec?.video) return rec.files.transcript ? "ready" : "video_ready";
+  // A cancellation after the video exists keeps the video (handled above). With no video, it is cancelled.
+  if (m.status === "cancelled") return "cancelled";
   const last = jobs.at(-1);
   const start = Date.parse(m.start);
   if (last && (last.status === "scheduled" || last.status === "queued")) return now < start + OVER_AFTER_MS ? "upcoming" : "not_recorded";
@@ -100,6 +101,8 @@ export function stageOf(m: Meeting, jobs: readonly Job[], rec: Recording | undef
     return now - ended < STITCH_WAIT_MS ? "stitching" : "failed";
   }
   if (last && ["failed", "interrupted", "stopped"].includes(last.status)) return "failed";
+  // A later cancelled attempt must not hide an earlier failure when nothing is waiting and there is no video.
+  if (jobs.some((j) => j.status === "failed" || j.status === "interrupted" || j.status === "stopped")) return "failed";
   // No capture at all (listed only, or its job was cancelled).
   const end = m.endEst ? Date.parse(m.endEst) : start + OVER_AFTER_MS;
   return now < Math.max(end, start + 2 * 3_600_000) ? "upcoming" : "not_recorded";

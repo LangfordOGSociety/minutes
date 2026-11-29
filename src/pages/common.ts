@@ -273,8 +273,8 @@ function youtubeFrame(id, o) {
 // screen and the connection at the start, and steps down if playback keeps stalling. The choice is remembered.
 function wrap_(kids) { var d = document.createDocumentFragment(); kids.forEach(function (k) { d.appendChild(k); }); return d; }
 function qualityOptions(r, base) {
-  var opts = [{ key: "orig", label: "Original", height: 100000, url: mediaUrl(base, r.slug, r.video) }];
-  (r.renditions || []).forEach(function (x) { opts.push({ key: String(x.height), label: x.height + "p", height: x.height, url: mediaUrl(base, r.slug, x.file) }); });
+  var opts = [{ key: "orig", label: "Original", height: 100000, url: mediaUrl(base, r.slug, r.video), file: r.video }];
+  (r.renditions || []).forEach(function (x) { opts.push({ key: String(x.height), label: x.height + "p", height: x.height, url: mediaUrl(base, r.slug, x.file), file: x.file }); });
   return opts;
 }
 function autoQuality(opts) {
@@ -317,6 +317,8 @@ function play(r, base, box, extraLinks, o) {
     var t = v.currentTime, was = !v.paused, rate = v.playbackRate;
     cur = q;
     v.src = q.url;
+    var dl = v.parentNode && v.parentNode.querySelector("a[download]");
+    if (dl && q.file) { dl.setAttribute("href", q.url); dl.setAttribute("download", q.file); }
     v.addEventListener("loadedmetadata", function () { v.currentTime = t; v.playbackRate = rate; if (was) v.play(); }, { once: true });
     if (qsel) qsel.value = pickKey(); 
   }

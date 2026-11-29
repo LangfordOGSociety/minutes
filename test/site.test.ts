@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import type { Job } from "../src/jobs.js";
 import type { Meeting } from "../src/meetings.js";
-import type { Recording } from "../src/recordings.js";
+import { shownPublicly, toPublic, type Recording } from "../src/recordings.js";
 import { embedAncestors } from "../src/net.js";
 import { collapseDocFlaps, isUpcoming, joinOf, publicChange, toPublicMeeting, stageOf, visible, type PublicMeeting } from "../src/site.js";
 import { tmpDir, type HasAfter } from "./helpers.js";
@@ -41,6 +41,8 @@ describe("stages", () => {
     assert.equal(stageOf(meeting({ start: at(-30) }), [job("scheduled")], undefined, NOW), "not_recorded");
     assert.equal(stageOf(meeting({ start: at(-2) }), [], undefined, NOW), "upcoming");                      // happening now, not ours
     assert.equal(stageOf(meeting({ status: "cancelled", start: at(5) }), [], undefined, NOW), "cancelled");
+    assert.equal(stageOf(meeting({ status: "cancelled", start: at(-3) }), [job("done")], rec({ video: "council.mp4", files: { transcript: "council.transcript.json" } }), NOW), "ready");
+    assert.equal(stageOf(meeting({ start: at(-3) }), [job("failed"), job("cancelled")], rec(), NOW), "failed");
     // A retry after a failure: the video of whichever attempt has one.
     assert.equal(stageOf(meeting({ start: at(-3) }), [job("failed"), job("done")], rec({ video: "council-2.mp4" }), NOW), "video_ready");
   });
@@ -51,6 +53,15 @@ describe("stages", () => {
       assert.equal(visible(meeting(o)), false, JSON.stringify(o));
     }
     assert.equal(visible(meeting({ review: "approved" })), true);
+    assert.equal(shownPublicly(meeting(), true, false), true);
+    assert.equal(shownPublicly(meeting({ status: "cancelled" }), true, false), true);
+    assert.equal(shownPublicly(meeting({ status: "cancelled" }), false, false), false);
+    assert.equal(shownPublicly(meeting({ duplicateOf: "other" }), true, false), false);
+    assert.equal(shownPublicly(meeting({ review: "rejected" }), true, false), false);
+    assert.equal(shownPublicly(meeting({ review: "pending" }), true, false), false);
+    const hiddenErr = toPublic(rec({ transcript: { status: "failed", stage: null, progress: null, error: "CUDA out of memory", started: null, finished: null, updated: null } }));
+    assert.equal(hiddenErr.transcript?.status, "failed");
+    assert.equal(hiddenErr.transcript?.error, null);
     const p = (stage: PublicMeeting["stage"], hours: number) => ({ stage, start: at(hours) }) as PublicMeeting;
     assert.equal(isUpcoming(p("upcoming", 2), NOW), true);
     assert.equal(isUpcoming(p("live", -1), NOW), true);
