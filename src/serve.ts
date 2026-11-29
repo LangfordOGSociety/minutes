@@ -10,7 +10,7 @@
  *   GET    /api/meetings/:slug       detail + recording + public history; /status is polled
  *   GET    /api/changes              recent announcements, moves, cancellations, documents
  *   GET    /search                   search every public transcript (pages/search.ts)
- *   POST   /mcp                      MCP (JSON-RPC): find_meetings by municipality, date and time, get_meeting, get_transcript, search_transcripts
+ *   POST   /mcp                      MCP (JSON-RPC, needs an API token): find_meetings by municipality, date and time, get_meeting, get_transcript, search_transcripts
  *   GET    /api/search               ?q= &body &from &to &limit &offset: passages with highlighted snippets and a link at the second
  *   GET    /api/recordings           published recordings, public fields only
  *   GET    /media/:slug/:file        a published recording's video, subtitles, transcript, live draft
@@ -431,7 +431,8 @@ export function createApp(o: ServeOpts, entry: string): App {
   const mailsByAccount = new FailureLimiter(3, 3_600_000);
   // Full-text search is the one public endpoint that does real work per request: 60 a minute per client.
   const searchesByIp = new FailureLimiter(o.searchesPerMinute ?? 60, 60_000);
-  const mcpByIp = new FailureLimiter(o.searchesPerMinute ? o.searchesPerMinute * 2 : 120, 60_000);   // MCP calls a minute per client
+  const mcpByIp = new FailureLimiter(10, 60_000);   // refused MCP attempts (no or bad token) a minute per client
+  const mcpByToken = new FailureLimiter(120, 60_000);   // MCP calls a minute per token
   const codeFailsByIp = new FailureLimiter(30, 15 * 60_000);
   const mailer = o.mailer ?? null;
   const site = (o.publicUrl ?? "").replace(/\/$/, "");
@@ -822,13 +823,32 @@ export function createApp(o: ServeOpts, entry: string): App {
         return send(res, 200, all.slice(off, off + int(lim, 50, 1, 500)), { "X-Total-Count": String(all.length) });
       }
       if (parts[0] === "mcp" && parts.length === 1) {
-        // The MCP endpoint (mcp.ts): public, read-only, no sessions and no cookies, so it is exempt from the same-origin rule for writes.
+        // The MCP endpoint (mcp.ts): read-only public data, but only for a signed-in person's API token, so every call is counted against a
+        // token (usage on the account page, revoke to cut off). No sessions and no cookies, so it is exempt from the same-origin rule.
         openCors(res);
         if (method !== "POST") return send(res, 405, { error: "POST JSON-RPC messages here (MCP, streamable HTTP)" }, { Allow: "POST, OPTIONS" });
-        if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, { error: "send application/json" });
         const wait = mcpByIp.blockedFor(ip);
-        if (wait > 0) return send(res, 429, { error: "too many requests; try again in a moment" }, { "Retry-After": String(Math.ceil(wait / 1000)) });
-        mcpByIp.fail(ip);
+        if (wait > 0) return send(res, 429, { error: "too many failed attempts; try again in a moment" }, { "Retry-After": String(Math.ceil(wait / 1000)) });
+        const m = /^Bearer +(\S{1,200})$/i.exec(req.headers.authorization ?? "");
+        const t = m ? tokens.authenticate(m[1]) : null;
+        const u = t ? accounts.get(t.userId) : undefined;
+        if (!t || !u || u.disabledAt || u.mustChangePassword) {
+          mcpByIp.fail(ip);
+          return send(res, 401, { error: req.headers.authorization ? "invalid, expired or revoked token" : "the MCP endpoint needs an API token: send Authorization: Bearer <token> (create one on your account page; see /api/docs#mcp)" },
+            { "WWW-Authenticate": 'Bearer realm="minutes"' + (req.headers.authorization ? ', error="invalid_token"' : "") });
+        }
+        let mcpRoute = "/mcp";
+        const sent = countBytes(res);
+        res.on("close", () => {
+          try { tokens.record({ tokenId: t.id, userId: u.id, route: mcpRoute, file: null, status: res.statusCode, bytes: sent(), ip }); }
+          catch (e) { log.warn("recording MCP usage failed", e); }
+        });
+        const verdict = tokens.limiter(t, "/mcp");
+        if (!verdict.allow) return send(res, 429, { error: "rate limit reached" }, { "Retry-After": String(Math.max(1, Math.ceil(verdict.retryAfterS))) });
+        const perMinute = mcpByToken.blockedFor(t.id);
+        if (perMinute > 0) return send(res, 429, { error: "too many requests; try again in a moment" }, { "Retry-After": String(Math.ceil(perMinute / 1000)) });
+        mcpByToken.fail(t.id);
+        if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, { error: "send application/json" });
         let msg: unknown;
         try { msg = JSON.parse(await readBody(req)); } catch (e) {
           if (e instanceof BadRequest) throw e;
@@ -863,6 +883,9 @@ export function createApp(o: ServeOpts, entry: string): App {
             }) };
           },
         };
+        // Usage names what was asked: "/mcp tools/call find_meetings", "/mcp initialize".
+        const one = (Array.isArray(msg) ? undefined : msg) as { method?: unknown; params?: { name?: unknown } } | undefined;
+        if (one && typeof one.method === "string") mcpRoute = `/mcp ${one.method.slice(0, 40)}${one.method === "tools/call" && typeof one.params?.name === "string" ? " " + one.params.name.slice(0, 40) : ""}`;
         const out = mcpHandle(msg, backend);
         if (out === null) return void res.writeHead(202, { "Access-Control-Allow-Origin": "*" }).end();
         return send(res, 200, out);

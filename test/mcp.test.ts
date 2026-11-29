@@ -112,8 +112,8 @@ describe("MCP protocol", () => {
   });
 });
 
-describe("MCP over HTTP: public data only", () => {
-  let app: App, base: string;
+describe("MCP over HTTP: needs a token, shows public data only", () => {
+  let app: App, base: string, token: string, tokenId: string, reader: Client;
   const cleanups: (() => unknown)[] = [];
   before(async () => {
     const hooks: HasAfter = { after: (fn) => cleanups.push(fn) };
@@ -121,40 +121,93 @@ describe("MCP over HTTP: public data only", () => {
     ({ app, base } = await startApp(hooks, out));
     fixtures(app, out);
     app.syncSearch(true);
+    await app.accounts.create({ email: "reader@example.com", role: "user", password: "reader password 1", verified: true });
+    reader = new Client(base);
+    assert.equal((await reader.login("reader@example.com", "reader password 1")).status, 200);
+    const t = (await reader.post("/api/account/tokens", { label: "my assistant" })).json;
+    token = t.token; tokenId = t.record.id;
   });
   after(async () => { for (const f of cleanups.reverse()) await f(); });
-  const rpc = (c: Client, name: string, args: Record<string, unknown> = {}) =>
-    c.post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+  const post = (body: unknown, tok: string | null = token, h: Record<string, string> = {}) => fetch(base + "/mcp", { method: "POST", body: JSON.stringify(body),
+    headers: { "content-type": "application/json", ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...h } });
+  const rpc = async (name: string, args: Record<string, unknown> = {}) => (await (await post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).json()) as any;
 
-  it("answers JSON-RPC at /mcp without a sign-in, and never shows hidden meetings, links or passcodes", async () => {
-    const c = new Client(base);
-    const init = await c.post("/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
-    assert.equal(init.status, 200); assert.equal(init.json.result.serverInfo.name, "minutes");
-    assert.equal(init.headers.get("access-control-allow-origin"), "*");
-    const found = await rpc(c, "find_meetings", { when: "all", limit: 50 });
-    const ids = found.json.result.structuredContent.meetings.map((m: { id: string }) => m.id);
-    assert.ok(ids.includes("council-a")); assert.ok(!ids.includes("hidden-b") && !ids.includes("orphan-c"), ids.join(","));
-    const one = await rpc(c, "get_meeting", { id: "council-a" });
-    assert.doesNotMatch(one.text, /pwd|429539|87093163922|manifest|capture\.log/);
-    assert.equal((await rpc(c, "get_meeting", { id: "hidden-b" })).json.result.isError, true);
-    const t = await rpc(c, "get_transcript", { id: "council-a" });
-    assert.match(t.json.result.structuredContent.text, /Call to order\./);
-    assert.equal((await rpc(c, "get_transcript", { id: "hidden-b" })).json.result.isError, true);
-    const s = await rpc(c, "search_transcripts", { query: "order" });
-    assert.equal(s.json.result.structuredContent.hits[0].meetingId, "council-a");
-    assert.match(s.json.result.structuredContent.hits[0].url, /\/m\/council-a\?t=1$/);
-  });
-
-  it("other methods and media types are refused; a cross-site page may post (it has no cookies to abuse)", async () => {
-    const c = new Client(base);
-    assert.equal((await c.get("/mcp")).status, 405);
-    const r = await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
-    assert.equal(r.status, 415);
-    const bad = await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{nope" });
-    assert.equal(bad.status, 400); assert.equal((await bad.json() as any).error.code, -32700);
-    const note = await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "application/json", origin: "https://elsewhere.example" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
-    assert.equal(note.status, 202);
+  it("refuses a call with no token or a bad one, and says where to get one", async () => {
+    const none = await post({ jsonrpc: "2.0", id: 1, method: "ping" }, null);
+    assert.equal(none.status, 401);
+    assert.match(none.headers.get("www-authenticate") ?? "", /^Bearer/);
+    assert.match(((await none.json()) as any).error, /API token.*api\/docs#mcp/);
+    const bad = await post({ jsonrpc: "2.0", id: 1, method: "ping" }, "mnt_deadbeef_" + "x".repeat(43));
+    assert.equal(bad.status, 401); assert.match(bad.headers.get("www-authenticate") ?? "", /invalid_token/);
+    assert.equal((await post({ jsonrpc: "2.0", id: 1, method: "ping" }, null, { authorization: "Basic abc" })).status, 401);
+    // The preflight needs no token (browsers send none), and the tools stay unreachable without one.
     const pre = await fetch(base + "/mcp", { method: "OPTIONS" });
     assert.equal(pre.status, 204); assert.match(pre.headers.get("access-control-allow-methods") ?? "", /POST/);
+    assert.match(pre.headers.get("access-control-allow-headers") ?? "", /Authorization/i);
+  });
+
+  it("answers a token's calls with public data only: no hidden meetings, links or passcodes", async () => {
+    const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    assert.equal(init.status, 200); assert.equal(((await init.json()) as any).result.serverInfo.name, "minutes");
+    assert.equal(init.headers.get("access-control-allow-origin"), "*");
+    const found = await rpc("find_meetings", { when: "all", limit: 50 });
+    const ids = found.result.structuredContent.meetings.map((m: { id: string }) => m.id);
+    assert.ok(ids.includes("council-a")); assert.ok(!ids.includes("hidden-b") && !ids.includes("orphan-c"), ids.join(","));
+    const one = await rpc("get_meeting", { id: "council-a" });
+    assert.doesNotMatch(JSON.stringify(one), /pwd|429539|87093163922|manifest|capture\.log/);
+    assert.equal((await rpc("get_meeting", { id: "hidden-b" })).result.isError, true);
+    assert.match((await rpc("get_transcript", { id: "council-a" })).result.structuredContent.text, /Call to order\./);
+    assert.equal((await rpc("get_transcript", { id: "hidden-b" })).result.isError, true);
+    const s = await rpc("search_transcripts", { query: "order" });
+    assert.equal(s.result.structuredContent.hits[0].meetingId, "council-a");
+    assert.match(s.result.structuredContent.hits[0].url, /\/m\/council-a\?t=1$/);
+  });
+
+  it("the developer page documents it: install commands with this site's address, the tools, and a token note", async () => {
+    const page = (await new Client(base).get("/api/docs")).text;
+    assert.match(page, /id="mcp"/);
+    assert.match(page, /claude mcp add --transport http minutes http:\/\/127\.0\.0\.1:\d+\/mcp \\\n  --header "Authorization: Bearer YOUR_TOKEN"/);
+    assert.match(page, /"args": \["mcp-remote", "http:\/\/127\.0\.0\.1:\d+\/mcp", "--header", "Authorization:\$\{MINUTES_AUTH\}"\]/);
+    for (const t of ["list_municipalities", "find_meetings", "get_meeting", "get_transcript", "search_transcripts", "after_time"]) assert.ok(page.includes(t), t);
+    assert.doesNotMatch(page, /YOUR-SITE|\$SITE/);
+    assert.match((await reader.get("/account")).text, /api\/docs#mcp/);
+  });
+
+  it("counts every call against the token, by what was asked", async () => {
+    await post({ jsonrpc: "2.0", id: 9, method: "ping" });
+    await rpc("list_municipalities");
+    await new Promise((r) => setTimeout(r, 50));   // usage is written when the response closes
+    const rows = (app.tokens as unknown as { db: { prepare(s: string): { all(...a: unknown[]): { route: string; status: number }[] } } }).db.prepare("SELECT route, status FROM api_usage WHERE token_id = ?").all(tokenId);
+    const routes = JSON.stringify(rows);
+    assert.ok(rows.every((r) => r.status === 200 || r.status === 202), routes);
+    const days = (await reader.get("/api/account/usage?days=1")).json.days;
+    assert.ok(days[0].requests >= 3, "and on the account page's totals");
+    assert.match(routes, /\/mcp tools\/call find_meetings/); assert.match(routes, /\/mcp ping/); assert.match(routes, /\/mcp tools\/call list_municipalities/);
+    assert.match(JSON.stringify((await reader.get("/api/account/tokens")).json), /"lastUsedAt":"20/);
+  });
+
+  it("stops at once when the token is revoked or its owner is disabled; a session cookie is not a token", async () => {
+    const cookieOnly = await fetch(base + "/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }), headers: { "content-type": "application/json", cookie: reader.cookie } });
+    assert.equal(cookieOnly.status, 401, "signing in is not enough");
+    const second = (await reader.post("/api/account/tokens", { label: "second" })).json;
+    assert.equal((await post({ jsonrpc: "2.0", id: 1, method: "ping" }, second.token)).status, 200);
+    assert.equal((await reader.req("DELETE", `/api/account/tokens/${second.record.id}`)).status, 200);
+    assert.equal((await post({ jsonrpc: "2.0", id: 1, method: "ping" }, second.token)).status, 401);
+    app.accounts.setDisabled("reader@example.com", true);
+    assert.equal((await post({ jsonrpc: "2.0", id: 1, method: "ping" })).status, 401);
+    assert.ok(tokenId);
+  });
+
+  it("GET, other media types and malformed JSON are refused with a token too; a notification gets 202", async () => {
+    // (the owner was disabled above: use a fresh one)
+    await app.accounts.create({ email: "second@example.com", role: "user", password: "second password 1", verified: true });
+    const c = new Client(base);
+    await c.login("second@example.com", "second password 1");
+    const tok = (await c.post("/api/account/tokens", { label: "x" })).json.token as string;
+    assert.equal((await fetch(base + "/mcp", { headers: { authorization: `Bearer ${tok}` } })).status, 405);
+    assert.equal((await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "text/plain", authorization: `Bearer ${tok}` }, body: "{}" })).status, 415);
+    const bad = await fetch(base + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok}` }, body: "{nope" });
+    assert.equal(bad.status, 400); assert.equal(((await bad.json()) as any).error.code, -32700);
+    assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" }, tok, { origin: "https://elsewhere.example" })).status, 202);
   });
 });

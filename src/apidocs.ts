@@ -180,6 +180,8 @@ td:first-child { white-space: nowrap; }
 <h1>minutes API</h1>
 <p class="lead">Public meetings, their recordings and transcripts, as JSON. Version 1, read-only. Machine-readable: <a href="/api/v1/openapi.json">openapi.json</a>.</p>
 
+<p class="lead"><a href="#mcp">Ask an AI assistant about meetings (MCP)</a> &middot; <a href="#embed">Embed a recording</a></p>
+
 <h2>Who needs a token</h2>
 <p>Reading meetings, their status, history and file lists needs <b>no token</b>. <b>Downloading files</b> does. Create one on your <a href="/account">account page</a> (you need an account with a confirmed email; up to 5 active tokens). The token is shown once; keep it like a password. Revoke it there if it leaks.</p>
 <div class="note"><p>Anything that plays in a browser can be saved by anyone. Tokens are for <b>tracking and fair use of bulk access</b>, not for protecting files. Please be kind to the server: download what you need once, and use <code>Range</code> to resume.</p></div>
@@ -209,6 +211,58 @@ curl -H "Authorization: Bearer $TOKEN" -OJ \\
 # resume a partial download
 curl -H "Authorization: Bearer $TOKEN" -C - -OJ "$SITE/api/v1/meetings/{id}/files/{name}"</pre>
 
+<h2 id="mcp">Ask an AI assistant about meetings (MCP)</h2>
+<p><code>$SITE/mcp</code> is an <a href="https://modelcontextprotocol.io">MCP</a> server, so an assistant such as Claude can look up meetings, read transcripts and search what was said. It serves the same public information as the rest of this API. Unlike the endpoints above it <b>always needs a token</b> (any token works; the <code>read</code> scope every token has is enough), so each call is counted against a key you can see and revoke on your <a href="/account">account page</a>.</p>
+
+<h3>1. Get a token</h3>
+<p>On your <a href="/account#keys">account page</a>, API keys tab, make a key (for example "my assistant") and copy it. It is shown once.</p>
+
+<h3>2. Connect your assistant</h3>
+<p><b>Claude Code</b> (one command):</p>
+<pre>claude mcp add --transport http minutes $SITE/mcp \\
+  --header "Authorization: Bearer YOUR_TOKEN"</pre>
+<p><b>Other clients</b> that take a JSON config with remote HTTP servers (Claude Code's <code>.mcp.json</code>, Cursor, VS Code, and similar; the key names differ a little, so check your client's page for <code>type</code> versus <code>transport</code>):</p>
+<pre>{
+  "mcpServers": {
+    "minutes": {
+      "type": "http",
+      "url": "$SITE/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
+  }
+}</pre>
+<p><b>Claude Desktop</b> reaches remote servers through the <code>mcp-remote</code> helper:</p>
+<pre>{
+  "mcpServers": {
+    "minutes": {
+      "command": "npx",
+      "args": ["mcp-remote", "$SITE/mcp", "--header", "Authorization:\${MINUTES_AUTH}"],
+      "env": { "MINUTES_AUTH": "Bearer YOUR_TOKEN" }
+    }
+  }
+}</pre>
+<p>Assistants that can only connect with an OAuth sign-in (some web "connectors") can't use this endpoint yet. Keep the token out of shared files and chats; revoke it on the account page if it leaks.</p>
+
+<h3>3. Ask</h3>
+<p>"What's on the Saanich agenda after 6 pm in December?", "Did Langford council talk about the Goldstream Avenue bylaw this year, and what did the mayor say?", "Summarize the Colwood meeting on 14 December."</p>
+
+<h3>Tools</h3>
+<table>
+<tr><th>Tool</th><th></th></tr>
+<tr><td><code>list_municipalities</code></td><td>The municipalities and bodies followed, with counts of upcoming, past and transcribed meetings. The exact names the other tools take.</td></tr>
+<tr><td><code>find_meetings</code></td><td>Meetings by <code>municipality</code> (a partial name is fine), <code>body</code>, <code>date</code> or <code>from</code>/<code>to</code> (YYYY-MM-DD, local, inclusive), time of day (<code>after_time</code>, <code>before_time</code>, HH:MM 24-hour), <code>when</code> (<code>upcoming</code>, <code>past</code>, <code>all</code>), <code>query</code>, <code>limit</code>, <code>offset</code>. With no dates it lists what is coming up.</td></tr>
+<tr><td><code>get_meeting</code></td><td>One meeting: status, the city's agenda and documents, how to join while it is upcoming or live, video, length, and its public history (moved, cancelled, documents added).</td></tr>
+<tr><td><code>get_transcript</code></td><td>The transcript as <code>[hh:mm:ss] Speaker: text</code>, all of it or a stretch (<code>from_seconds</code>, <code>to_seconds</code>), in pieces of up to <code>max_chars</code> with <code>nextFromSeconds</code> to continue.</td></tr>
+<tr><td><code>search_transcripts</code></td><td>Where something was said: <code>query</code> (words, or a "quoted phrase"), optionally <code>municipality</code>, <code>body</code>, <code>from</code>, <code>to</code>. Each hit has the meeting, speaker, second and a link that starts the video there.</td></tr>
+</table>
+<p>Dates and times are local to the municipality (Pacific time for Langford, Saanich and Colwood), and every result says so. Transcripts are made automatically: words and speaker labels can be wrong. A bad argument comes back as a tool result with <code>isError</code> and a sentence saying what to fix.</p>
+
+<h3>By hand</h3>
+<pre>curl -s $SITE/mcp -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_meetings",
+       "arguments":{"municipality":"Saanich","from":"2026-12-01","to":"2026-12-31","after_time":"18:00"}}}'</pre>
+<p>It is MCP over plain HTTP (streamable HTTP, JSON replies, no sessions): <code>POST</code> JSON-RPC messages; <code>initialize</code>, <code>ping</code>, <code>tools/list</code> and <code>tools/call</code> are supported.</p>
+
 <h2>From a web page</h2>
 <p>Reads are open to any website (CORS <code>*</code>), including <code>Range</code> and the <code>Authorization</code> header, so a page on another site can list meetings, play a recording in a <code>&lt;video&gt;</code> from <code>/media/...</code>, or fetch files. To just show a recording, the <a href="/api/docs#embed">embed</a> is simpler.</p>
 
@@ -218,12 +272,12 @@ curl -H "Authorization: Bearer $TOKEN" -C - -OJ "$SITE/api/v1/meetings/{id}/file
 
 <h2>Errors and limits</h2>
 <ul>
-<li><code>401</code> a token is needed, or the one you sent is invalid, expired or revoked.</li>
+<li><code>401</code> a token is needed (always for <code>/mcp</code>), or the one you sent is invalid, expired or revoked.</li>
 <li><code>403</code> the token lacks the <code>download</code> scope, or the account's email isn't confirmed.</li>
 <li><code>404</code> no such meeting or file (hidden meetings are 404).</li>
-<li><code>429</code> (later) a rate limit, with <code>Retry-After</code> in seconds. None are enforced yet, but write clients to honour it.</li>
+<li><code>429</code> a rate limit, with <code>Retry-After</code> in seconds. <code>/mcp</code> allows 120 calls a minute per token; the rest of the API has none yet, but write clients to honour it.</li>
 </ul>
-<p>Your usage (requests and data per day, your most downloaded files) is on your account page.</p>
+<p>Your usage (requests and data per day, your most downloaded files; MCP calls count as requests) is on your account page.</p>
 </main>
 </body>
 </html>

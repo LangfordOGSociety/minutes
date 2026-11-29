@@ -339,8 +339,9 @@ meeting has a later attempt that worked; off by default.
 **MCP endpoint.** `POST /mcp` lets an AI assistant ask about meetings by
 municipality, date and time of day (`find_meetings`), read one
 (`get_meeting`), its transcript (`get_transcript`) or search what was said
-(`search_transcripts`). Public and read only, same data as the site. See
-`docs/mcp.md`; `claude mcp add --transport http minutes <site>/mcp`.
+(`search_transcripts`). Read only, same data as the site, but it needs an API
+token (counted like any other use). Install steps are on the developer page,
+`/api/docs#mcp`; see also `docs/mcp.md`.
 
 **Permalinks and embedding.** Every public meeting has a permanent page,
 `/m/<slug>` (`?t=90` or `?t=1m30s` starts the video there), and
