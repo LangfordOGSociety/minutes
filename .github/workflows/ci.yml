@@ -36,8 +36,10 @@ jobs:
         run: npm run build
       - name: Shell syntax
         run: for f in entrypoint.sh deploy/k8s/*.sh scripts/*.sh; do bash -n "$f"; done
-      - name: Transcriber syntax
-        run: python3 -m py_compile transcriber/transcribe.py transcriber/bench.py
+      - name: Transcriber syntax and scan tests
+        run: |
+          python3 -m py_compile transcriber/transcribe.py transcriber/bench.py
+          python3 -m unittest discover -s transcriber -p 'test_*.py'
       - uses: azure/setup-kubectl@v5
         with:
           version: 'v1.31.0'

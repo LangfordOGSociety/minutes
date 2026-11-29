@@ -332,7 +332,11 @@ function tail(file: string, bytes = 64 * 1024): string {
 }
 
 /** pace: buckets to throttle this response through (API downloads; see throttle.ts). */
-function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, pace: Bucket[] = []): void {
+/** What the public may keep: a video, a smaller copy or a poster is written once, so a browser or a cache in front may keep it for an hour. Everything
+ *  else (a transcript, the live draft) is asked about each time. Admin media never uses this. */
+const sharedCache = (file: string): string => (/\.(mp4|jpg)$/i.test(file) ? "public, max-age=3600" : "no-cache");
+
+function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, pace: Bucket[] = [], cache = "no-cache"): void {
   const stream = (s: NodeJS.ReadableStream) => {
     if (!pace.length) return void s.pipe(res);
     // pipeline ends everything if the client goes away mid-download.
@@ -340,8 +344,17 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: st
   };
   const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
   if (!type || !existsSync(file)) return send(res, 404, "not found");
-  const size = statSync(file).size;
-  const base = { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": "no-cache" };
+  const st = statSync(file), size = st.size;
+  const etag = `W/"${size.toString(16)}-${Math.round(st.mtimeMs).toString(16)}"`;
+  const base = { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": cache, ETag: etag, "Last-Modified": st.mtime.toUTCString() };
+  // A whole file asked about again: unchanged is a 304 with no body (a Range request is always answered).
+  if (!req.headers.range) {
+    const inm = req.headers["if-none-match"], ims = Date.parse(String(req.headers["if-modified-since"] ?? ""));
+    if ((inm !== undefined && inm.split(",").map((x) => x.trim()).includes(etag)) || (inm === undefined && ims >= Math.floor(st.mtimeMs / 1000) * 1000)) {
+      res.writeHead(304, { "Cache-Control": cache, ETag: etag, "Last-Modified": base["Last-Modified"] });
+      return void res.end();
+    }
+  }
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
   if (m && (m[1] || m[2])) {
     let start = m[1] ? Number(m[1]) : size - Number(m[2]);
@@ -499,13 +512,16 @@ export function createApp(o: ServeOpts, entry: string): App {
   const SNAP_MS = o.snapshotMs ?? 5000;
   let epoch = 0;
   const snapKey = () => `${sched.version}.${sched.meetings.version}.${epoch}`;
+  // How long a snapshot is kept before the disk is looked at again: SNAP_MS, or 20 times what the last rebuild took if that is longer, so a slow
+  // volume (CephFS answering a stat in a millisecond instead of a microsecond) costs at most about 5% of the time however many folders there are.
   const snapshot = <T>(build: () => T): (() => T) => {
-    let kept: { key: string; at: number; v: T } | null = null;
+    let kept: { key: string; at: number; v: T; ttl: number } | null = null;
     return () => {
       const key = snapKey(), now = Date.now();
-      if (kept && kept.key === key && now - kept.at < SNAP_MS) return kept.v;
+      if (kept && kept.key === key && now - kept.at < kept.ttl) return kept.v;
       const v = build();
-      kept = { key, at: now, v };
+      const took = Date.now() - now;
+      kept = { key, at: now, v, ttl: SNAP_MS === 0 ? 0 : Math.max(SNAP_MS, took * 20) };
       return v;
     };
   };
@@ -515,6 +531,7 @@ export function createApp(o: ServeOpts, entry: string): App {
     return { list, bySlug: new Map(list.map((r) => [r.slug, r])) };
   });
   const publicRecordings = () => publicRecs().list;
+  let sitemapKept: { site: ReturnType<typeof publicSite>; base: string; xml: string } | null = null;
 
   /** Bring the transcript search index in step with the files on disk (cheap when nothing changed). */
   let searchSyncedAt = 0, closed = false;
@@ -586,7 +603,7 @@ export function createApp(o: ServeOpts, entry: string): App {
     try {
       const seen = transcriptsSeen;
       const when = (s: string | null | undefined) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
-      for (const r of listRecordings(o.out, sched, o.tz)) {
+      for (const r of recordings()) {
         const t = r.transcript;
         const sig = t ? `${t.status}|${t.started}|${t.finished}|${t.updated}` : "";
         if (seen.get(r.slug) === sig) continue;   // nothing new since the last pass
@@ -604,7 +621,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   const opsTranscripts = () => {
     recordTranscripts();
     if (closed || (!o.session.notifyUrl && !emailOperator)) return;
-    try { ops.transcripts(listRecordings(o.out, sched, o.tz)); } catch (e) { log.warn("checking transcripts for the operator failed", e); }
+    try { ops.transcripts(recordings()); } catch (e) { log.warn("checking transcripts for the operator failed", e); }
   };
   const searchTimer = setInterval(() => { syncSearch(true); opsTranscripts(); }, 120_000);
   searchTimer.unref();
@@ -613,7 +630,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   /** Poster images: a frame of each recording's video, made one at a time in the background. */
   const thumbs = new Thumbs();
   const syncThumbs = (): Promise<number> => {
-    const todo = listRecordings(o.out, sched, o.tz).filter((r) => r.video && !r.audioOnly && !r.files.thumb)
+    const todo = recordings().filter((r) => r.video && !r.audioOnly && !r.files.thumb)
       .map((r) => ({ slug: r.slug, video: path.join(o.out, r.slug, r.video!), dest: path.join(o.out, r.slug, `${r.slug}.jpg`), duration: r.duration }));
     return todo.length ? thumbs.run(todo).catch((e) => { log.warn("making posters failed", e); return 0; }) : Promise.resolve(0);
   };
@@ -630,7 +647,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   };
   const syncRenditions = (): Promise<number> => {
     if (o.renditions === false || closed || captureBusy()) return Promise.resolve(0);
-    const todo = listRecordings(o.out, sched, o.tz).filter((r) => r.video && r.public && !r.audioOnly)
+    const todo = recordings().filter((r) => r.video && r.public && !r.audioOnly)
       .map((r) => ({ slug: r.slug, video: r.video!, dir: path.join(o.out, r.slug), duration: r.duration, have: r.renditions.map((x) => x.height) }));
     return renditions.run(todo, () => closed || captureBusy()).then((n) => { if (n) epoch++; return n; }, (e) => { log.warn("making smaller copies failed", e); return 0; });
   };
@@ -658,7 +675,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   const syncAudio = () => {
     if (closed) return;
     try {
-      for (const r of listRecordings(o.out, sched, o.tz)) {
+      for (const r of recordings()) {
         if (!r.audioOnly || r.audioGone || r.active || r.transcript?.status !== "done" || sched.activeSlugs().has(r.slug)) continue;
         const freed = deleteAudio({ out: o.out, slug: r.slug, days: o.keepAudioDays ?? 0 });
         if (freed !== null) epoch++;
@@ -758,10 +775,10 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (req.method === "HEAD") res.end(); else res.end(buf);
         return true;
       };
-      const media = (slug: string, file: string, allowed: (slug: string, file: string) => boolean) => {
+      const media = (slug: string, file: string, allowed: (slug: string, file: string) => boolean, shared = false) => {
         if (!read || !SLUG_RE.test(slug) || !FILE_RE.test(file) || !allowed(slug, file)) return send(res, 404, "not found");
         if (serveWithNames(slug, file)) return;
-        return serveFile(req, res, path.join(o.out, slug, file));
+        return serveFile(req, res, path.join(o.out, slug, file), [], shared ? sharedCache(file) : "no-cache");
       };
 
       // The site's own address: PUBLIC_URL, else what the request says (a plausible Host only).
@@ -841,10 +858,15 @@ export function createApp(o: ServeOpts, entry: string): App {
       if (read && url.pathname === "/sitemap.xml") {
         const b = base();
         if (!b) return send(res, 404, "not found");
-        const urls = [{ loc: `${b}/` }, { loc: `${b}/search` }, { loc: `${b}/api/docs` },
-          ...publicSite().entries.slice(0, 40_000).map((e) => ({ loc: `${b}/m/${encodeURIComponent(e.m.slug)}`, lastmod: e.m.updatedAt }))];
-        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-          urls.map((u) => `<url><loc>${esc(u.loc)}</loc>${"lastmod" in u && u.lastmod ? `<lastmod>${esc(u.lastmod)}</lastmod>` : ""}</url>`).join("\n") + "\n</urlset>\n";
+        // Built once per snapshot (and per address it is asked at), not per request: crawlers read all of it.
+        const site = publicSite();
+        if (sitemapKept?.site !== site || sitemapKept.base !== b) {
+          const urls = [{ loc: `${b}/` }, { loc: `${b}/search` }, { loc: `${b}/api/docs` },
+            ...site.entries.slice(0, 40_000).map((e) => ({ loc: `${b}/m/${encodeURIComponent(e.m.slug)}`, lastmod: e.m.updatedAt }))];
+          sitemapKept = { site, base: b, xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+            urls.map((u) => `<url><loc>${esc(u.loc)}</loc>${"lastmod" in u && u.lastmod ? `<lastmod>${esc(u.lastmod)}</lastmod>` : ""}</url>`).join("\n") + "\n</urlset>\n" };
+        }
+        const xml = sitemapKept.xml;
         return send(res, 200, xml, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" });
       }
 
@@ -868,7 +890,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (!allow("watch")) return;
         openCors(res);
         const r = publicRecs().bySlug.get(parts[1]);
-        return media(parts[1], parts[2], (_, f) => !!r && publicFiles(r).has(f));
+        return media(parts[1], parts[2], (_, f) => !!r && publicFiles(r).has(f), true);
       }
       if (parts[0] === "doc" && parts.length === 3 && read) {
         if (!allow("watch")) return;
@@ -884,7 +906,11 @@ export function createApp(o: ServeOpts, entry: string): App {
       }
       if (parts[0] === "api" && parts[1] === "recordings" && parts.length === 2 && read) {
         if (!allow("watch")) return;
-        return send(res, 200, publicRecordings());
+        // ?limit=N (with ?offset=) pages it and gives the total in X-Total-Count; without it, every public recording as before.
+        const lim = url.searchParams.get("limit"), all = publicRecordings();
+        if (lim === null) return send(res, 200, all);
+        const off = Math.max(Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0, 0);
+        return send(res, 200, all.slice(off, off + int(lim, 50, 1, 500)), { "X-Total-Count": String(all.length) });
       }
       if (rp[0] === "api" && rp[1] === "search" && rp.length === 2 && read) {
         // "What did council say about X": transcripts of the meetings the public can see (search.ts).
@@ -1280,6 +1306,16 @@ export function createApp(o: ServeOpts, entry: string): App {
         const [, , what, id, sub] = parts;
         if (what === "info" && parts.length === 3 && read) {
           return send(res, 200, { tz: o.tz, tzdata: process.versions.tz ?? null, leadMinutes: o.leadMs / 60_000, maxConcurrent: o.maxConcurrent });
+        }
+        if (what === "backlog" && parts.length === 3 && read) {
+          // What is waiting for the GPU node: transcripts, and the smaller copies. Counts and the oldest, from the snapshot (no scan of its own).
+          const rs = recordings().filter((r) => r.video && !r.active);
+          const oldest = (l: { scheduledStart: string | null }[]) => l.map((r) => r.scheduledStart).filter((x): x is string => !!x).sort()[0] ?? null;
+          const waiting = rs.filter((r) => !r.transcript && !r.files.transcript);
+          const working = rs.filter((r) => r.transcript && r.transcript.status !== "done" && r.transcript.status !== "failed");
+          const copies = rs.filter((r) => r.public && !r.audioOnly && !r.renditions.length);
+          return send(res, 200, { transcripts: { waiting: waiting.length, working: working.length, failed: rs.filter((r) => r.transcript?.status === "failed").length, oldestWaiting: oldest(waiting) },
+            copies: { waiting: copies.length, oldestWaiting: oldest(copies) } });
         }
         if (what === "recordings" && parts.length === 3 && read) {
           // ?limit=N (with ?offset=): the recordings that have something to play or are running, newest first, and the

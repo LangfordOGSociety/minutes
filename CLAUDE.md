@@ -193,6 +193,21 @@ captures).
   and IP are behind "Details"); capture outcomes are in plain words;
   revoked/expired API keys are folded away; the account page has no
   "Signed in / Continue" card.
+- Architecture review follow-up (`docs/architecture-review.md`): the
+  snapshot's lifetime is `max(snapshotMs, 20 x the last rebuild)` so a slow
+  volume costs ~5% however many folders; the background timers read the
+  snapshot (`recordings()`), not their own scans; the encoder's `Scanner`
+  and the transcriber's `pending()` remember each folder by the mtimes of
+  the folder, manifest (and status) and skip an unchanged one without
+  reading it (a quiet pass is 2-3 stats a folder, was ~10 syscalls);
+  `pending()` is newest first and re-asked after each transcript, so
+  tonight's meeting isn't behind an archive import; `/media` for the
+  public sends ETag/Last-Modified (304) and `public, max-age=3600` for
+  mp4/jpg only; the sitemap is built once per snapshot; `/api/recordings`
+  pages with `?limit=`; `/api/admin/backlog` (overview line);
+  `KEEP_PARTS_DAYS=14` in the manifest. `scripts/bench-volume.mjs` times
+  the scans on a volume (run it on the Ceph mount). Not done: see the
+  Status section of that document.
 - Scale (`docs/scaling.md`, `test/scale.test.ts`, 3000 meetings): `serve.ts`
   keeps the recordings list and the public model in snapshots (rebuilt on
   `Meetings.version` / `Scheduler.version` changes, after any write request,

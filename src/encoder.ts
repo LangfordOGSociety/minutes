@@ -25,30 +25,56 @@ import { logger, SLUG_RE } from "./util.js";
 const log = logger("encoder");
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** The recordings that have a stitched video and may want copies. */
-export function scan(root: string): RenditionTask[] {
-  let names: string[] = [];
-  try { names = readdirSync(root); } catch { return []; }
-  const todo: RenditionTask[] = [];
-  for (const slug of names) {
-    if (!SLUG_RE.test(slug)) continue;
-    const dir = path.join(root, slug);
-    let m: { output?: unknown; audioOnly?: unknown; offsets?: { dur?: number }[] };
-    try { m = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")); } catch { continue; }
-    if (m.audioOnly === true || typeof m.output !== "string" || !FILE_RE.test(m.output) || !existsSync(path.join(dir, m.output))) continue;
-    const have: number[] = [];
-    try {
-      for (const f of readdirSync(dir)) {
-        const r = RENDITION_RE.exec(f);
-        if (r && r[1] === slug) have.push(Number(r[2]));
-      }
-    } catch { continue; }
-    const dur = (m.offsets ?? []).reduce((s, o) => s + (Number(o.dur) || 0), 0);
-    todo.push({ slug, video: m.output, dir, duration: dur > 0 ? dur : null, have });
-  }
-  // Newest first: a meeting people are waiting for before an old backfill.
-  return todo.sort((a, b) => statSync(path.join(b.dir, b.video)).mtimeMs - statSync(path.join(a.dir, a.video)).mtimeMs);
+interface Seen { sig: string; task: RenditionTask | null; videoMtime: number }
+
+/** One folder: its task if it has a stitched video that may want copies, and when that video was made. */
+function readFolder(root: string, slug: string): { task: RenditionTask | null; videoMtime: number } {
+  const dir = path.join(root, slug);
+  let m: { output?: unknown; audioOnly?: unknown; offsets?: { dur?: number }[] };
+  try { m = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")); } catch { return { task: null, videoMtime: 0 }; }
+  if (m.audioOnly === true || typeof m.output !== "string" || !FILE_RE.test(m.output)) return { task: null, videoMtime: 0 };
+  let videoMtime: number;
+  try { videoMtime = statSync(path.join(dir, m.output)).mtimeMs; } catch { return { task: null, videoMtime: 0 }; }
+  const have: number[] = [];
+  try {
+    for (const f of readdirSync(dir)) {
+      const r = RENDITION_RE.exec(f);
+      if (r && r[1] === slug) have.push(Number(r[2]));
+    }
+  } catch { return { task: null, videoMtime: 0 }; }
+  const dur = (m.offsets ?? []).reduce((s, o) => s + (Number(o.dur) || 0), 0);
+  return { task: { slug, video: m.output, dir, duration: dur > 0 ? dur : null, have }, videoMtime };
 }
+
+const stamp = (p: string): string => { try { const s = statSync(p); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
+
+/** Remembers each folder by what the folder and its manifest looked like (the folder's mtime moves when a copy or the video appears, the
+ *  manifest's when the capture or stitch ends), and reads again only a folder that changed: with thousands of recordings on CephFS, a
+ *  pass that read every manifest, listed every folder and statted every video (and sorted by statting again) was a metadata storm
+ *  every two minutes. A pass over a quiet volume is two stats a folder. */
+export class Scanner {
+  private seen = new Map<string, Seen>();
+
+  scan(root: string): RenditionTask[] {
+    let names: string[] = [];
+    try { names = readdirSync(root); } catch { return []; }
+    const next = new Map<string, Seen>();
+    for (const slug of names) {
+      if (!SLUG_RE.test(slug)) continue;
+      const dir = path.join(root, slug);
+      const sig = `${stamp(dir)}|${stamp(path.join(dir, "manifest.json"))}`;
+      const old = this.seen.get(slug);
+      if (old && old.sig === sig) { next.set(slug, old); continue; }
+      next.set(slug, { sig, ...readFolder(root, slug) });
+    }
+    this.seen = next;
+    // Newest first: a meeting people are waiting for before an old backfill.
+    return [...next.values()].filter((x): x is Seen & { task: RenditionTask } => x.task !== null).sort((a, b) => b.videoMtime - a.videoMtime).map((x) => x.task);
+  }
+}
+
+/** The recordings that have a stitched video and may want copies (a fresh read of everything: tests, one-off runs). */
+export function scan(root: string): RenditionTask[] { return new Scanner().scan(root); }
 
 /** Half-made copies from a worker that was stopped hard: this is the only worker, so every temporary copy is stale at start. */
 export function clearStale(root: string): number {
@@ -77,6 +103,7 @@ export async function main(env = process.env): Promise<void> {
   const encoder = env.ENCODER === "x264" ? "x264" : "vaapi";
   const r = new Renditions(ladder, { encoder, device: env.VAAPI_DEVICE || "/dev/dri/renderD128", threads: Number.parseInt(env.ENCODER_THREADS ?? "", 10) || 4 });
   const every = (Number.parseInt(env.SCAN_S ?? "", 10) || 120) * 1000;
+  const scanner = new Scanner();
   let stopping = false, wake: (() => void) | null = null;
   const stop = () => { stopping = true; r.abort(); wake?.(); };
   process.on("SIGTERM", stop);
@@ -86,7 +113,7 @@ export async function main(env = process.env): Promise<void> {
   if (cleared) log.info(`removed ${cleared} half-made copy(ies) from a stopped run`);
   for (;;) {
     try {
-      const made = await r.run(scan(root));
+      const made = await r.run(scanner.scan(root));
       if (made) log.info(`pass done: ${made} copy(ies) made`);
     } catch (e) { log.warn("a pass failed", e); }
     if (stopping || env.ENCODE_ONCE === "1") return;

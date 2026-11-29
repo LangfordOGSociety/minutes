@@ -154,23 +154,58 @@ def captures_running() -> bool:
     return bool(active_captures())
 
 
+def _stamp(path: Path):
+    """(mtime, size) of a file or folder, or None: one stat, no reading."""
+    try:
+        s = path.stat()
+    except OSError:
+        return None
+    return (s.st_mtime_ns, s.st_size)
+
+
+def _wants(d: Path) -> bool:
+    m = read_json(d / "manifest.json")
+    if not m or m.get("outcome") in FINAL_OUTCOMES_SKIP or not m.get("output"):
+        return False
+    video = d / m["output"]
+    if not video.exists():
+        return False
+    st = read_json(d / STATUS) or {}
+    if st.get("status") == "failed":
+        return False  # retried on restart (see main) or by deleting the status file
+    if st.get("status") == "done" and st.get("source_mtime") == video.stat().st_mtime:
+        return False
+    return True
+
+
+# Folder name -> (what the folder, its manifest and its status looked like, whether it wants a transcript). A folder that
+# looked the same last time and wanted nothing is skipped on three stats, without reading its files: with thousands of
+# recordings on CephFS this scan runs every poll, and reading every manifest each time is a metadata storm.
+# (Replacing a video in place without touching the folder would go unnoticed; the stitcher renames into place, which does.)
+_PENDING_SEEN: dict[str, tuple] = {}
+
+
 def pending() -> list[Path]:
-    """Finished recordings with a video and no up-to-date transcript, oldest first."""
+    """Finished recordings with a video and no up-to-date transcript, newest first: tonight's meeting does not wait behind an
+    archive import."""
     out = []
-    for d in sorted(p for p in ROOT.iterdir() if p.is_dir()):
-        m = read_json(d / "manifest.json")
-        if not m or m.get("outcome") in FINAL_OUTCOMES_SKIP or not m.get("output"):
+    names = set()
+    with os.scandir(ROOT) as it:
+        folders = sorted((e for e in it if e.is_dir()), key=lambda e: e.name)
+    for e in folders:
+        d = Path(e.path)
+        names.add(e.name)
+        sig = (_stamp(d), _stamp(d / "manifest.json"), _stamp(d / STATUS))
+        seen = _PENDING_SEEN.get(e.name)
+        if seen and seen[0] == sig and not seen[1]:
             continue
-        video = d / m["output"]
-        if not video.exists():
-            continue
-        st = read_json(d / STATUS) or {}
-        if st.get("status") == "failed":
-            continue  # retried on restart (see main) or by deleting the status file
-        if st.get("status") == "done" and st.get("source_mtime") == video.stat().st_mtime:
-            continue
-        out.append(d)
-    return sorted(out, key=lambda d: (d / "manifest.json").stat().st_mtime)
+        wants = _wants(d)
+        _PENDING_SEEN[e.name] = (sig, wants)
+        if wants:
+            out.append((sig[1][0] if sig[1] else 0, d))
+    for gone in set(_PENDING_SEEN) - names:
+        del _PENDING_SEEN[gone]
+    return [d for _, d in sorted(out, key=lambda x: x[0], reverse=True)]
 
 
 # ---------------------------------------------------------------- outputs --
@@ -417,7 +452,10 @@ def live_candidates() -> list[Path]:
         return []
     live_slugs = {j.get("slug") for j in active_captures()}
     out = []
-    for d in sorted(p for p in ROOT.iterdir() if p.is_dir() and p.name in live_slugs):
+    # Only the running captures' folders (a few): not a stat of every folder on the volume at every poll.
+    for d in sorted(ROOT / slug for slug in live_slugs if slug):
+        if not d.is_dir():
+            continue
         m = read_json(d / "manifest.json")
         if m and m.get("outcome") == "pending" and m.get("parts"):
             out.append(d)
@@ -768,10 +806,19 @@ def main() -> int:
                 if (read_json(d / STATUS) or {}).get("stage") != "waiting for live captures":
                     set_status(d, status="queued", stage="waiting for live captures")
         else:
-            for d in todo:
+            # One at a time, asking again after each: a meeting that finished while an archive import was running goes next,
+            # not after the rest of a list made when the import started.
+            tried: set[str] = set()
+            queue = todo
+            while True:
                 if WAIT_FOR_CAPTURES and captures_running():
                     break
-                transcribe(d)
+                nxt = next((d for d in queue if d.name not in tried), None)
+                if nxt is None:
+                    break
+                tried.add(nxt.name)
+                transcribe(nxt)
+                queue = pending()
         if todo and not (WAIT_FOR_CAPTURES and captures_running()):
             idle_since = time.monotonic()
         elif time.monotonic() - idle_since > IDLE_UNLOAD_S and not live_candidates():

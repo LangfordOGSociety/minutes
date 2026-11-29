@@ -4,10 +4,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { clearStale, heightsFromEnv, main, scan } from "../src/encoder.js";
+import { Scanner, clearStale, heightsFromEnv, main, scan } from "../src/encoder.js";
 import { need, tmpDir } from "./helpers.js";
 
 const ffmpeg = need("ffmpeg");
@@ -89,6 +89,28 @@ describe("encoder worker", () => {
     child.kill("SIGTERM");
     await new Promise((r) => setTimeout(r, 1500));
     assert.equal(exited, 0, "SIGTERM ends it cleanly");
+  });
+
+  it("a Scanner reads a folder again only when it changed: the same task for a quiet folder, new copies, new and removed folders seen", (t) => {
+    const root = path.join(tmpDir(t), "rec");
+    const a = recording(root, "a", { age: 2 });
+    recording(root, "b", { age: 1 });
+    const sc = new Scanner();
+    const first = sc.scan(root);
+    assert.deepEqual(first.map((x) => x.slug), ["b", "a"], "newest first");
+    // Nothing changed: the very same task objects, which means no folder was read again.
+    const again = sc.scan(root);
+    assert.equal(again[0], first[0]);
+    assert.equal(again[1], first[1]);
+    // A copy appears in a (the folder's modification time moves): a is read again, b is not.
+    writeFileSync(path.join(a, "a.720p.mp4"), "x");
+    const afterCopy = sc.scan(root);
+    assert.deepEqual(afterCopy.find((x) => x.slug === "a")!.have, [720]);
+    assert.equal(afterCopy.find((x) => x.slug === "b"), first[0]);
+    // A new recording, and one that goes away.
+    recording(root, "c", { age: 0 });
+    rmSync(path.join(root, "b"), { recursive: true });
+    assert.deepEqual(sc.scan(root).map((x) => x.slug), ["c", "a"]);
   });
 });
 
