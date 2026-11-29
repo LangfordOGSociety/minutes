@@ -10,6 +10,7 @@
  *   GET    /api/meetings/:slug       detail + recording + public history; /status is polled
  *   GET    /api/changes              recent announcements, moves, cancellations, documents
  *   GET    /search                   search every public transcript (pages/search.ts)
+ *   POST   /mcp                      MCP (JSON-RPC, needs an API token): find_meetings by municipality, date and time, get_meeting, get_transcript, search_transcripts
  *   GET    /api/search               ?q= &body &from &to &limit &offset: passages with highlighted snippets and a link at the second
  *   GET    /api/recordings           published recordings, public fields only
  *   GET    /media/:slug/:file        a published recording's video, subtitles, transcript, live draft
@@ -122,12 +123,13 @@ import type { Recording } from "./recordings.js";
 import { zonedTime } from "./feeds/time.js";
 import { platformFor } from "./platforms/registry.js";
 import { startBackground } from "./background.js";
+import { mcpHandle, type McpBackend } from "./mcp.js";
 import { FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
-import { Search } from "./search.js";
-import { NamesError, applyNames, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
+import { Search, type Seg as SearchSeg } from "./search.js";
+import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
 import { prepareVocab } from "./agendavocab.js";
@@ -202,7 +204,7 @@ const MAX_URL = 2048;
 const CORS_EXPOSE = "Content-Length, Content-Range, Accept-Ranges, Retry-After, WWW-Authenticate";
 /** Files the admin's /admin/media may serve: media, subtitles and the transcript's own JSON, not the manifest (it holds the join link and passcode). */
 export const adminMediaOk = (f: string): boolean => !f.endsWith(".json") || /(\.transcript|\.speakers|\.zoom-captions)\.json$|^(live|speaker-names)\.json$/.test(f);
-const corsPath = (p: string[]) => (p[0] === "api" && (p[1] === "v1" || p[1] === "meetings" || p[1] === "changes" || p[1] === "search")) || p[0] === "media" || p[0] === "oembed";
+const corsPath = (p: string[]) => (p[0] === "api" && (p[1] === "v1" || p[1] === "meetings" || p[1] === "changes" || p[1] === "search")) || p[0] === "media" || p[0] === "oembed" || p[0] === "mcp";
 function openCors(res: http.ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Expose-Headers", CORS_EXPOSE);
@@ -429,6 +431,8 @@ export function createApp(o: ServeOpts, entry: string): App {
   const mailsByAccount = new FailureLimiter(3, 3_600_000);
   // Full-text search is the one public endpoint that does real work per request: 60 a minute per client.
   const searchesByIp = new FailureLimiter(o.searchesPerMinute ?? 60, 60_000);
+  const mcpByIp = new FailureLimiter(10, 60_000);   // refused MCP attempts (no or bad token) a minute per client
+  const mcpByToken = new FailureLimiter(120, 60_000);   // MCP calls a minute per token
   const codeFailsByIp = new FailureLimiter(30, 15 * 60_000);
   const mailer = o.mailer ?? null;
   const site = (o.publicUrl ?? "").replace(/\/$/, "");
@@ -536,6 +540,15 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
   const publicRecordings = () => publicRecs().list;
   let listedFor: ReturnType<typeof publicSite> | null = null;   // the public model the search index's listing was last brought in step with
+  /** Search the listed transcripts: who may be found is kept on the index rows (migration 19), refreshed whenever the public model was rebuilt, so a hide shows at the next search. */
+  const listedSearch = (q: string, f: Parameters<Search["searchListed"]>[1]) => {
+    const site = publicSite();
+    if (listedFor !== site) {
+      search.setListing(site.entries.filter((e) => e.rec?.public && e.rec.files.transcript).map((e) => ({ recSlug: e.rec!.slug, meetingId: e.m.id, body: e.m.body ?? null, source: e.p.source, start: e.m.start })));
+      listedFor = site;
+    }
+    return search.searchListed(q, f);
+  };
   let sitemapKept: { site: ReturnType<typeof publicSite>; base: string; xml: string } | null = null;
 
   let closed = false;   // set by close(); the alert pass checks it
@@ -647,11 +660,11 @@ export function createApp(o: ServeOpts, entry: string): App {
         return false;
       };
       if (method === "OPTIONS" && corsPath(parts)) {
-        res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-          "Access-Control-Allow-Headers": "Authorization, Range, Content-Type", "Access-Control-Max-Age": "86400" });
+        res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Authorization, Range, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id", "Access-Control-Max-Age": "86400" });
         return void res.end();
       }
-      if (!read && !sameOrigin(req)) return send(res, 403, "cross-origin request refused");
+      if (!read && !sameOrigin(req) && !(parts[0] === "mcp" && parts.length === 1)) return send(res, 403, "cross-origin request refused");
       const jsonBody = async (): Promise<Record<string, unknown> | null> => {
         if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) { send(res, 415, "send JSON"); return null; }
         try {
@@ -749,7 +762,7 @@ export function createApp(o: ServeOpts, entry: string): App {
       // --- for search engines ---
       if (read && url.pathname === "/robots.txt") {
         const b = base();
-        return send(res, 200, ["User-agent: *", "Disallow: /admin", "Disallow: /api/", "Allow: /api/docs", "Disallow: /login", "Disallow: /account", "Disallow: /embed/", "Disallow: /oembed",
+        return send(res, 200, ["User-agent: *", "Disallow: /admin", "Disallow: /api/", "Allow: /api/docs", "Disallow: /login", "Disallow: /account", "Disallow: /embed/", "Disallow: /oembed", "Disallow: /mcp",
           ...(b ? [`Sitemap: ${b}/sitemap.xml`] : [])].join("\n") + "\n", { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" });
       }
       if (read && url.pathname === "/sitemap.xml") {
@@ -809,6 +822,74 @@ export function createApp(o: ServeOpts, entry: string): App {
         const off = Math.max(Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0, 0);
         return send(res, 200, all.slice(off, off + int(lim, 50, 1, 500)), { "X-Total-Count": String(all.length) });
       }
+      if (parts[0] === "mcp" && parts.length === 1) {
+        // The MCP endpoint (mcp.ts): read-only public data, but only for a signed-in person's API token, so every call is counted against a
+        // token (usage on the account page, revoke to cut off). No sessions and no cookies, so it is exempt from the same-origin rule.
+        openCors(res);
+        if (method !== "POST") return send(res, 405, { error: "POST JSON-RPC messages here (MCP, streamable HTTP)" }, { Allow: "POST, OPTIONS" });
+        const wait = mcpByIp.blockedFor(ip);
+        if (wait > 0) return send(res, 429, { error: "too many failed attempts; try again in a moment" }, { "Retry-After": String(Math.ceil(wait / 1000)) });
+        const m = /^Bearer +(\S{1,200})$/i.exec(req.headers.authorization ?? "");
+        const t = m ? tokens.authenticate(m[1]) : null;
+        const u = t ? accounts.get(t.userId) : undefined;
+        if (!t || !u || u.disabledAt || u.mustChangePassword) {
+          mcpByIp.fail(ip);
+          return send(res, 401, { error: req.headers.authorization ? "invalid, expired or revoked token" : "the MCP endpoint needs an API token: send Authorization: Bearer <token> (create one on your account page; see /api/docs#mcp)" },
+            { "WWW-Authenticate": 'Bearer realm="minutes"' + (req.headers.authorization ? ', error="invalid_token"' : "") });
+        }
+        let mcpRoute = "/mcp";
+        const sent = countBytes(res);
+        res.on("close", () => {
+          try { tokens.record({ tokenId: t.id, userId: u.id, route: mcpRoute, file: null, status: res.statusCode, bytes: sent(), ip }); }
+          catch (e) { log.warn("recording MCP usage failed", e); }
+        });
+        const verdict = tokens.limiter(t, "/mcp");
+        if (!verdict.allow) return send(res, 429, { error: "rate limit reached" }, { "Retry-After": String(Math.max(1, Math.ceil(verdict.retryAfterS))) });
+        const perMinute = mcpByToken.blockedFor(t.id);
+        if (perMinute > 0) return send(res, 429, { error: "too many requests; try again in a moment" }, { "Retry-After": String(Math.ceil(perMinute / 1000)) });
+        mcpByToken.fail(t.id);
+        if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, { error: "send application/json" });
+        let msg: unknown;
+        try { msg = JSON.parse(await readBody(req)); } catch (e) {
+          if (e instanceof BadRequest) throw e;
+          return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+        }
+        const site = publicSite();
+        const backend: McpBackend = {
+          tz: o.tz, now: () => Date.now(), meetings: () => site.entries.map((e) => e.p), url: (p) => (base() ? base() + p : p),
+          meeting: (id) => {
+            const e = site.find(id);
+            if (!e) return undefined;
+            const history = collapseDocFlaps(sync.changes({ meetingId: e.m.id, kinds: PUBLIC_KINDS, limit: 100 }).flatMap((c) => publicChange(c, e.m, e.p.source) ?? []));
+            return { p: e.p, history };
+          },
+          transcript: (id) => {
+            const e = site.find(id);
+            const f = e?.rec?.public ? e.rec.files.transcript : undefined;
+            if (!e?.rec || !f) return null;
+            try {
+              const dir = path.join(o.out, e.rec.slug);
+              const segs = nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], readNames(dir));
+              return segs.filter((s) => typeof s.start === "number" && typeof s.text === "string" && s.text.trim())
+                .map((s) => ({ start: s.start!, end: s.end ?? s.start!, speaker: s.label ?? "", text: s.text! }));
+            } catch { return null; }
+          },
+          search: (q, f) => {
+            syncSearch();
+            const r = listedSearch(q, { source: f.municipality, body: f.body, from: f.from?.toISOString(), to: f.to?.toISOString(), limit: f.limit });
+            return { total: r.total, hits: r.hits.flatMap((h) => {
+              const e = site.byId.get(h.meetingId);
+              return e ? [{ meetingId: e.p.id, t: Math.floor(h.start), speaker: h.speaker || null, text: h.parts.map((x) => x.text).join(""), title: e.p.title, municipality: e.p.source, start: e.p.start }] : [];
+            }) };
+          },
+        };
+        // Usage names what was asked: "/mcp tools/call find_meetings", "/mcp initialize".
+        const one = (Array.isArray(msg) ? undefined : msg) as { method?: unknown; params?: { name?: unknown } } | undefined;
+        if (one && typeof one.method === "string") mcpRoute = `/mcp ${one.method.slice(0, 40)}${one.method === "tools/call" && typeof one.params?.name === "string" ? " " + one.params.name.slice(0, 40) : ""}`;
+        const out = mcpHandle(msg, backend);
+        if (out === null) return void res.writeHead(202, { "Access-Control-Allow-Origin": "*" }).end();
+        return send(res, 200, out);
+      }
       if (rp[0] === "api" && rp[1] === "search" && rp.length === 2 && read) {
         // "What did council say about X": transcripts of the meetings the public can see (search.ts).
         if (!allow("watch")) return;
@@ -825,12 +906,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         const from = day(sp.get("from")), to = day(sp.get("to"), 1), body = sp.get("body")?.slice(0, 100).toLowerCase(), source = sp.get("source")?.slice(0, 100).toLowerCase();
         syncSearch();
         const site = publicSite();
-        // Who may be found is kept on the index rows (migration 19), refreshed whenever the public model was rebuilt: a hide shows at the next search.
-        if (listedFor !== site) {
-          search.setListing(site.entries.filter((e) => e.rec?.public && e.rec.files.transcript).map((e) => ({ recSlug: e.rec!.slug, meetingId: e.m.id, body: e.m.body ?? null, source: e.p.source, start: e.m.start })));
-          listedFor = site;
-        }
-        const r = search.searchListed(q, { body, source, from: from?.toISOString(), to: to?.toISOString(), limit: int(sp.get("limit"), 20, 1, 50), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) });
+        const r = listedSearch(q, { body, source, from: from?.toISOString(), to: to?.toISOString(), limit: int(sp.get("limit"), 20, 1, 50), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) });
         return send(res, 200, { query: q, terms: r.terms, total: r.total, hits: r.hits.flatMap((h) => {
           const e = site.byId.get(h.meetingId);
           return e ? [{ meeting: { id: e.p.id, title: e.p.title, body: e.p.body, source: e.p.source, sourceColor: e.p.sourceColor, start: e.p.start }, t: Math.floor(h.start), speaker: h.speaker || null, parts: h.parts,

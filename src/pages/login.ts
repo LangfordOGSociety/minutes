@@ -210,7 +210,7 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
 
   <section id="tokens" hidden>
     <h2>API tokens</h2>
-    <p class="hint">For scripts that download recordings and transcripts. Listing meetings needs no token. See the <a href="/api/docs">API docs</a>.</p>
+    <p class="hint">For scripts that download recordings and transcripts, and for connecting an AI assistant to the <a href="/api/docs#mcp">MCP endpoint</a>, which always needs one. Listing meetings in the API needs no token. See the <a href="/api/docs">API docs</a>.</p>
     <div id="toklist"></div>
     <div class="newtok" id="newtok" hidden>
       <div class="msg ok">Copy this token now. It won't be shown again.</div>
