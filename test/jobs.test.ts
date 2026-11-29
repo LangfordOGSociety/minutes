@@ -118,3 +118,23 @@ describe("Scheduler", () => {
     assert.deepEqual(JSON.parse(readFileSync(path.join(out, "active.json"), "utf8")), []);
   });
 });
+
+describe("capture output reaches the server's log", () => {
+  it("forwards a child's lines whole and tagged with the folder, skipping blank lines", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { forwardLines } = await import("../src/jobs.js");
+    const s = new PassThrough(), seen: string[] = [];
+    forwardLines(s, "council-2026-12-08", (x) => seen.push(x));
+    s.write("2026-12-08T02:00:00.000Z INFO  runner   joining https://zoom.us/j/87093163922\n\n2026-12-08T02:00:0");
+    s.write("5.000Z INFO  runner   in_meeting\n");
+    s.write("joining https://zoom.us/j/87093163922?pwd=429539&x=1 and \"https://app.zoom.us/wc/join/1?pwd=abc123\"\n");
+    s.end("last line without a newline");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(seen, [
+      "[council-2026-12-08] 2026-12-08T02:00:00.000Z INFO  runner   joining https://zoom.us/j/87093163922\n",
+      "[council-2026-12-08] 2026-12-08T02:00:05.000Z INFO  runner   in_meeting\n",
+      "[council-2026-12-08] joining https://zoom.us/j/87093163922?pwd=<hidden>&x=1 and \"https://app.zoom.us/wc/join/1?pwd=<hidden>\"\n",
+      "[council-2026-12-08] last line without a newline\n",
+    ]);
+  });
+});
