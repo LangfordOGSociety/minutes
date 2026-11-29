@@ -33,17 +33,20 @@ main.cols > div > section + section { margin-top: 20px; }
 .tabs .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 11px; text-align: center; }
 .tabs .badge.n { background: var(--live); }
 .tabs .badge[hidden] { display: none; }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; } .tabs a { white-space: nowrap; } }
+@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); } .tabs::after { content: ""; flex: 0 0 28px; } .tabs a { white-space: nowrap; } }
 .ov { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 .ov > div > section + section { margin-top: 20px; }
-.ovmeta { grid-column: 1 / -1; margin: 0; }
+.row .sub.small { font-size: 12px; opacity: .85; }
+.row .actions button.quiet { background: none; border-color: transparent; color: var(--muted); }
+.row .actions button.quiet:hover { color: var(--ink); }
+.ovmeta { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 details.moreopts > summary { cursor: pointer; font-size: 14px; color: var(--muted); margin: 12px 0 4px; }
 .change-detail summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .audit-who { color: var(--muted); }
 @media (max-width: 900px) {
   .ov { grid-template-columns: 1fr; }
   /* One column on a phone, in the order that matters: what needs a person, what is happening, what is next. */
-  .ov > div { display: contents; }
+  .ov > div:not(.ovmeta) { display: contents; }   /* not the settings line: it is one flex row, ordered last */
   .ov > div > section + section { margin-top: 0; }
   .ov .o-attn { order: 1; } .ov .o-now { order: 2; } .ov .o-next { order: 3; } .ov .o-feeds { order: 4; } .ov .o-recent { order: 5; } .ovmeta { order: 6; }
 }
@@ -206,6 +209,22 @@ var MEDIA = "/admin/media/";
 function aapi(method, url, body) { return api(method, url, body, true); }
 
 // A capture or recording by what it is (municipality and title), not its folder name; the folder name stays as small text.
+/** A meeting number the way people read it: 843 4290 9811. */
+function groupId(id) {
+  var d = String(id || "").replace(/\s+/g, "");
+  if (!/^\d{9,11}$/.test(d)) return String(id || "");
+  return d.length === 9 ? d.replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3") : d.length === 10 ? d.replace(/(\d{3})(\d{3})(\d{4})/, "$1 $2 $3") : d.replace(/(\d{3})(\d{4})(\d{4})/, "$1 $2 $3");
+}
+/** One short word or two for where a recording's transcript is: the state once, no stage in brackets. */
+function recTranscript(r) {
+  var t = r.transcript;
+  if (r.files && r.files.transcript) return "transcript";
+  if (!r.video) return "";
+  if (!t) return "waiting for the transcriber";
+  if (t.status === "failed") return "transcript failed";
+  if (t.status === "done") return "transcript";
+  return "transcribing" + (t.progress !== null && t.progress !== undefined ? " " + t.progress + "%" : "");
+}
 function jobName(j) { return (j.source ? j.source + ": " : "") + (j.title || j.slug); }
 var REC_STATUS = { ended: "recorded", stopped: "stopped", running: "recording", blocked: "blocked", not_started: "never started", failed: "failed", archive_failed: "import failed", unknown: "no result", ended_after_interruption: "recorded, with a gap" };
 function recName(r) { return (r.source ? r.source + ": " : "") + (r.title && r.title !== r.slug ? r.title : r.slug); }
@@ -235,17 +254,19 @@ function renderJobs(jobs) {
         if (confirm("Cancel the capture of " + jobName(j) + "?")) cancel(j.id);
       } } }));
     } else if (j.status !== "cancelled" && !jobs.some(function (o) { return o.meetingRef === j.meetingRef && o.status in ACTIVE; })) {
-      actions.appendChild(el("button", { text: "Record again", on: { click: function () {
+      actions.appendChild(el("button", { "class": "quiet", text: "Record again", on: { click: function () {
         if (confirm("Record this meeting again? A new capture starts now (or at the meeting's time if that's still ahead), in a new folder.")) {
           aapi("POST", "/api/admin/jobs/" + j.id + "/retry").then(refresh, function (e) { alert(e.message); });
         }
       } } }));
     }
-    var sub = "Starts " + fmt(j.start) + " · meeting " + j.meetingId + " · joins as “" + j.name + "”" + (j.hasEmail ? " · email set" : "") + " · folder " + j.slug;
+    // The time and what became of it; the number, the recorder's name and the folder are the small line below.
+    var sub = fmt(j.start);
     if (j.outcome) sub += " · " + (OUTCOME_TEXT[j.outcome] || j.outcome.replace(/_/g, " "));
     if (j.error) sub += " · " + j.error;
+    var small = "Meeting " + groupId(j.meetingId) + " · joins as “" + j.name + "”" + (j.hasEmail ? " · email set" : "") + " · folder " + j.slug;
     box.appendChild(el("div", { "class": "row" + (watching === j.id || (editing && editing.id === j.id) ? " selected" : "") },
-      el("div", { "class": "title", title: j.slug }, pill(j.status), jobName(j)), actions, el("div", { "class": "sub", text: sub })));
+      el("div", { "class": "title", title: j.slug }, pill(j.status), jobName(j)), actions, el("div", { "class": "sub", text: sub }), el("div", { "class": "sub small", text: small })));
   });
 }
 
@@ -261,7 +282,7 @@ function renderRecs(recs) {
     var parts = r.parts.length + (r.parts.length === 1 ? " part" : " parts");
     var sub = fmt(r.scheduledStart) + " · " + parts + (r.chapters.length > 1 ? " · " + (r.chapters.length - 1) + " gap(s)" : "") +
       (r.videoBytes ? " · " + mb(r.videoBytes) : "") + (r.audioGone ? " · sound deleted after the transcript (the video is on YouTube)" : r.audioOnly ? " · sound only (the video is on YouTube)" : "") + (r.video ? "" : r.active ? " · recording now" : " · no video") +
-      (r.files && r.files.transcript ? " · transcript" : r.video && transcriptNote(r) ? " · " + transcriptNote(r).toLowerCase() : "") +
+      (recTranscript(r) ? " · " + recTranscript(r) : "") +
       (r.public ? "" : " · not public");
     var panel = el("div", { "class": "spk-panel", style: "grid-column: 1 / -1" });
     var actions = el("div", { "class": "actions" },
@@ -273,7 +294,7 @@ function renderRecs(recs) {
       } } }) : null,
       r.public ? el("a", { href: "/m/" + encodeURIComponent(r.slug), target: "_blank", rel: "noopener", text: "Public page" }) : null);
     box.appendChild(el("div", { "class": "row" + (selectedRec === r.slug ? " selected" : "") },
-      el("div", { "class": "title", title: r.slug }, statusPill, recName(r)), actions, el("div", { "class": "sub", text: sub + " · folder " + r.slug }), panel));
+      el("div", { "class": "title", title: r.slug }, statusPill, recName(r)), actions, el("div", { "class": "sub", text: sub }), el("div", { "class": "sub small", text: "Folder " + r.slug }), panel));
   });
   if (recTotal > recs.length) {
     box.appendChild(el("div", { "class": "row" }, el("div", { "class": "sub", text: "Showing the latest " + recs.length + " of " + recTotal + " recordings. " }),
@@ -310,7 +331,7 @@ function playRec(r) {
   stopWatching();
   selectedRec = r.slug;
   var p = document.getElementById("player");
-  play(r, MEDIA, p, [el("a", { href: mediaUrl(MEDIA, r.slug, "manifest.json"), target: "_blank", text: "manifest" })]);
+  play(r, MEDIA, p, []);
   document.getElementById("viewer-h").textContent = "Replay";
   refresh();
   p.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -735,7 +756,9 @@ function renderOverview() {
     var h = HEALTH_PILL[f.health] || [f.health, "stopped"];
     return line(el("span", { "class": "pill s-" + h[1], text: h[0] }), f.name, f.parserLabel + (f.lastRunAt ? " · checked " + ago(f.lastRunAt) : " · never checked"));
   });
-  fill.apply(null, [document.getElementById("feedsum")].concat(fs.length ? fs : [el("div", { "class": "empty", text: "No feeds yet. Add one on the Feeds page." })]));
+  var anyOff = feedsNow.some(function (f) { return f.health === "disabled"; });
+  fill.apply(null, [document.getElementById("feedsum")].concat(fs.length ? fs : [el("div", { "class": "empty", text: "No feeds yet. Add one on the Feeds page." })],
+    anyOff ? [el("div", { "class": "hint", text: "A feed that is off isn't checked. Meetings it found earlier stay on the site, but nothing new or changed comes from it." })] : []));
   var b = document.getElementById("b-over");
   b.hidden = !attn.length; b.textContent = String(attn.length);
   var br = document.getElementById("b-review");

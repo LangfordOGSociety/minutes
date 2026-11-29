@@ -175,7 +175,8 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
     </div>
     <label for="em-code">Embed code</label>
     <textarea id="em-code" readonly rows="3"></textarea>
-    <div class="actions"><button type="button" id="em-copy">Copy code</button><a id="em-open" target="_blank" rel="noopener">Preview</a></div>
+    <div class="actions"><button type="button" id="em-copy">Copy code</button><button type="button" id="em-prev">Preview here</button></div>
+    <div id="em-frame" class="prevbox" hidden></div>
     <div class="hint" id="em-link"></div>
 
     <h2 class="sub">Embed upcoming meetings</h2>
@@ -188,8 +189,9 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
     </div>
     <label for="up-code">Embed code</label>
     <textarea id="up-code" readonly rows="3"></textarea>
-    <div class="actions"><button type="button" id="up-copy">Copy code</button><a id="up-open" target="_blank" rel="noopener">Preview</a></div>
-    <p class="hint">Also available: <code>/oembed?url=</code> for sites that support oEmbed, and the JSON API with a key (API keys tab).</p>
+    <div class="actions"><button type="button" id="up-copy">Copy code</button><button type="button" id="up-prev">Preview here</button></div>
+    <div id="up-frame" class="prevbox" hidden></div>
+    <p class="hint">Also available: oEmbed for sites that support it (<code id="oe-example">/oembed?url=</code>), and the JSON API with a key (API keys tab).</p>
   </section>
 
   <section id="p-alerts" hidden>
@@ -382,7 +384,7 @@ function signedOut(pane) {
 
 // --- site header: the same nav as every other page ---
 function drawHeader(user) {
-  var items = [["Meetings", "/"], ["Search", "/search"], ["Embed & API", "/account#embed"]];
+  var items = [["Meetings", "/"], ["Search", "/search"], ["For developers", "/account#embed"]];
   if (user && user.caps.indexOf("admin.view") >= 0) items.push(["Admin", "/admin"]);
   var nav = $("sitenav"); nav.replaceChildren();
   items.forEach(function (x) {
@@ -403,6 +405,18 @@ function drawHeader(user) {
 // --- embed builders ---
 var embedLoaded = false;
 function embedBase() { return location.origin; }
+var embedSrc = "", upSrc = "";
+/** Show the embed in the page, under the code, with the options as set: the iframe is built from the same string that is copied. */
+function showPreview(id, html) {
+  var box = $(id), m = /src="([^"]+)"[^>]*width="(\d+)"[^>]*height="(\d+)"/.exec(html);
+  box.hidden = false;
+  while (box.firstChild) box.removeChild(box.firstChild);
+  if (!m) return;
+  var f = document.createElement("iframe");
+  f.src = m[1].replace(/&amp;/g, "&"); f.width = m[2]; f.height = m[3]; f.title = "Preview"; f.setAttribute("allow", "fullscreen");
+  f.style.maxWidth = "100%"; f.style.border = "0";
+  box.appendChild(f);
+}
 function iframeCode(src, w, hgt, title) {
   return '<iframe src="' + src + '" width="' + w + '" height="' + hgt + '" frameborder="0" allow="fullscreen" allowfullscreen title="' + title.replace(/"/g, "&quot;") + '"></iframe>';
 }
@@ -419,7 +433,9 @@ function drawMeetingEmbed() {
   var src = embedBase() + "/embed/" + encodeURIComponent(sel.value) + (q.length ? "?" + q.join("&") : "");
   var title = sel.options[sel.selectedIndex].getAttribute("data-title") || "Meeting";
   $("em-code").value = iframeCode(src, 640, $("em-tr").checked ? 640 : 360, title);
-  $("em-open").href = src;
+  embedSrc = src;
+  if (!$("em-frame").hidden) showPreview("em-frame", iframeCode(src, 640, $("em-tr").checked ? 640 : 360, title));
+  var oe = $("oe-example"); if (oe) oe.textContent = "/oembed?url=" + encodeURIComponent(embedBase() + "/m/" + sel.value);
   $("em-link").textContent = "Meeting page: " + embedBase() + "/m/" + sel.value;
 }
 function drawUpcomingEmbed() {
@@ -431,7 +447,8 @@ function drawUpcomingEmbed() {
   if ($("up-th").value) q.push("theme=" + $("up-th").value);
   var src = embedBase() + "/embed/upcoming?" + q.join("&");
   $("up-code").value = iframeCode(src, 420, 70 + n * 84, "Upcoming meetings");
-  $("up-open").href = src;
+  upSrc = src;
+  if (!$("up-frame").hidden) showPreview("up-frame", iframeCode(src, 420, 70 + n * 84, "Upcoming meetings"));
 }
 function copyFrom(id, btn) {
   var v = $(id); v.select();
@@ -463,6 +480,8 @@ $("em-t").addEventListener("input", drawMeetingEmbed);
 ["up-s", "up-b", "up-n", "up-th"].forEach(function (id) { $(id).addEventListener("input", drawUpcomingEmbed); });
 $("em-copy").addEventListener("click", function () { copyFrom("em-code", $("em-copy")); });
 $("up-copy").addEventListener("click", function () { copyFrom("up-code", $("up-copy")); });
+$("em-prev").addEventListener("click", function () { if (embedSrc) { showPreview("em-frame", $("em-code").value); } });
+$("up-prev").addEventListener("click", function () { if (upSrc) { showPreview("up-frame", $("up-code").value); } });
 $("snip").textContent = "curl -H \"Authorization: Bearer mnt_YOUR_KEY\" \\\n  " + location.origin + "/api/v1/meetings?scope=upcoming";
 
 // --- account tabs (#keys, #embed, #alerts, #password) ---

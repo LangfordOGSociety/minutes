@@ -65,3 +65,20 @@ Fade or pad the end of the tab row so the cut-off tab is obviously scrollable.
 3. **Quieter admin rows.** Collapse the meeting-page admin box. Shorten a capture row and a recording row to state, title, and time, with the folder and the meeting id in the small text.
 
 Sources: the running site, `src/pages/admin.ts`, `src/pages/login.ts`.
+
+## Status
+
+Worked through on 28 Nov 2026.
+
+**Done**
+- Phone overview: `.ov > div:not(.ovmeta)` is the only div that becomes `display: contents`, so the settings line stays one wrapping flex row under the cards (tested at 390 px).
+- Nav: the account and sign-in pages say "For developers", like every other page.
+- Meeting page for an admin: the box shows Admin and Open in admin; Edit details and Delete meeting are behind "Edit or delete" (closed). The doubled period is gone.
+- Captures and recordings: the state is shown once (the pill), the line under the title is the time and what became of it, and the meeting number (grouped, `843 4290 9811`), the recorder's name and the folder are a smaller second line. "transcribing 42% (transcribing)" is now "transcribing 42%". Record again is a quiet button. The replay no longer offers the manifest, which the server now refuses (security review).
+- Feeds: a disabled feed leads with Edit; Run now and Delete are quiet. The review queue titles a meeting "Municipality: Title". The overview Feeds card says a feed that is off is not checked and what that means for meetings already on the site.
+- Home and meeting page: lengths read "1 hour 5 min", the zone reads "Pacific Time (Canada)", and a recent update's event is one unbroken phrase after the title.
+- Embed builder: "Preview here" shows the embed under the code with the options as set (the account page's CSP allows frames of its own site, nothing else); the oEmbed line is a full example for the chosen meeting.
+- Admin tabs on a phone fade at the right edge, with room to scroll the last tab clear.
+
+**Not changed**
+- The three header rows an admin sees on a phone (brand, site nav, tabs) are as they were.

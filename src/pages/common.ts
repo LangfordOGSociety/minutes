@@ -132,6 +132,19 @@ function fmt(iso) { return iso ? fmtDT.format(new Date(iso)) : "?"; }
 function mb(n) { return n === null || n === undefined ? "" : (n / 1048576).toFixed(n > 1e8 ? 0 : 1) + " MB"; }
 function hms(s) { s = Math.round(s); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0"); }
+/** A meeting's length in words ("1 hour 5 min"), not as a clock time. */
+function lenOf(s) {
+  var m = Math.round(s / 60), h = Math.floor(m / 60); m = m % 60;
+  if (!h) return Math.max(m, 1) + " min";
+  return h + (h === 1 ? " hour" : " hours") + (m ? " " + m + " min" : "");
+}
+/** "Pacific Time" for the server's zone id, where the browser knows the name. */
+var TZNAME = (function () {
+  try {
+    var p = new Intl.DateTimeFormat("en", { timeZone: TZ, timeZoneName: "longGeneric" }).formatToParts(new Date()).filter(function (x) { return x.type === "timeZoneName"; })[0];
+    return p ? p.value : TZ;
+  } catch (e) { return TZ; }
+})();
 function ago(iso) {
   var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (m < 1) return "just now";
@@ -385,7 +398,7 @@ function loadTranscript(url, v, box) {
     fill(box,
       el("div", { "class": "thead" }, el("h4", { text: "Transcript" }), search),
       segs.length ? list : el("div", { "class": "hint", text: "No speech was found." }),
-      el("div", { "class": "hint", text: "Made automatically: words and speaker labels can be wrong, so check the video before quoting. Times in " + TZ + "." +
+      el("div", { "class": "hint", text: "Made automatically: words and speaker labels can be wrong, so check the video before quoting. Times in " + TZNAME + "." +
         (t.names_applied ? " Some speaker names were added by hand." : "") }),
       el("details", { "class": "techdetails" }, el("summary", { "class": "hint", text: "How it was made" }),
         el("div", { "class": "hint", text: "Whisper " + (t.model || "") + " transcript. " +
@@ -450,6 +463,8 @@ main { max-width: 1100px; margin: 0 auto; padding: 12px 24px 40px; }
 .upd:last-child { border-bottom: 0; }
 .upd .w { color: var(--muted); font-variant-numeric: tabular-nums; }
 .upd a { overflow-wrap: anywhere; }
+.upd .ev { white-space: nowrap; color: var(--muted); }
+.upd .ev::before { content: "\2013  "; }
 @media (max-width: 600px) { .upd { grid-template-columns: 1fr; gap: 0; } }
 .crumbs { margin: 4px 0 12px; font-size: 14px; }
 .mtitle { font-size: 22px; line-height: 1.25; text-transform: none; letter-spacing: -.01em; color: var(--ink); margin: 0 0 6px; overflow-wrap: anywhere; font-weight: 700; }
@@ -521,7 +536,7 @@ function muniBadge(m) {
 }
 
 function meetingCard(m) {
-  var sub = [whenOf(m.start), m.body && m.body !== m.title ? m.body : null, m.duration ? hms(m.duration) : null].filter(Boolean).join(" · ");
+  var sub = [whenOf(m.start), m.body && m.body !== m.title ? m.body : null, m.duration ? lenOf(m.duration) : null].filter(Boolean).join(" · ");
   var quiet = m.stage === "cancelled" || m.stage === "not_recorded" || m.stage === "failed";
   return el("a", { "class": "mcard" + (quiet ? " quiet" : ""), href: "/m/" + encodeURIComponent(m.id) },
     m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : null,
