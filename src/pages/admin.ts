@@ -1,6 +1,6 @@
 /**
  * /admin: schedule and run captures, watch the bot's screen and log, the
- * Zoom login banner, every recording (incl. failed attempts). Admin only;
+ * Zoom login banner, every recording (incl. failed attempts), webhooks. Admin only;
  * its APIs are under /api/admin and its files under /admin/media, so a
  * proxy can restrict all of it by path.
  *
@@ -90,6 +90,7 @@ label.check[hidden] { display: none; }
   <a href="#captures">Captures</a>
   <a href="#recordings">Recordings</a>
   <a href="#people">People &amp; access</a>
+  <a href="#webhooks">Webhooks</a>
   <a href="#audit">Audit log</a>
   <a href="/admin/feeds">Feeds<span class="badge n" id="b-review" hidden></span></a>
 </nav>
@@ -185,6 +186,29 @@ label.check[hidden] { display: none; }
       <div class="hint" id="tokusage"></div>
     </section>
   </div>
+</main>
+
+<main id="t-webhooks" hidden>
+  <section>
+    <h2>Webhooks</h2>
+    <p class="hint">minutes sends a JSON POST when the events you pick happen. The body is the public meeting (title, time, page, embed address with the transcript on) and what the capture or recording did. It never includes the join link or passcode. Each request is signed: the X-Minutes-Signature header is <code>t=unix time,v1=hmac</code>, and the hmac is SHA-256 of that time, a dot, and the raw body, using the secret shown once when the webhook is created. A redirect is refused. Smaller copies can send again when another size is ready. The test button sends <code>webhook.test</code>.</p>
+    <form id="whform" autocomplete="off">
+      <label for="whlabel">Name</label>
+      <input id="whlabel" maxlength="80" required placeholder="Council notifications">
+      <label for="whurl">Address</label>
+      <input id="whurl" type="url" required placeholder="https://example.com/minutes" maxlength="2000">
+      <div class="hint">Events</div>
+      <label class="check"><input type="checkbox" value="meeting.scheduled" checked> Meeting scheduled</label>
+      <label class="check"><input type="checkbox" value="recording.started" checked> Recording started</label>
+      <label class="check"><input type="checkbox" value="recording.ended" checked> Recording ended</label>
+      <label class="check"><input type="checkbox" value="transcription.ended" checked> Transcript ready</label>
+      <label class="check"><input type="checkbox" value="diarization.ended" checked> Speakers separated</label>
+      <label class="check"><input type="checkbox" value="encoding.ended" checked> Smaller copies ready</label>
+      <div class="actions"><button class="primary" type="submit">Add webhook</button></div>
+      <div class="msg" id="whmsg" role="status"></div>
+    </form>
+    <div class="list" id="whlist"><div class="empty">Loading...</div></div>
+  </section>
 </main>
 
 <main id="t-audit" hidden>
@@ -627,11 +651,16 @@ function describeAudit(e) {
     case "speakers.update": return "Named the speakers of " + who;
     case "documents.run": return "Fetched the cities' documents now";
     case "recording.parts.prune": return "Deleted raw capture files that were no longer needed";
+    case "webhook.create": return "Added the webhook " + who;
+    case "webhook.update": return "Changed the webhook " + who;
+    case "webhook.delete": return "Deleted the webhook " + who;
+    case "webhook.test": return "Sent a test to the webhook " + who;
   }
   return e.action.replace(/\./g, " ") + (who ? ": " + who : "");
 }
 var AUDIT_ACTIONS = { "feed.update": "Feed changes", "feed.run": "Feed runs", "feed.create": "Feeds added", "feed.delete": "Feeds deleted", "user.update": "User changes", "user.create": "Accounts created",
-  "account.password": "Password changes", "login.check": "Zoom login checks", "meeting.edit": "Meeting edits", "meeting.delete": "Meetings deleted", "job.create": "Captures scheduled", "token.create": "API keys made", "token.revoke": "API keys revoked" };
+  "account.password": "Password changes", "login.check": "Zoom login checks", "meeting.edit": "Meeting edits", "meeting.delete": "Meetings deleted", "job.create": "Captures scheduled", "token.create": "API keys made", "token.revoke": "API keys revoked",
+  "webhook.create": "Webhooks added", "webhook.update": "Webhook changes", "webhook.delete": "Webhooks deleted", "webhook.test": "Webhook tests" };
 function auditRow(e) {
   var b = e.before || {}, a = e.after || {}, keys = Object.keys(a).length ? Object.keys(a) : Object.keys(b);
   var detail = null;
@@ -678,8 +707,60 @@ aapi("GET", "/api/admin/info").then(function (i) {
     el("span", null, "joins ", el("b", { text: i.leadMinutes + " min" }), " early"), el("span", null, "up to ", el("b", { text: String(i.maxConcurrent) }), " at once"));
 });
 
-// --- tabs: #overview (default), #captures, #recordings, #people, #audit ---
-var TABS = ["overview", "captures", "recordings", "people", "audit"];
+function whState(d) {
+  if (!d) return "No deliveries yet";
+  if (d.pending) return "Waiting to send " + d.event;
+  if (d.status >= 200 && d.status < 300) return "Last " + d.event + " delivered (" + d.status + ")";
+  return "Last " + d.event + " failed" + (d.error ? ": " + d.error : "");
+}
+function loadWebhooks() {
+  var box = document.getElementById("whlist");
+  aapi("GET", "/api/admin/webhooks").then(function (d) {
+    var list = d.webhooks || [];
+    if (!list.length) { fill(box, el("div", { "class": "empty", text: "No webhooks yet." })); return; }
+    fill.apply(null, [box].concat(list.map(function (w) {
+      var events = (w.events || []).join(", ");
+      return el("div", { "class": "row" },
+        el("div", { "class": "title" }, el("span", { "class": "pill s-" + (w.enabled ? "done" : "stopped"), text: w.enabled ? "on" : "off" }), w.label),
+        el("div", { "class": "actions" },
+          el("button", { text: "Test", on: { click: function () {
+            aapi("POST", "/api/admin/webhooks/" + w.id + "/test").then(function () { loadWebhooks(); }, function (e) { alert(e.message); });
+          } } }),
+          el("button", { text: w.enabled ? "Turn off" : "Turn on", on: { click: function () {
+            aapi("PATCH", "/api/admin/webhooks/" + w.id, { enabled: !w.enabled }).then(loadWebhooks, function (e) { alert(e.message); });
+          } } }),
+          el("button", { text: "New secret", on: { click: function () {
+            if (!confirm("Replace the signing secret for " + w.label + "? The old one stops working.")) return;
+            aapi("PATCH", "/api/admin/webhooks/" + w.id, { rotateSecret: true }).then(function (r) {
+              alert("New signing secret, shown once:\n" + r.secret);
+              loadWebhooks();
+            }, function (e) { alert(e.message); });
+          } } }),
+          el("button", { text: "Delete", on: { click: function () {
+            if (!confirm("Delete the webhook " + w.label + "?")) return;
+            aapi("DELETE", "/api/admin/webhooks/" + w.id).then(loadWebhooks, function (e) { alert(e.message); });
+          } } })),
+        el("div", { "class": "sub", text: w.url + " · " + events + " · " + whState(w.lastDelivery) }));
+    })));
+  }, function (e) { fill(box, el("div", { "class": "empty", text: e.message })); });
+}
+document.getElementById("whform").addEventListener("submit", function (ev) {
+  ev.preventDefault();
+  var events = [];
+  [].forEach.call(document.querySelectorAll("#whform input[type=checkbox]:checked"), function (c) { events.push(c.value); });
+  var msg = document.getElementById("whmsg");
+  msg.className = "msg"; msg.textContent = "Saving...";
+  aapi("POST", "/api/admin/webhooks", { label: document.getElementById("whlabel").value, url: document.getElementById("whurl").value, events: events }).then(function (d) {
+    msg.className = "msg ok";
+    msg.textContent = "Saved. Signing secret, shown once: " + d.secret;
+    document.getElementById("whlabel").value = "";
+    document.getElementById("whurl").value = "";
+    loadWebhooks();
+  }, function (e) { msg.className = "msg err"; msg.textContent = e.message; });
+});
+
+// --- tabs: #overview (default), #captures, #recordings, #people, #webhooks, #audit ---
+var TABS = ["overview", "captures", "recordings", "people", "webhooks", "audit"];
 function curTab() { var h = location.hash.slice(1); return TABS.indexOf(h) >= 0 ? h : "overview"; }
 function showTab() {
   var cur = curTab();
@@ -689,6 +770,7 @@ function showTab() {
   });
   document.getElementById("login").hidden = cur !== "overview" && cur !== "captures";   // the Zoom login matters where captures are
   if (cur === "audit" && !document.getElementById("audit").childNodes.length) loadAudit();
+  if (cur === "webhooks") loadWebhooks();
 }
 function goTab(t) { if (location.hash !== "#" + t) location.hash = "#" + t; else showTab(); }
 window.addEventListener("hashchange", showTab);

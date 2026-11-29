@@ -2,7 +2,7 @@
  * Audit log of admin actions (#7): who, when, from where, what, and the
  * fields that changed. Written by serve.ts for admin writes and password
  * changes, and by the `minutes user` CLI (actor "cli"). Feeds, meetings,
- * tokens and publishing record here too as they arrive.
+ * tokens, webhooks and publishing record here too as they arrive.
  *
  * Everything stored goes through redact() first: meeting links keep only
  * the meeting number (the passcode never lands here), the email typed into

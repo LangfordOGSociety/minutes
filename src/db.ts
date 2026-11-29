@@ -317,6 +317,37 @@ const MIGRATIONS: string[] = [
    ALTER TABLE transcript_index ADD COLUMN source TEXT;
    ALTER TABLE transcript_index ADD COLUMN start_at TEXT;
    CREATE INDEX transcript_index_listed ON transcript_index (listed) WHERE listed = 1;`,
+
+  // 20: outbound webhooks (src/webhooks.ts). The secret signs each delivery;
+  // webhook_seen remembers events already handled so a restart, and the
+  // transcripts already on disk at deploy, are not sent again.
+  `CREATE TABLE webhooks (
+     id         TEXT PRIMARY KEY,
+     label      TEXT NOT NULL,
+     url        TEXT NOT NULL,
+     secret     TEXT NOT NULL,
+     events     TEXT NOT NULL,
+     enabled    INTEGER NOT NULL DEFAULT 1,
+     created_at TEXT NOT NULL
+   );
+   CREATE TABLE webhook_deliveries (
+     id         TEXT PRIMARY KEY,
+     webhook_id TEXT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+     event      TEXT NOT NULL,
+     event_key  TEXT NOT NULL,
+     body       TEXT NOT NULL,
+     attempts   INTEGER NOT NULL DEFAULT 0,
+     status     INTEGER,
+     error      TEXT,
+     next_at    TEXT,
+     created_at TEXT NOT NULL,
+     UNIQUE (webhook_id, event_key)
+   );
+   CREATE INDEX webhook_deliveries_due ON webhook_deliveries (next_at);
+   CREATE TABLE webhook_seen (
+     key TEXT PRIMARY KEY,
+     at  TEXT NOT NULL
+   );`,
 ];
 
 export function openDb(file: string): DB {

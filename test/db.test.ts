@@ -14,6 +14,7 @@ describe("db", () => {
     assert.ok(v >= 2);
     const cols = (db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("meeting_id"));
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'webhooks'").get());
   });
 
   it("migration 2 gives each existing job its own meeting", (t) => {
