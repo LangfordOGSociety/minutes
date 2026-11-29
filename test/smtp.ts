@@ -54,6 +54,6 @@ export class MemoryMailer implements Mailer {
   /** The 6-digit code in the last message to `to`. */
   code(to: string): string | null {
     const m = [...this.sent].reverse().find((x) => x.to === to);
-    return m ? /\b(\d{6})\b/.exec(m.subject)?.[1] ?? null : null;
+    return m ? /\b(\d{6})\b/.exec(`${m.subject}\n${m.text}`)?.[1] ?? null : null;
   }
 }

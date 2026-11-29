@@ -21,7 +21,7 @@ import { logger } from "./util.js";
 
 const log = logger("mail");
 
-export interface Message { to: string; subject: string; text: string }
+export interface Message { to: string; subject: string; text: string; note?: string }
 
 export interface Mailer {
   readonly from: string;
@@ -173,7 +173,8 @@ export class SmtpMailer implements Mailer {
       await expect([250], "message");
       cmd("QUIT");
       await replies.next().catch(() => null);   // 221; the message is already accepted
-      log.info(`sent "${m.subject}" to ${to.replace(/^(.).*(@.*)$/, "$1***$2")}`);
+      // The subject can carry a one-time code. The log gets a fixed label instead.
+      log.info(`sent ${m.note ?? "mail"} to ${to.replace(/^(.).*(@.*)$/, "$1***$2")}`);
     } finally {
       sock.end();
       sock.destroy();

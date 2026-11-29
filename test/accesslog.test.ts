@@ -18,6 +18,9 @@ describe("access log with the User-Agent", () => {
   it("never logs a secret path: the alert stop link is its route", () => {
     const l = accessLine({ ...e, path: "/alerts/0123456789abcdef0123456789abcdef/stop", route: "/alerts/:token/stop" });
     assert.match(l, /path="\/alerts\/:token\/stop"/); assert.doesNotMatch(l, /0123456789abcdef/);
+    const api = accessLine({ ...e, path: "/api/alerts/0123456789abcdef0123456789abcdef", route: "/api/alerts" });
+    assert.match(api, /path="\/api\/alerts\/:token"/);
+    assert.doesNotMatch(api, /0123456789abcdef/);
   });
 });
 

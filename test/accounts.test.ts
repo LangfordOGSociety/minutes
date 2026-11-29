@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { Accounts, FailureLimiter, ROLE_CAPS, can, generatePassword, hashPassword, verifyPassword } from "../src/accounts.js";
 import { openDb } from "../src/db.js";
+import { Tokens } from "../src/tokens.js";
 import { tmpDir } from "./helpers.js";
 
 function accounts(t: import("node:test").TestContext) {
@@ -93,6 +94,18 @@ describe("Accounts", () => {
     assert.equal(a.session(s2), null);
     a.setDisabled("a@example.com", true);
     assert.equal(a.session(s1), null);
+  });
+
+  it("a password reset revokes API tokens; changing it while signed in keeps them", async (t) => {
+    const { a, db } = accounts(t);
+    const u = await a.create({ email: "a@example.com", role: "user", password: "a long password" });
+    const tokens = new Tokens(db);
+    const kept = tokens.create(u.id, { label: "phone" }).token;
+    const session = a.createSession(u.id);
+    await a.setPassword(u.id, "a new long password", { mustChange: false, keepSession: session });
+    assert.ok(tokens.authenticate(kept));
+    await a.setPassword(u.id, "another long password", { mustChange: false });
+    assert.equal(tokens.authenticate(kept), null);
   });
 
   it("never removes or demotes the last admin", async (t) => {

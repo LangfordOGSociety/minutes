@@ -80,7 +80,7 @@ describe("the file the transcriber reads", () => {
 describe("what the server will fetch", () => {
   it("only public addresses", () => {
     for (const ok of ["8.8.8.8", "203.0.113.9", "2606:4700::1111"]) assert.equal(isPublicAddress(ok), true, ok);
-    for (const bad of ["127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "172.31.255.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "not-an-ip"]) assert.equal(isPublicAddress(bad), false, bad);
+    for (const bad of ["127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "172.31.255.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fe90::1", "febf::1", "ff02::1", "fd00::1", "::ffff:10.0.0.1", "not-an-ip"]) assert.equal(isPublicAddress(bad), false, bad);
   });
 
   it("refuses loopback, private, non-http and credentialed URLs without connecting", async () => {

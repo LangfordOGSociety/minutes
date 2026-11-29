@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { checkUrl, guardedFetch } from "../src/netguard.js";
+import { checkUrl, guardedFetch, pinnedLookup } from "../src/netguard.js";
 
 delete process.env.MINUTES_ALLOW_PRIVATE_HOSTS;   // these tests are about the refusal (the rest of the suite runs with it on, against 127.0.0.1)
 const dns = (m: Record<string, string[]>) => async (h: string) => { if (!m[h]) throw new Error("ENOTFOUND"); return m[h]; };
@@ -38,5 +38,15 @@ describe("outgoing requests stay on the public internet", () => {
   it("gives up on a redirect loop", async () => {
     const fetchImpl = (async () => new Response(null, { status: 302, headers: { location: "https://city.example/again" } })) as unknown as typeof fetch;
     await assert.rejects(guardedFetch("https://city.example/again", {}, { fetchImpl, lookup }), /too many redirects/);
+  });
+
+  it("pins the connection to the addresses already checked", () => {
+    const lookup = pinnedLookup(["203.0.113.5", "2001:db8::5"]);
+    let got: { address: string; family: number }[] = [];
+    lookup("city.example", { all: true }, (_e, addrs) => { got = addrs as { address: string; family: number }[]; });
+    assert.deepEqual(got, [{ address: "203.0.113.5", family: 4 }, { address: "2001:db8::5", family: 6 }]);
+    let one = "";
+    lookup("city.example", {}, (_e, address) => { one = address as string; });
+    assert.equal(one, "203.0.113.5");
   });
 });

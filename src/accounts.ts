@@ -189,7 +189,11 @@ export class Accounts {
       this.db.prepare("UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE id = ?")
         .run(hash, o.mustChange ? 1 : 0, new Date().toISOString(), userId);
       if (o.keepSession) this.db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, sha256(o.keepSession));
-      else this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+      else {
+        this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+        // A reset (no session kept) also retires API tokens. A signed-in change keeps them.
+        this.db.prepare("UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(new Date().toISOString(), userId);
+      }
     });
   }
 

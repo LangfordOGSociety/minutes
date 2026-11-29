@@ -37,13 +37,19 @@ describe("SmtpMailer against a fake server", () => {
     const s = await fakeSmtp({ multiline: true });
     t.after(s.close);
     const m = new SmtpMailer(parseSmtpUrl(s.url, "secret", "minutes <minutes@emc2.build>"));
-    await m.send({ to: "x@example.com", subject: "Your minutes code: 123456", text: "Enter it." });
+    const lines: string[] = [];
+    const orig = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((c: unknown, ...a: unknown[]) => { if (typeof c === "string") lines.push(c); return (orig as (...x: unknown[]) => boolean)(c, ...a); }) as typeof process.stderr.write;
+    t.after(() => { process.stderr.write = orig; });
+    await m.send({ to: "x@example.com", subject: "Your minutes code: 123456", text: "Enter it.", note: "signup code" });
     assert.equal(s.got.length, 1);
     assert.equal(s.got[0].auth, "\0user\0secret");
     assert.equal(s.got[0].from, "<minutes@emc2.build>");
     assert.equal(s.got[0].to, "<x@example.com>");
     assert.deepEqual(s.got[0].commands, ["EHLO emc2.build", "AUTH PLAIN ...", "MAIL FROM:<minutes@emc2.build>", "RCPT TO:<x@example.com>", "DATA", "QUIT"]);
     assert.match(s.got[0].data, /^From: minutes <minutes@emc2\.build>\r\n/);
+    assert.match(lines.join(""), /sent signup code to x\*\*\*@example\.com/);
+    assert.doesNotMatch(lines.join(""), /123456/);
   });
 
   it("fails clearly on bad credentials or a dead server", async (t) => {
