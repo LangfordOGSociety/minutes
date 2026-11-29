@@ -66,6 +66,15 @@ describe("granicus", () => {
     assert.match(ms[0].title, /Wabash Park & Field/);
   });
 
+  it("a same-day time change keeps the external id", () => {
+    const row = (time: string) => `<tr><td>Council</td><td>November 30, 2026 - ${time}</td></tr>`;
+    const id = (time: string) => rowsToMeetings([row(time)], { baseUrl: "https://pittsburgh.granicus.com/", tz: "America/New_York" })[0].externalId;
+    assert.equal(id("02:30 PM"), id("03:00 PM"));
+    assert.notEqual(id("02:30 PM"), rowsToMeetings(
+      [`<tr><td>Council</td><td>December 1, 2026 - 02:30 PM</td></tr>`],
+      { baseUrl: "https://pittsburgh.granicus.com/", tz: "America/New_York" })[0].externalId);
+  });
+
   it("Saanich: nothing listed -> no meetings; listed -> watch page, agenda's Zoom ID, cancelled", async (t) => {
     assert.equal(upcomingRows(saanichEmpty).length, 1);   // "Currently there are no Upcoming Events"
     assert.deepEqual(rowsToMeetings(upcomingRows(saanichEmpty), { baseUrl: "https://saanich.ca.granicus.com/", tz: "America/Vancouver" }), []);

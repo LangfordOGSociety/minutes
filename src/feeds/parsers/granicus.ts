@@ -12,8 +12,9 @@
  * on Pittsburgh's site it's 3 hours off (2:30 PM Eastern as 22:30Z), it
  * seems to be computed in Granicus's own Pacific time.
  *
- * The externalId is a hash of the name and start: Granicus only adds an
- * event_id link once an agenda or stream exists, so it can't be the id.
+ * The externalId is a hash of the name and the local date: Granicus only
+ * adds an event_id link once an agenda or stream exists, so it can't be
+ * the id. A same-day time change keeps the id.
  * Past meetings move to the archive tables and aren't read (they're past,
  * so the sync doesn't count them as removed).
  *
@@ -29,7 +30,7 @@ import { findLink } from "../../platforms/registry.js";
 import { registerParser } from "../registry.js";
 import { decodeEntities, textOf } from "./escribe.js";
 import { parseLooseDate } from "./html.js";
-import { zonedTime } from "../time.js";
+import { localDate, zonedTime } from "../time.js";
 import { ConfigError, cfg, type DetectedMeeting, type FeedParser } from "../types.js";
 
 interface Config { baseUrl: string; viewId: number; timezone?: string; agendas: boolean }
@@ -60,7 +61,7 @@ export function rowsToMeetings(rows: string[], o: { baseUrl: string; tz: string 
     const watch = hrefs.find((h) => /MediaPlayer\.php|ViewEvent|event_id=/i.test(h) && !/AgendaViewer/i.test(h));
     const title = name.replace(/\s+on \d{4}-\d{2}-\d{2} \d{1,2}:\d{2}\s*[AP]M\b\s*(-\s*)?/i, (m, dash) => (dash ? ": " : "")).trim();
     out.push({
-      externalId: createHash("sha1").update(`${name.toLowerCase()}|${start.toISOString()}`).digest("hex").slice(0, 16),
+      externalId: createHash("sha1").update(`${name.toLowerCase()}|${localDate(start, o.tz)}`).digest("hex").slice(0, 16),
       title, start, agendaUrl: agenda, pageUrl: watch ?? agenda, streamUrl: watch,
       link: findLink(hrefs.join("\n")),
       cancelled: /\bcancell?ed\b/i.test(name) || undefined,
