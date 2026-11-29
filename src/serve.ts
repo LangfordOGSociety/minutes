@@ -94,6 +94,7 @@ import { Bucket, Throttle, paced } from "./throttle.js";
 import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { Accounts, AccountError, FailureLimiter, SESSION_MAX_AGE_S, capsFor, checkEmail, checkNewPassword, type Capability, type User } from "./accounts.js";
 import { Audit, type Actor } from "./audit.js";
 import { NightlyBackup, type NightlyOpts } from "./backup.js";
@@ -124,6 +125,7 @@ import { zonedTime } from "./feeds/time.js";
 import { platformFor } from "./platforms/registry.js";
 import { startBackground } from "./background.js";
 import { mcpHandle, type McpBackend } from "./mcp.js";
+import { Registry, routeOf } from "./metrics.js";
 import { FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
@@ -166,6 +168,8 @@ export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
   keepAudioDays?: number;
   /** Remove a failed capture attempt's folder this many days after it, when it recorded nothing worth keeping or a later attempt succeeded (parts.ts). Unset = keep. */
   keepFailedDays?: number;
+  /** Serve Prometheus metrics on this port (its own listener: never reachable through the ingress). Unset = no metrics server. */
+  metricsPort?: number;
   /** Delete a recording's raw capture parts once its MP4 is verified and this many days old (parts.ts). Unset = keep them. */
   keepPartsDays?: number;
   /** How long the recordings list and the public model are kept before being rebuilt, in ms (default 5000; 0 = rebuild every time,
@@ -390,6 +394,9 @@ function screenshot(display: string, width: number, height: number): Promise<Buf
 
 export interface App {
   server: http.Server;
+  /** The Prometheus registry (metrics.ts); `metricsServer()` serves it. */
+  metrics: Registry;
+  metricsServer(): http.Server;
   accounts: Accounts;
   sched: Scheduler;
   audit: Audit;
@@ -622,8 +629,106 @@ export function createApp(o: ServeOpts, entry: string): App {
     return { entries, find, byId, now };
   });
 
+  // --- metrics (metrics.ts): traffic per route, feed runs, and gauges read at scrape time ---
+  const reg = new Registry();
+  const mReq = reg.counter("minutes_http_requests_total", "HTTP requests by route (ids and slugs replaced), audience, method and status class.");
+  const mDur = reg.histogram("minutes_http_request_duration_seconds", "HTTP request time by route, until the response closed.", [0.005, 0.025, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]);
+  const mBytes = reg.counter("minutes_http_response_bytes_total", "Response body bytes written, by route.");
+  const mViews = reg.counter("minutes_meeting_page_views_total", "Meeting page loads (GET /m/:slug, 200), by meeting; meetings past the first 300 count as other.");
+  const viewed = new Set<string>();
+  const mFeedRuns = reg.counter("minutes_feed_runs_total", "Feed runs finished, by feed, trigger and status.");
+  const mFeedDur = reg.histogram("minutes_feed_run_duration_seconds", "How long a feed run took.", [0.5, 1, 2, 5, 10, 20, 30, 60]);
+  const mFeedChanges = reg.counter("minutes_feed_changes_total", "Meeting changes found by feed runs.");
+  const gMeetings = reg.gauge("minutes_meetings", "Public meetings by municipality and stage.");
+  const gMeetingsAll = reg.gauge("minutes_meetings_known", "Meetings in the database, by visibility: public, hidden or duplicate, and waiting for review.");
+  const gTranscribed = reg.gauge("minutes_meetings_with_transcript", "Public meetings that have a transcript, by municipality.");
+  const gRecs = reg.gauge("minutes_recordings", "Recordings on disk by transcript state.");
+  const gRecBytes = reg.gauge("minutes_recordings_video_bytes", "Size of the stitched videos on disk.");
+  const gRecSecs = reg.gauge("minutes_recordings_seconds", "Total length of the recorded video.");
+  const gCaptures = reg.gauge("minutes_captures", "Capture attempts by status.");
+  const gFeed = reg.gauge("minutes_feed_info", "1 for each feed, with its interval in minutes and whether it is enabled.");
+  const gFeedLast = reg.gauge("minutes_feed_last_run_timestamp_seconds", "When a feed last finished a run.");
+  const gFeedOk = reg.gauge("minutes_feed_last_success_timestamp_seconds", "When a feed last ran without an error.");
+  const gFeedNext = reg.gauge("minutes_feed_next_run_timestamp_seconds", "When a feed is due next.");
+  const gFeedFail = reg.gauge("minutes_feed_consecutive_failures", "Failed runs in a row.");
+  const gDb = reg.gauge("minutes_database_bytes", "Size of minutes.db and its write-ahead log.");
+  const gProc = reg.gauge("minutes_process", "Node process: resident memory, heap and event-loop delay (seconds, 99th percentile).");
+  const gStart = reg.gauge("minutes_process_start_time_seconds", "When the process started.");
+  const gBuild = reg.gauge("minutes_build_info", "1, labelled with the Node version.");
+  const loop = monitorEventLoopDelay({ resolution: 20 });
+  loop.enable();
+  gStart.set({}, Math.floor(Date.now() / 1000 - process.uptime()));
+  gBuild.set({ node: process.version }, 1);
+  feeds.onFinish = (e) => {
+    const f = feeds.get(e.feedId);
+    if (!f) return;
+    mFeedRuns.inc({ feed: f.name, trigger: e.trigger, status: e.status });
+    mFeedDur.observe({ feed: f.name }, Math.max(0, Date.parse(e.finishedAt) - Date.parse(e.startedAt)) / 1000);
+    if (e.changes) mFeedChanges.inc({ feed: f.name }, e.changes);
+  };
+  reg.onScrape(() => {
+    const site = publicSite(), recs = recordings(), jobs = sched.list();
+    gMeetings.reset(); gTranscribed.reset(); gMeetingsAll.reset(); gRecs.reset(); gCaptures.reset();
+    for (const e of site.entries) {
+      const l = { municipality: e.p.source ?? "(by hand)" };
+      gMeetings.set({ ...l, stage: e.p.stage }, (gMeetings.get({ ...l, stage: e.p.stage }) ?? 0) + 1);
+      if (e.p.hasTranscript) gTranscribed.set(l, (gTranscribed.get(l) ?? 0) + 1);
+    }
+    const all = sched.meetings.list();
+    gMeetingsAll.set({ state: "public" }, site.entries.length);
+    gMeetingsAll.set({ state: "waiting_for_review" }, all.filter((m) => m.review === "pending").length);
+    gMeetingsAll.set({ state: "hidden_or_duplicate" }, all.filter((m) => m.visibility !== "public" || m.duplicateOf).length);
+    let bytes = 0, secs = 0;
+    for (const r of recs) {
+      const st = r.transcript?.status ?? (r.video ? "none" : "no_video");
+      gRecs.set({ transcript: st }, (gRecs.get({ transcript: st }) ?? 0) + 1);
+      bytes += r.audioOnly ? 0 : r.videoBytes ?? 0; secs += r.duration ?? 0;
+    }
+    gRecBytes.set({}, bytes); gRecSecs.set({}, secs);
+    for (const j of jobs) gCaptures.set({ status: j.status }, (gCaptures.get({ status: j.status }) ?? 0) + 1);
+    for (const g of [gFeed, gFeedLast, gFeedOk, gFeedNext, gFeedFail]) g.reset();
+    for (const f of feeds.list()) {
+      const l = { feed: f.name };
+      gFeed.set({ ...l, interval_minutes: String(f.intervalMin), enabled: String(f.enabled) }, 1);
+      if (f.lastRunAt) gFeedLast.set(l, Date.parse(f.lastRunAt) / 1000);
+      if (f.lastOkAt) gFeedOk.set(l, Date.parse(f.lastOkAt) / 1000);
+      if (f.nextRunAt && f.enabled) gFeedNext.set(l, Date.parse(f.nextRunAt) / 1000);
+      gFeedFail.set(l, f.failures);
+    }
+    let db = 0;
+    for (const f of ["minutes.db", "minutes.db-wal"]) { try { db += statSync(path.join(o.out, f)).size; } catch { /* no wal yet */ } }
+    gDb.set({}, db);
+    const mem = process.memoryUsage();
+    gProc.set({ what: "resident_bytes" }, mem.rss); gProc.set({ what: "heap_used_bytes" }, mem.heapUsed);
+    gProc.set({ what: "event_loop_delay_p99_seconds" }, (loop.percentile(99) || 0) / 1e9);
+    loop.reset();
+  });
+  const metricsServer = (): http.Server => http.createServer((req, res) => {
+    if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/metrics") {
+      res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8", "Cache-Control": "no-store" });
+      return void res.end(reg.render());
+    }
+    res.writeHead(404).end("not found");
+  });
+
   const server = http.createServer({ maxHeaderSize: 16 * 1024, requestTimeout: 30_000, headersTimeout: 15_000 }, async (req, res) => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    const t0 = process.hrtime.bigint(), written = countBytes(res), rpath = (req.url ?? "/").split("?")[0], rmethod = req.method ?? "GET";
+    res.on("close", () => {
+      try {
+        const { route, audience, slug } = routeOf(rpath.length > 300 ? "/x/x/x/x" : rpath);
+        const method = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(rmethod) ? rmethod : "other";
+        mReq.inc({ route, audience, method, status: `${Math.floor(res.statusCode / 100)}xx` });
+        mDur.observe({ route }, Number(process.hrtime.bigint() - t0) / 1e9);
+        mBytes.inc({ route }, written());
+        if (slug && method === "GET" && res.statusCode === 200) {
+          let id = slug.slice(0, 100);
+          try { id = decodeURIComponent(id); } catch { /* keep it raw */ }
+          if (!viewed.has(id)) { if (viewed.size < 300) viewed.add(id); else id = "other"; }
+          mViews.inc({ meeting: id });
+        }
+      } catch { /* never let counting break a response */ }
+    });
     try {
       if ((req.url ?? "").length > MAX_URL) return send(res, 414, "URL too long");
       if (proxies.https(req)) res.setHeader("Strict-Transport-Security", "max-age=15552000");
@@ -1618,11 +1723,12 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
 
   return {
-    server, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts,
+    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts,
     async close() {
       server.close();
       server.closeAllConnections();
       clearInterval(pruneTimer);
+      loop.disable();
       bg.stop();
       closed = true;
       if (emailOperator) setOperatorSink(null);
@@ -1640,6 +1746,11 @@ export async function serve(o: ServeOpts, entry: string): Promise<number> {
   const app = createApp(o, entry);
   await new Promise<void>((resolve) => app.server.listen(o.port, o.host, resolve));
   log.info(`web interface on http://${o.host}:${o.port}/ (admin at /admin; \`minutes user add --admin\` makes an account)`);
+  if (o.metricsPort) {
+    const ms = app.metricsServer();
+    await new Promise<void>((resolve) => ms.listen(o.metricsPort, o.host, resolve));
+    log.info(`Prometheus metrics on port ${o.metricsPort} (/metrics, its own listener, not behind the ingress)`);
+  }
 
   return new Promise<number>((resolve) => {
     let stopping = false;

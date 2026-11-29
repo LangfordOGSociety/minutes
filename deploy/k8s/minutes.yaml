@@ -130,7 +130,7 @@ spec:
         - name: capture
           image: ghcr.io/langfordogsociety/minutes:main
           args: ["serve", "--auth", "/auth/zoom-auth.json"]
-          ports: [{ name: http, containerPort: 8080 }]
+          ports: [{ name: http, containerPort: 8080 }, { name: metrics, containerPort: 9464 }]
           env:
             - { name: CAPTURE_DEBUG, value: "1" }
             - name: CAPTURE_NOTIFY_URL
@@ -161,6 +161,9 @@ spec:
             # A capture attempt that failed (blocked, never started, interrupted) leaves a folder of logs next to the meeting's
             # later, good attempt: remove it 30 days on if it recorded nothing worth keeping or another attempt succeeded.
             - { name: KEEP_FAILED_DAYS, value: "30" }
+            # Prometheus metrics on their own port (never through the ingress); the Service below is annotated for the
+            # monitoring namespace's endpoints scrape, and the NetworkPolicy lets only that namespace in.
+            - { name: METRICS_PORT, value: "9464" }
           resources:
             # x264 1080p30 + Chromium per meeting; two overlapping captures fit.
             # Requests are what's free to reserve on k3s-04; limits use its idle cores.
@@ -308,11 +311,15 @@ kind: Service
 metadata:
   name: minutes
   namespace: minutes
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9464"
+    prometheus.io/path: /metrics
 spec:
   selector: { app: minutes }
-  ports: [{ name: http, port: 8080, targetPort: http }]
+  ports: [{ name: http, port: 8080, targetPort: http }, { name: metrics, port: 9464, targetPort: metrics }]
 ---
-# Only Traefik may reach the web pod's port. TRUSTED_PROXIES trusts the whole pod network for X-Forwarded-For, which is safe
+# Only Traefik may reach the web pod's port (and only Prometheus, in monitoring, its metrics port). TRUSTED_PROXIES trusts the whole pod network for X-Forwarded-For, which is safe
 # only while nothing else in the cluster can open a connection to this port. Egress and the kubelet's probes are unaffected.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -326,6 +333,9 @@ spec:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: traefik-system } }
       ports: [{ port: 8080, protocol: TCP }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      ports: [{ port: 9464, protocol: TCP }]
 ---
 # LAN host: the public site plus the admin (/admin, admin account needed).
 # The public host, minutes.emc2.build, is public.yaml.

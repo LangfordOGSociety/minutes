@@ -146,10 +146,15 @@ export class Feeds {
     return Number(r.lastInsertRowid);
   }
 
+  /** Told after every run ends (metrics). A listener's error never reaches the poller. */
+  onFinish?: (e: { feedId: string; trigger: FeedRun["trigger"]; status: FeedRun["status"]; startedAt: string; finishedAt: string; items: number | null; changes: number | null }) => void;
+
   finishRun(id: number, r: Pick<FeedRun, "status"> & Partial<Pick<FeedRun, "items" | "hash" | "changes" | "error">>, now = new Date()): void {
     this.db.prepare(`UPDATE feed_runs SET finished_at = ?, status = ?, items = ?, hash = ?, changes = ?, error = ? WHERE id = ?`)
       .run(now.toISOString(), r.status, r.items ?? null, r.hash ?? null, r.changes ?? null, r.error?.slice(0, 1000) ?? null, id);
-    const feedId = (this.db.prepare("SELECT feed_id FROM feed_runs WHERE id = ?").get(id) as { feed_id: string } | undefined)?.feed_id;
+    const row = this.db.prepare("SELECT feed_id, trigger, started_at FROM feed_runs WHERE id = ?").get(id) as { feed_id: string; trigger: FeedRun["trigger"]; started_at: string } | undefined;
+    const feedId = row?.feed_id;
+    if (row) { try { this.onFinish?.({ feedId: row.feed_id, trigger: row.trigger, status: r.status, startedAt: row.started_at, finishedAt: now.toISOString(), items: r.items ?? null, changes: r.changes ?? null }); } catch { /* metrics only */ } }
     if (feedId) {
       this.db.prepare(`DELETE FROM feed_runs WHERE feed_id = ? AND id NOT IN
         (SELECT id FROM feed_runs WHERE feed_id = ? ORDER BY id DESC LIMIT ${RUNS_KEPT})`).run(feedId, feedId);
