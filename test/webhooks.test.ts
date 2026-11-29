@@ -42,6 +42,10 @@ describe("webhook addresses", () => {
 describe("delivery", () => {
   it("signs the body, sends once, retries a 500, and drops a 400 or a redirect", async (t) => {
     const db = world(t);
+    const logged: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array) => { logged.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    t.after(() => { process.stderr.write = write; });
     const calls: { url: string; body: string; sig: string | null; event: string | null }[] = [];
     let status = 500;
     const hooks = new Webhooks(db, {
@@ -86,6 +90,13 @@ describe("delivery", () => {
     const last = hooks.list()[0].lastDelivery!;
     assert.equal(last.pending, false);
     assert.match(last.error ?? "", /redirected/);
+    const log = logged.join("");
+    assert.match(log, /recording\.started to 127\.0\.0\.1:9 failed, attempt 1, retrying: HTTP 500/);
+    assert.match(log, /recording\.started delivered to 127\.0\.0\.1:9 \(200\)/);
+    assert.match(log, /recording\.ended to 127\.0\.0\.1:9 gave up after 1: HTTP 400/);
+    assert.match(log, /transcription\.ended to 127\.0\.0\.1:9 gave up after 1: redirected \(302\)/);
+    assert.equal(log.includes("/hook"), false);
+    assert.equal(log.includes(made.secret), false);
   });
 });
 

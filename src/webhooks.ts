@@ -220,16 +220,20 @@ export class Webhooks {
         const attempts = row.attempts + 1;
         const raw = `{"id":${JSON.stringify(row.id)},"event":${JSON.stringify(row.event)},"at":${JSON.stringify(row.created_at)},"data":${row.body}}`;
         const result = await this.post(row.url, row.secret, raw, row.event, row.id);
+        const host = safeHost(row.url);
         if (result.ok) {
           this.db.prepare("UPDATE webhook_deliveries SET status = ?, error = NULL, next_at = NULL WHERE id = ?").run(result.status, row.id);
           this.o.onDelivery?.(row.event, "ok");
+          log.info(`${row.event} delivered to ${host} (${result.status})`);
           sent++;
         } else {
           const stop = !result.retry || attempts >= MAX_ATTEMPTS;
           const next = stop ? null : nowIso(new Date(now.getTime() + delayMs(attempts)));
           this.db.prepare("UPDATE webhook_deliveries SET status = ?, error = ?, next_at = ? WHERE id = ?").run(result.status, result.error, next, row.id);
           this.o.onDelivery?.(row.event, stop ? "dropped" : "retry");
-          if (stop) log.warn(`${row.event} to ${safeHost(row.url)} gave up after ${attempts}: ${result.error}`);
+          log.warn(stop
+            ? `${row.event} to ${host} gave up after ${attempts}: ${result.error}`
+            : `${row.event} to ${host} failed, attempt ${attempts}, retrying: ${result.error}`);
         }
       }
     } catch (e) { log.warn("sending webhooks failed", e); }

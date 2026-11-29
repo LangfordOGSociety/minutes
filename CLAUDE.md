@@ -429,6 +429,8 @@ captures).
   recording, never the join link, passcode or email. Address
   must be public https (`checkUrl` again at send time; redirects refused).
   Failed deliveries retry (8 tries, backoff); 4xx and redirects do not.
+  Each attempt is logged with the host and status (a success at info, a
+  failure at warn); the path and the signing secret are not.
   The first scan of transcripts and copies only records them
   (`webhook_seen`), same as operator messages. A test button sends
   `webhook.test`.
