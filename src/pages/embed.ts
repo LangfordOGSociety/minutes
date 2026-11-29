@@ -82,11 +82,11 @@ function render(m) {
   if (m.hasVideo && m.recording && m.recording.video) {
     var holder = el("div", { style: "display:contents" }), extra = el("div", { id: "extra" });
     var v = play(m.recording, "/media/", holder, [], { bare: true, chapters: WANT.chapters, transcript: WANT.transcript });
-    // play() puts the transcript panel after the video; lift it into the scrolling area.
-    var panel = holder.querySelector(".transcript"), chap = holder.querySelector(".chapters");
+    // play() puts the transcript panel after the video; lift it into the scrolling area. The quality menu stays with the video.
+    var panel = holder.querySelector(".transcript"), chap = holder.querySelector(".chapters"), qsel = holder.querySelector(".quality");
     if (panel) extra.appendChild(panel);
     if (chap) extra.insertBefore(chap, extra.firstChild);
-    fill(box, v, WANT.title ? titleBar(m) : null, extra.childNodes.length ? extra : null);
+    fill(box, v, qsel, WANT.title ? titleBar(m) : null, extra.childNodes.length ? extra : null);
     if (t) v.addEventListener("loadedmetadata", function () { v.currentTime = t; if (playing) v.play().catch(function () {}); }, { once: true });
   } else if (m.embed) {
     // The video is on YouTube: its player fills the frame; the transcript (if asked for) follows it below.
