@@ -177,22 +177,74 @@ describe("feed sync", () => {
     assert.equal(d1.capture, null);
     assert.equal(app.sched.list().filter((j) => j.status === "scheduled").length, 2);   // the manual one and d2
 
-    // A second feed reports the committee 10 min later under the same body.
+    // A second city's feed can use the same body without becoming this meeting.
     const src2 = await fakeSource({ after: (fn) => t.after(fn as () => void) });
     src2.state.meetings = [{ id: "y1", title: "Committee (YouTube)", body: "committee", start: at(72 + 1 / 6) }];
     const f2 = (await admin.post("/api/admin/feeds", { name: "YouTube", parser: "test-json", config: { url: src2.url }, slugPrefix: "yt", policy: "auto" })).json;
     await admin.post(`/api/admin/feeds/${f2.id}/run`);
     const y1 = await byTitle("Committee (YouTube)");
-    assert.equal(y1.duplicateOf.title, "Committee");
+    assert.equal(y1.duplicateOf, null);
+
+    // The same municipality (same folder prefix) still dedups on the body.
+    const src3 = await fakeSource({ after: (fn) => t.after(fn as () => void) });
+    src3.state.meetings = [{ id: "c1", title: "Committee again", body: "committee", start: at(72 + 1 / 6) }];
+    const f3 = (await admin.post("/api/admin/feeds", { name: "Langford again", parser: "test-json", config: { url: src3.url }, slugPrefix: "langford", policy: "auto" })).json;
+    await admin.post(`/api/admin/feeds/${f3.id}/run`);
+    const c1 = await byTitle("Committee again");
+    assert.equal(c1.duplicateOf.title, "Committee");
 
     // Split it, then merge it back by hand.
-    const s = await admin.post(`/api/admin/meetings/${y1.id}/split`);
+    const s = await admin.post(`/api/admin/meetings/${c1.id}/split`);
     assert.equal(s.json.meeting.duplicateOf, null);
     const d2 = await byTitle("Committee");
-    const m = await admin.post(`/api/admin/meetings/${y1.id}/merge`, { into: d2.id });
+    const m = await admin.post(`/api/admin/meetings/${c1.id}/merge`, { into: d2.id });
     assert.equal(m.json.meeting.duplicateOf.id, d2.id);
-    assert.equal((await admin.post(`/api/admin/meetings/${y1.id}/merge`, { into: y1.id })).status, 409);
+    assert.equal((await admin.post(`/api/admin/meetings/${c1.id}/merge`, { into: c1.id })).status, 409);
     assert.ok(manual);
+  });
+
+  it("a new external id with the same title and local day stays the same meeting", async (t) => {
+    const { app, src, run, meetings } = await setup(t, "auto");
+    const a = at(48), b = at(96);
+    src.state.meetings = [
+      { id: "old-a", title: "Council Meeting", body: "Council", start: a, link: ZOOM },
+      { id: "old-b", title: "Committee", body: "Committee", start: b, link: ZOOM2 },
+    ];
+    await run();
+    const before = await meetings();
+    const day = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver" }).format(new Date(iso));
+    const shift = (iso: string) => {
+      const t0 = Date.parse(iso);
+      const plus = new Date(t0 + 30 * 60_000).toISOString();
+      return day(plus) === day(iso) ? plus : new Date(t0 - 30 * 60_000).toISOString();
+    };
+    src.state.meetings = [
+      { id: "new-a", title: "Council Meeting", body: "Council", start: shift(a), link: ZOOM },
+      { id: "new-b", title: "Committee", body: "Committee", start: shift(b), link: ZOOM2 },
+    ];
+    const o = await run();
+    assert.equal(o.status, "ok");
+    const after = await meetings();
+    assert.equal(after.length, 2);
+    for (const m of before) assert.ok(after.some((x: { id: string }) => x.id === m.id));
+    assert.equal(app.sched.meetings.get(before.find((m: { title: string }) => m.title === "Council Meeting").id)!.externalId, "new-a");
+    assert.equal(app.sched.meetings.get(before.find((m: { title: string }) => m.title === "Committee").id)!.externalId, "new-b");
+    assert.equal((await run()).status, "unchanged");
+  });
+
+  it("a schedule that throws is tried again, not stored as a finished result", async (t) => {
+    const { app, src, run } = await setup(t, "auto");
+    src.state.meetings = [{ id: "j1", title: "Council Meeting", body: "Council", start: at(48), link: ZOOM }];
+    const orig = app.sched.scheduleMeeting.bind(app.sched);
+    app.sched.scheduleMeeting = () => { throw new Error("disk full"); };
+    t.after(() => { app.sched.scheduleMeeting = orig; });
+    const o = await run();
+    assert.equal(o.status, "ok");
+    assert.equal(app.sched.list().some((j) => j.status === "scheduled"), false);
+    app.sched.scheduleMeeting = orig;
+    const again = await run();
+    assert.equal(again.status, "ok");
+    assert.equal(app.sched.list().filter((j) => j.status === "scheduled").length, 1);
   });
 
   it("preview shows what would change, saving nothing", async (t) => {

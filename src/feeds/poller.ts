@@ -24,7 +24,7 @@ export const MEETING_DAY_MIN = 5;
 export const MAX_BACKOFF_MIN = 6 * 60;
 export const UNHEALTHY_MS = 24 * 3_600_000;
 
-export interface ApplyResult { changes: number; suspect: boolean; note?: string }
+export interface ApplyResult { changes: number; suspect: boolean; note?: string; jobsFailed?: boolean }
 
 export interface Applier {
   apply(feed: Feed, meetings: DetectedMeeting[], runId: number, now: Date): ApplyResult;
@@ -153,7 +153,8 @@ export class Poller {
           const r = this.applier.apply(f, ms, runId, now);
           out = { status: r.suspect ? "suspect" : "ok", items: ms.length, changes: r.changes, error: null, note: r.note };
           // A suspect result is looked at again next time, not accepted.
-          if (!r.suspect) saveHash = hash;
+          // A suspect result, or a capture that could not be scheduled, is looked at again next time.
+          if (!r.suspect && !r.jobsFailed) saveHash = hash;
         } else {
           out = { status: "ok", items: ms.length, changes: null, error: null };
           saveHash = hash;

@@ -377,6 +377,11 @@ describe("permalinks, embeds and oEmbed", () => {
     await run(feed);
     assert.equal(app.sched.meetings.get(fm.id)!.title, "Our title");
     assert.deepEqual(app.sched.meetings.get(fm.id)!.edited, ["title"]);
+    // Another field changing in the same run must not put the feed's title back.
+    src.state.meetings = [{ id: "a", title: "Council Meeting v3", body: "Council revised", start: at(72), link: ZOOM }];
+    await run(feed);
+    assert.equal(app.sched.meetings.get(fm.id)!.title, "Our title");
+    assert.equal(app.sched.meetings.get(fm.id)!.body, "Council revised");
     // ...and it can't be deleted (the feed would add it again).
     assert.equal((await admin.req("DELETE", `/api/admin/meetings/${fm.slug}`)).status, 409);
 

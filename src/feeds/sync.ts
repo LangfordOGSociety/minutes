@@ -132,19 +132,34 @@ export class Sync implements Applier {
     const near = this.meetings.between(new Date(t - DEDUP_LINK_MS).toISOString(), new Date(t + DEDUP_LINK_MS).toISOString())
       .filter((m) => m.feedId !== feed.id && !m.duplicateOf && m.status !== "cancelled");
     return near.find((m) => link && m.link === link)
-      ?? near.find((m) => d.body && m.body && norm(m.body) === norm(d.body) && Math.abs(Date.parse(m.start) - t) <= DEDUP_BODY_MS);
+      ?? near.find((m) => d.body && m.body && norm(m.body) === norm(d.body) && Math.abs(Date.parse(m.start) - t) <= DEDUP_BODY_MS
+        && m.slug.startsWith(`${feed.slugPrefix}-`));
   }
 
-  plan(feed: Feed, detected: DetectedMeeting[], now: Date): { changes: Planned[]; suspect: boolean; note?: string } {
+  plan(feed: Feed, detected: DetectedMeeting[], now: Date): { changes: Planned[]; suspect: boolean; note?: string; adoptions: { meetingId: string; externalId: string }[] } {
     const existing = this.meetings.byFeed(feed.id);
     const byExt = new Map(existing.map((m) => [m.externalId ?? "", m]));
+    const detectedIds = new Set(detected.map((d) => d.externalId));
     const seen = new Set<string>();
+    const claimed = new Set<string>();
+    const adoptions: { meetingId: string; externalId: string }[] = [];
     const changes: Planned[] = [];
     for (const d of detected) {
       if (!d.externalId || seen.has(d.externalId)) continue;
       seen.add(d.externalId);
       const link = this.linkOf(d);
-      const ex = byExt.get(d.externalId);
+      // A parser that puts the time in the id (or a hash that used to) makes a same-day time change look like a new meeting.
+      // Take the one unmatched row with the same title and local day instead, and keep its id.
+      let ex = byExt.get(d.externalId);
+      if (!ex) {
+        const sameDay = existing.filter((m) => !claimed.has(m.id) && (!m.externalId || !detectedIds.has(m.externalId))
+          && norm(m.title) === norm(d.title) && localDate(new Date(m.start), this.tz) === localDate(d.start, this.tz));
+        if (sameDay.length === 1) {
+          ex = sameDay[0];
+          claimed.add(ex.id);
+          adoptions.push({ meetingId: ex.id, externalId: d.externalId });
+        }
+      }
       if (!ex) {
         const archive = !!link && this.archiveOk({ link, start: d.start.toISOString() }, now);
         const past = !archive && d.start.getTime() < now.getTime() - PAST_MS;
@@ -212,16 +227,16 @@ export class Sync implements Applier {
     }
     // Upcoming meetings the feed no longer lists: flagged only.
     const upcoming = existing.filter((m) => !m.removedAt && m.status !== "cancelled" && Date.parse(m.start) > now.getTime());
-    const gone = upcoming.filter((m) => !seen.has(m.externalId ?? ""));
+    const gone = upcoming.filter((m) => !seen.has(m.externalId ?? "") && !claimed.has(m.id));
     for (const m of gone) {
       const active = this.sched.activeJobFor(m.id);
       changes.push({ kind: "removed", meeting: m, action: "none", after: { removedAt: now.toISOString() },
         effect: active ? `flagged; capture ${active.slug} unchanged` : "flagged" });
     }
     if (gone.length >= SUSPECT_MIN && gone.length > upcoming.length / 2) {
-      return { changes, suspect: true, note: `would remove ${gone.length} of ${upcoming.length} upcoming meetings; nothing applied` };
+      return { changes, suspect: true, note: `would remove ${gone.length} of ${upcoming.length} upcoming meetings; nothing applied`, adoptions };
     }
-    return { changes, suspect: false };
+    return { changes, suspect: false, adoptions };
   }
 
   private uniqueSlug(base: string): string {
@@ -242,7 +257,7 @@ export class Sync implements Applier {
   }
 
   apply(feed: Feed, detected: DetectedMeeting[], runId: number, now: Date): ApplyResult {
-    const { changes, suspect, note } = this.plan(feed, detected, now);
+    const { changes, suspect, note, adoptions } = this.plan(feed, detected, now);
     if (suspect) {
       log.warn(`${feed.name}: suspect run: ${note}`);
       void notify(this.notifyUrl, `minutes feed ${feed.name}: ${note}. Check the feed.`);
@@ -251,7 +266,14 @@ export class Sync implements Applier {
     const iso = now.toISOString();
     const jobsTodo: { change: number; p: Planned; meetingId: string }[] = [];
     let pendingReviews = 0;
+    let jobsFailed = false;
     tx(this.db, () => {
+      for (const a of adoptions) {
+        const cur = this.meetings.get(a.meetingId);
+        if (!cur) continue;
+        cur.externalId = a.externalId;
+        this.meetings.save(cur);
+      }
       for (const p of changes) {
         let m = p.meeting;
         const d = p.detected;
@@ -271,13 +293,14 @@ export class Sync implements Applier {
           if (p.kind === "removed") cur.removedAt = iso;
           if (p.kind === "cancelled") cur.status = "cancelled";
           if (p.kind === "reinstated") cur.status = "scheduled";
-          if (p.kind === "details_changed" && d) {
-            cur.title = d.title.slice(0, 300);
-            if (d.body !== undefined) cur.body = d.body.slice(0, 200);
-            if (d.agendaUrl !== undefined) cur.agendaUrl = d.agendaUrl;
-            if (d.pageUrl !== undefined) cur.pageUrl = d.pageUrl;
-            if (d.streamUrl !== undefined) cur.streamUrl = d.streamUrl;
-            if (d.end) cur.endEst = d.end.toISOString();
+          if (p.kind === "details_changed" && d && p.after) {
+            // Only the fields that actually changed, and plan() already left out anything an admin edited.
+            if ("title" in p.after) cur.title = d.title.slice(0, 300);
+            if ("body" in p.after && d.body !== undefined) cur.body = d.body.slice(0, 200);
+            if ("agendaUrl" in p.after && d.agendaUrl !== undefined) cur.agendaUrl = d.agendaUrl;
+            if ("pageUrl" in p.after && d.pageUrl !== undefined) cur.pageUrl = d.pageUrl;
+            if ("streamUrl" in p.after && d.streamUrl !== undefined) cur.streamUrl = d.streamUrl;
+            if ("end" in p.after && d.end) cur.endEst = d.end.toISOString();
           }
           if (p.kind !== "removed") cur.lastSeenAt = iso;
           this.meetings.save(cur);
@@ -313,12 +336,22 @@ export class Sync implements Applier {
           if (!n) this.setEffect(change, p.effect.includes("left running") ? p.effect : "no capture");
         }
       } catch (e) {
+        jobsFailed = true;
         this.setEffect(change, `${p.effect}, but failed: ${(e as Error).message}`.slice(0, 300));
         log.warn(`${feed.name}: ${p.kind} for ${meetingId}: ${(e as Error).message}`);
       }
     }
+    // A schedule that threw left the meeting with no capture. The next apply (the hash was not saved) tries it again.
+    for (const m of this.meetings.byFeed(feed.id)) {
+      if (!m.link || !this.wantsCapture(feed, m, now) || this.sched.list().some((j) => j.meetingRef === m.id)) continue;
+      try { this.sched.scheduleMeeting(m.id); }
+      catch (e) {
+        jobsFailed = true;
+        log.warn(`${feed.name}: schedule ${m.slug}: ${(e as Error).message}`);
+      }
+    }
     if (pendingReviews) void notify(this.notifyUrl, `minutes: ${pendingReviews} new meeting(s) from ${feed.name} to review.`);
-    return { changes: changes.length, suspect: false };
+    return { changes: changes.length, suspect: false, jobsFailed };
   }
 
   preview(feed: Feed, detected: DetectedMeeting[], now: Date) {

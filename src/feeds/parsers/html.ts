@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { findLink } from "../../platforms/registry.js";
 import { registerParser } from "../registry.js";
-import { monthOf, zonedTime } from "../time.js";
+import { localDate, monthOf, zonedTime } from "../time.js";
 import { ConfigError, cfg, type DetectedMeeting, type FeedParser } from "../types.js";
 
 interface Config { url: string; row: string; title: string; date: string; time?: string; link?: string; body?: string; order: "MDY" | "DMY" | "YMD" }
@@ -56,7 +56,7 @@ export function rowsToMeetings(rows: Row[], o: { tz: string; order: Config["orde
     const link = findLink(r.href) ?? findLink(r.text);
     const page = r.href && !findLink(r.href) && /^https?:/i.test(r.href) ? r.href : undefined;
     out.push({
-      externalId: page ?? createHash("sha1").update(`${title}|${start.toISOString()}`).digest("hex").slice(0, 16),
+      externalId: page ?? createHash("sha1").update(`${title}|${localDate(start, o.tz)}`).digest("hex").slice(0, 16),
       title, body: o.body, start, link, pageUrl: page, cancelled: /\bcancell?ed\b/i.test(r.text) || undefined,
     });
   }
