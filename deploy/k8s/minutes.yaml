@@ -132,7 +132,8 @@ spec:
           args: ["serve", "--auth", "/auth/zoom-auth.json"]
           ports: [{ name: http, containerPort: 8080 }, { name: metrics, containerPort: 9464 }]
           env:
-            - { name: CAPTURE_DEBUG, value: "1" }
+            # Off: a debug dump includes the frame URL, and a Zoom link carries the passcode.
+            - { name: CAPTURE_DEBUG, value: "0" }
             - name: CAPTURE_NOTIFY_URL
               valueFrom: { secretKeyRef: { name: minutes, key: CAPTURE_NOTIFY_URL, optional: true } }
             - name: CAPTURE_EMAIL

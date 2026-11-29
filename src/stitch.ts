@@ -3,7 +3,7 @@
  * a chapter boundary, and the gaps are returned for manifest.json.
  */
 import { execFile } from "node:child_process";
-import { existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Part } from "./recorder.js";
@@ -80,6 +80,8 @@ export async function stitch(parts: Part[], outdir: string, name: string, tz: st
   if (!clips.length) return { output: null, gaps: [], offsets: [] };
 
   const out = path.join(outdir, `${name}.mp4`);
+  // ffmpeg picks the muxer from the extension, so the unfinished file stays an mp4.
+  const partial = path.join(outdir, `${name}.partial.mp4`);
   const listFile = path.join(outdir, "concat.txt");
   const metaFile = path.join(outdir, "chapters.txt");
 
@@ -108,17 +110,22 @@ export async function stitch(parts: Part[], outdir: string, name: string, tz: st
 
   const base = ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listFile,
     "-i", metaFile, "-map", "0", "-map_metadata", "1", "-map_chapters", "1"];
-  let ok = await run("ffmpeg", [...base, "-c", "copy", "-movflags", "+faststart", out]);
+  let ok = await run("ffmpeg", [...base, "-c", "copy", "-movflags", "+faststart", partial]);
   if (!ok) {
+    try { unlinkSync(partial); } catch { /* the copy wrote nothing */ }
     // Parts can disagree on stream params after an odd crash. Slower, but works.
     log.warn("stream-copy concat failed, re-encoding");
     ok = await run("ffmpeg", [...base, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-      "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out]);
+      "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", partial]);
   }
 
   for (const c of clips) if (c.src.endsWith(".fixed.mkv")) try { unlinkSync(c.src); } catch { /* fine */ }
 
-  if (!ok) return { output: null, gaps, offsets };
+  if (!ok) {
+    try { unlinkSync(partial); } catch { /* already gone */ }
+    return { output: null, gaps, offsets };
+  }
+  renameSync(partial, out);
   log.info(`stitched ${clips.length} part(s) -> ${path.basename(out)} (${offset.toFixed(0)}s)`);
   return { output: out, gaps, offsets };
 }

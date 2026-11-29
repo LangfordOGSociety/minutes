@@ -129,7 +129,11 @@ export class GranicusSession implements CaptureSession {
   input(): RecorderInput {
     if (!this.playlist) throw new Error("no video to record yet");
     return {
-      kind: "stream", copy: true, once: isArchiveUrl(this.playlist),
+      kind: "stream", copy: true,
+      // A clip is a finished file even when the CDN path is not under /OnDemand/. A live playlist that
+      // exits 0 has ended; a non-zero exit is a drop and the runner starts another part.
+      once: this.ref.kind === "clip" || isArchiveUrl(this.playlist),
+      eofEnds: this.ref.kind === "event" && !isArchiveUrl(this.playlist),
       args: ["-user_agent", UA, "-headers", `Referer: https://${this.ref.host}/\r\n`, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10", "-i", this.playlist],
     };
   }

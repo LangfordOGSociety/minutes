@@ -42,7 +42,7 @@ export type RecorderInput =
    *  complete, not dropped, and a part that fails is discarded and retried.
    *  `audioOnly`: there is no video in the parts (YouTube: the video is embedded from
    *  YouTube; only the sound is kept, for the transcript, and deleted after it). */
-  | { kind: "stream"; args: string[]; copy: boolean; map?: string[]; once?: boolean; audioOnly?: boolean };
+  | { kind: "stream"; args: string[]; copy: boolean; map?: string[]; once?: boolean; eofEnds?: boolean; audioOnly?: boolean };
 
 export interface RecorderOpts {
   outdir: string;

@@ -17,6 +17,7 @@
  * silence.monitor (see entrypoint.sh), so nothing reaches any meeting.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { Transform } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
@@ -27,7 +28,7 @@ import { checkLink as checkPlatformLink, isArchive, platformFor } from "./platfo
 import type { CaptureMethod } from "./platforms/types.js";
 import path from "node:path";
 import { promisify } from "node:util";
-import { SLUG_RE, TIMEOUT, defaultSlug, logger, withTimeout } from "./util.js";
+import { SLUG_RE, TIMEOUT, defaultSlug, logger, redactPwd, withTimeout } from "./util.js";
 
 const log = logger("jobs");
 const execFileP = promisify(execFile);
@@ -67,6 +68,8 @@ export interface NewJob { link?: unknown; start?: unknown; slug?: unknown; name?
 
 /** A capture still not started this long after its meeting's start is worth a message. */
 const OVERDUE_MS = 10 * 60_000;
+/** How long shutdown waits for a capture to stitch. The pod's grace period is 180s; leave a little for the process to exit. */
+export const SHUTDOWN_WAIT_MS = 170_000;
 
 export interface SchedulerOpts {
   out: string;
@@ -78,6 +81,8 @@ export interface SchedulerOpts {
   maxConcurrent: number;
   width: number;
   height: number;
+  /** Test seam: runs after the display is ready and before the child is spawned, while the job is still `scheduled`. */
+  beforeLaunch?: (job: Job) => Promise<void> | void;
 }
 
 interface Running {
@@ -105,10 +110,24 @@ function checkLink(link: string): { platform: string; link: string } {
   }
 }
 
+/** Lines for capture.log: the same pwd= redaction as the server log, held until a newline so a passcode split across chunks is still hidden. */
+export function redactLog(): Transform {
+  let buf = "";
+  return new Transform({
+    transform(chunk, _enc, cb) {
+      buf += chunk.toString();
+      const parts = buf.split("\n");
+      buf = parts.pop() ?? "";
+      cb(null, parts.length ? parts.map(redactPwd).join("\n") + "\n" : null);
+    },
+    flush(cb) { cb(null, buf ? redactPwd(buf) : null); },
+  });
+}
+
 /** Copy a capture child's output to this process's stdout as `[<tag>] <line>`, whole lines only (the child's lines are already time-stamped; a passcode in a link is hidden again here, in case one slips through). */
 export function forwardLines(stream: Readable, tag: string, write: (s: string) => void = (s) => void process.stdout.write(s)): void {
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
-  rl.on("line", (line) => { if (line.trim()) write(`[${tag}] ${line.slice(0, 2000).replace(/([?&]pwd=)[^&\s"']+/gi, "$1<hidden>")}\n`); });
+  rl.on("line", (line) => { if (line.trim()) write(`[${tag}] ${redactPwd(line.slice(0, 2000))}\n`); });
   rl.on("error", () => { /* the stream ended badly: the file copy has what there is */ });
 }
 
@@ -437,6 +456,7 @@ export class Scheduler {
       j.status = "cancelled";
       j.endedAt = new Date().toISOString();
       this.save(j);
+      // launchInner may already be past the status check, waiting on Xvfb. It looks again before spawn.
     } else if (j.status === "running") {
       const r = this.running.get(id);
       if (r) {
@@ -457,7 +477,7 @@ export class Scheduler {
   }
 
   /** SIGTERM every running capture and wait for them to stitch. */
-  async shutdown(timeoutMs = 120_000): Promise<void> {
+  async shutdown(timeoutMs = SHUTDOWN_WAIT_MS): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     const all = [...this.running.values()];
     for (const r of all) { r.stopRequested = true; r.proc.kill("SIGTERM"); }
@@ -548,6 +568,7 @@ export class Scheduler {
       sinkModule = stdout.trim() || null;
     } catch (e) {
       xvfb?.kill();
+      if (j.status === "cancelled") { capLog.end(); return; }
       j.status = "failed";
       j.error = `couldn't set up display/audio: ${String(e).slice(0, 200)}`;
       j.endedAt = new Date().toISOString();
@@ -558,21 +579,30 @@ export class Scheduler {
       return;
     }
 
+    // The window cancel() can land in: the display is up, the row still says scheduled.
+    if (this.o.beforeLaunch) await this.o.beforeLaunch(j);
+    if (j.status === "cancelled") {
+      xvfb?.kill();
+      if (sinkModule) await execFileP("pactl", ["unload-module", sinkModule]).catch(() => {});
+      capLog.end();
+      return;
+    }
+
     const args = [
       this.o.entry,
-      "--link", j.link, "--start", j.start, "--slug", j.slug, "--name", j.name,
+      "--start", j.start, "--slug", j.slug, "--name", j.name,
       "--out", this.o.out, "--lead-min", String(this.o.leadMs / 60_000), "--method", method,
       ...(isArchive(j.link) ? ["--archive"] : []),
       ...(this.o.auth ? ["--auth", this.o.auth] : []),
     ];
     const proc = spawn(process.execPath, args, {
-      // The job's own email overrides the server-wide CAPTURE_EMAIL.
-      env: { ...process.env, ...(screen ? { DISPLAY: display, CAPTURE_SINK: sink, PULSE_SINK: sink } : {}),
+      // The link stays out of argv (ps). The child reads CAPTURE_LINK. capture.log is redacted below.
+      env: { ...process.env, CAPTURE_LINK: j.link, ...(screen ? { DISPLAY: display, CAPTURE_SINK: sink, PULSE_SINK: sink } : {}),
              ...(j.email ? { CAPTURE_EMAIL: j.email } : {}) },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    proc.stdout?.pipe(capLog, { end: false });
-    proc.stderr?.pipe(capLog, { end: false });
+    proc.stdout?.pipe(redactLog()).pipe(capLog, { end: false });
+    proc.stderr?.pipe(redactLog()).pipe(capLog, { end: false });
     // Also onto the server's own output, a line at a time and tagged with the capture's folder, so the cluster's log collector (Loki)
     // has what the join and the recording did, not just the file on the volume.
     if (proc.stdout) forwardLines(proc.stdout, j.slug);
@@ -608,7 +638,8 @@ export class Scheduler {
         j.exitCode = code ?? null;
         j.endedAt = new Date().toISOString();
         j.outcome = readOutcome(dir);
-        j.status = code === 0 ? "done" : run.stopRequested ? "stopped" : "failed";
+        // A cancel that landed while the display was still starting must stay cancelled.
+        if (j.status !== "cancelled") j.status = code === 0 ? "done" : run.stopRequested ? "stopped" : "failed";
         if (j.status === "failed" && !j.error) j.error = signal ? `capture killed by ${signal}` : `capture exited ${code}`;
         this.save(j);
         log.info(`${j.slug} finished: ${j.status} (outcome ${j.outcome ?? "?"})`);

@@ -15,7 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
 import { saveStorageState } from "../login.js";
-import { TIMEOUT, logger, withTimeout } from "../util.js";
+import { TIMEOUT, logger, redactPwd, withTimeout } from "../util.js";
 import { mediaGuard } from "./guard.js";
 import { State, type CaptureSession, type Platform, type SessionOpts } from "./types.js";
 
@@ -274,6 +274,8 @@ export class ZoomSession implements CaptureSession {
   private emailFilled = false;
   /** Zoom wants an email to join and none is configured (CAPTURE_EMAIL). */
   needsEmail = false;
+  /** Set when the browser UI could not be moved off screen: recording would publish the join URL. */
+  fatal: string | null = null;
 
   /** Called whenever the page agent reports a change, or the browser dies. */
   onChange: (state: string) => void = () => {};
@@ -379,7 +381,9 @@ export class ZoomSession implements CaptureSession {
       await cdp.detach();
       log.debug(`browser UI is ${ui}px; window shifted up to hide it`);
     } catch (e) {
-      log.warn("couldn't hide the browser UI; it will be in the recording", e);
+      this.fatal = "couldn't hide the browser UI; refusing to record because the address bar would be in the picture";
+      log.warn(this.fatal, e);
+      throw new Error(this.fatal);
     }
   }
 
@@ -399,7 +403,7 @@ export class ZoomSession implements CaptureSession {
           html: document.documentElement?.outerHTML ?? "",
         })), 5_000).catch(() => null);
         if (r === null || r === TIMEOUT) continue;
-        parts.push(`<!-- frame ${f.url()} classify=${r.state} -->\n${r.html}`);
+        parts.push(`<!-- frame ${redactPwd(f.url())} classify=${r.state} -->\n${redactPwd(r.html)}`);
       }
       writeFileSync(`${base}.html`, parts.join("\n\n"));
       log.debug(`dumped ${label}`);

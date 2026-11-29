@@ -99,9 +99,14 @@ describe("the session", () => {
     const input = s.input();
     assert.equal(input.kind, "stream");
     if (input.kind !== "stream") return;
-    assert.deepEqual([input.copy, input.once], [true, true]);
+    assert.deepEqual([input.copy, input.once, input.eofEnds], [true, true, false]);
     assert.deepEqual(input.args.slice(0, 4), ["-user_agent", UA, "-headers", "Referer: https://saanich.ca.granicus.com/\r\n"]);
     assert.equal(input.args.at(-1), PLAYLIST);
+    const off = page("player-clip-1356.html").replaceAll("/OnDemand/", "/Archive/");
+    const other = new GranicusSession(refOf(CLIP)!, { fetchPage: async () => ok(off) });
+    await other.open();
+    const offInput = other.input();
+    assert.ok(offInput.kind === "stream" && offInput.once === true, "a clip is finished even when the playlist path has no /OnDemand/");
     assert.equal(input.args.at(-2), "-i");
     assert.match(UA, /^Mozilla\/5\.0 \(compatible; minutes\/0\.2; \+https:\/\/github\.com\//);                      // says who we are, in the form the CDN accepts
   });
@@ -117,7 +122,7 @@ describe("the session", () => {
     t += 31_000;
     assert.equal(await s.state(), State.IN_MEETING);
     const live = s.input();
-    assert.ok(live.kind === "stream" && live.once === false);
+    assert.ok(live.kind === "stream" && live.once === false && live.eofEnds === true);
     t += 20_000; await s.state();
     assert.equal(f.calls.length, 2);                                                                              // live is looked at every minute, not every second
     t += 61_000;
@@ -229,5 +234,49 @@ describe("the runner finishes when a finished video has been read", { skip }, ()
     const m = JSON.parse(readFileSync(path.join(dir, "broken", "manifest.json"), "utf8")) as { outcome: string; parts: unknown[]; output: string | null; events: { event: string }[] };
     assert.deepEqual([m.outcome, m.parts.length, m.output], ["archive_failed", 0, null]);
     assert.equal(m.events.filter((e) => e.event === "archive_retry").length, 3);
+  });
+
+  it("a live playlist that ffmpeg reads to a clean end is the end of the capture", async (t) => {
+    const dir = tmpDir(t);
+    const src = path.join(dir, "src.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=15:duration=2", "-c:v", "libx264", "-preset", "ultrafast", src]);
+    const live = (file: string): Platform => ({
+      id: "fakelive", label: "Fake live", methods: ["stream"], savedLogin: false,
+      match: (l) => l.startsWith("https://live.example/"), normalize: (l) => l, publicId: () => "live",
+      create: () => ({
+        needsEmail: false, onChange: () => {}, onSpeaker: () => {}, onCaption: () => {},
+        open: async () => {}, close: async () => {}, state: async () => State.IN_MEETING, advance: async () => {}, dump: async () => {},
+        input: () => ({ kind: "stream" as const, args: ["-i", file], copy: true, once: false, eofEnds: true }),
+      }),
+    });
+    (PLATFORMS as Platform[]).push(live(src));
+    t.after(() => { (PLATFORMS as Platform[]).pop(); });
+    const code = await new Capture({ ...config(dir, "live-end"), link: "https://live.example/e", archive: false, start: new Date() }).run();
+    assert.equal(code, 0);
+    const m = JSON.parse(readFileSync(path.join(dir, "live-end", "manifest.json"), "utf8")) as { outcome: string; parts: unknown[]; events: { event: string }[] };
+    assert.equal(m.outcome, "ended");
+    assert.equal(m.parts.length, 1);
+    assert.ok(m.events.some((e) => e.event === "stream_ended"));
+  });
+
+  it("stops when the session says the address bar would be in the picture, instead of rejoining", async (t) => {
+    const dir = tmpDir(t);
+    const bad: Platform = {
+      id: "fatalui", label: "Fatal UI", methods: ["stream"], savedLogin: false,
+      match: (l) => l.startsWith("https://fatal.example/"), normalize: (l) => l, publicId: () => "fatal",
+      create: () => ({
+        needsEmail: false, fatal: "couldn't hide the browser UI",
+        onChange: () => {}, onSpeaker: () => {}, onCaption: () => {},
+        open: async () => {}, close: async () => {}, state: async () => State.IN_MEETING, advance: async () => {}, dump: async () => {},
+        input: () => ({ kind: "stream" as const, args: ["-i", "missing"], copy: true }),
+      }),
+    };
+    (PLATFORMS as Platform[]).push(bad);
+    t.after(() => { (PLATFORMS as Platform[]).pop(); });
+    const code = await new Capture({ ...config(dir, "fatal-ui"), link: "https://fatal.example/m", archive: false, start: new Date() }).run();
+    assert.equal(code, 1);
+    const m = JSON.parse(readFileSync(path.join(dir, "fatal-ui", "manifest.json"), "utf8")) as { outcome: string; events: { event: string }[] };
+    assert.equal(m.outcome, "blocked");
+    assert.equal(m.events.filter((e) => e.event === "session_open").length, 1);
   });
 });

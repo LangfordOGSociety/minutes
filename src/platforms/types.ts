@@ -54,6 +54,8 @@ export interface CaptureSession {
   dump(dir: string, label: string): Promise<void>;
   /** The meeting wants an email to join and none was given. */
   needsEmail: boolean;
+  /** Set when recording must not start (the address bar would be in the picture). The runner stops instead of retrying. */
+  fatal?: string | null;
   /** Called on any state change the session notices (wakes the runner). */
   onChange: (state: string) => void;
   /** Active speaker changed ("" = none shown). */
