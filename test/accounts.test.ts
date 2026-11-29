@@ -107,6 +107,15 @@ describe("Accounts", () => {
 });
 
 describe("FailureLimiter", () => {
+  it("a locked-out key is not pushed out of the map by new keys", () => {
+    const l = new FailureLimiter(3, 60_000, 5);
+    const t = 1_000_000;
+    for (let i = 0; i < 3; i++) l.fail("victim", t + i);
+    assert.ok(l.blockedFor("victim", t + 10) > 0);
+    for (let i = 0; i < 50; i++) l.fail(`spray-${i}`, t + 100 + i);
+    assert.ok(l.blockedFor("victim", t + 200) > 0, "still locked after 50 other keys passed through a map of 5");
+  });
+
   it("blocks after max failures in the window, then lets go", () => {
     const l = new FailureLimiter(3, 60_000, 2);
     l.fail("k", 0); l.fail("k", 10_000);

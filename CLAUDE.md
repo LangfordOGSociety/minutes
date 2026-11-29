@@ -563,6 +563,7 @@ captures).
   cancelMeetingJobs (never launched ones). Links in changes and admin
   lists are "Zoom 870...": never the passcode. Meetings from feeds have
   link "" until one is published; slug = prefix-body-or-title-localdate.
+- `src/netguard.ts` outgoing requests stay public: `isPublicAddress`, `checkUrl`, `guardedFetch` (redirects followed by hand, every hop checked; used by the feed context's http and the agenda fetch), `guardBrowser` (route handler for the feed page and the document browser). Tests set `MINUTES_ALLOW_PRIVATE_HOSTS=1` (package.json) for their 127.0.0.1 fixtures; never on a deployment. `/admin/media` refuses manifest.json (`adminMediaOk`: it holds the passcode). `minutes-web-from-ingress` NetworkPolicy: only traefik-system reaches port 8080, which is what makes TRUSTED_PROXIES=10.42.0.0/16 safe. Review: `docs/security-review.md`.
 - `src/net.ts` TRUSTED_PROXIES (X-Forwarded-For/-Proto believed only from
   those), security headers, page CSP.
 - `src/timeline.ts` active speaker + Zoom captions: appended per change to

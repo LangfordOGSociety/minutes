@@ -31,7 +31,7 @@
  * Admin (admin.view to read, admin.manage to change). All under /admin and
  * /api/admin, so a proxy can keep them off the internet by path:
  *   GET    /admin                    the capture page (pages/admin.ts)
- *   GET    /admin/media/:slug/:file  any recording's files, incl. manifest.json and parts
+ *   GET    /admin/media/:slug/:file  a recording's media, parts and transcript files (never manifest.json: it holds the passcode)
  *   GET    /api/admin/info           timezone, tzdata, lead time
  *   GET    /api/admin/recordings     every recording, incl. failed attempts
  *   POST   /api/admin/recordings/:slug/retranscribe  ask the transcriber to do it again (when it failed, or is done)
@@ -200,6 +200,8 @@ const MAX_URL = 2048;
 
 /** Public read-only endpoints other sites may call from a browser (no cookies are involved: tokens go in a header). */
 const CORS_EXPOSE = "Content-Length, Content-Range, Accept-Ranges, Retry-After, WWW-Authenticate";
+/** Files the admin's /admin/media may serve: media, subtitles and the transcript's own JSON, not the manifest (it holds the join link and passcode). */
+export const adminMediaOk = (f: string): boolean => !f.endsWith(".json") || /(\.transcript|\.speakers|\.zoom-captions)\.json$|^(live|speaker-names)\.json$/.test(f);
 const corsPath = (p: string[]) => (p[0] === "api" && (p[1] === "v1" || p[1] === "meetings" || p[1] === "changes" || p[1] === "search")) || p[0] === "media" || p[0] === "oembed";
 function openCors(res: http.ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -1195,7 +1197,8 @@ export function createApp(o: ServeOpts, entry: string): App {
       // --- admin ---
       if (parts[0] === "admin" && parts[1] === "media" && parts.length === 4) {
         if (!allow("admin.view")) return;
-        return media(parts[2], parts[3], () => true);
+        // Everything the admin pages show, but never manifest.json: it holds the raw join link with its passcode (the JSON API strips that).
+        return media(parts[2], parts[3], (_, f) => adminMediaOk(f));
       }
       if (parts[0] === "api" && parts[1] === "admin") {
         if (!allow(read ? "admin.view" : "admin.manage")) return;

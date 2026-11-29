@@ -15,6 +15,7 @@
  * Only the site's own origin is fetched, one file at a time, with a pause
  * between them, and a size cap.
  */
+import { guardBrowser } from "./netguard.js";
 import { logger } from "./util.js";
 
 const log = logger("docs");
@@ -59,7 +60,9 @@ export function browserFetcher(o: BrowserOpts = {}): DocFetcher {
         const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
         if (o.display) env.DISPLAY = o.display;
         browser = await chromium.launch({ headless: !o.display, env });
-        const page = await (await browser.newContext()).newPage();
+        const context = await browser.newContext();
+        await guardBrowser(context);   // the site's own addresses only if they're public, on every redirect too
+        const page = await context.newPage();
         await page.goto(o.warmup ?? origin + "/", { waitUntil: "load", timeout: 45_000 });
         // The site may show its own "checking your browser" page first; a real browser just waits for it to finish.
         let title = await page.title();

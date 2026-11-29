@@ -347,7 +347,13 @@ export class FailureLimiter {
     list.push(now);
     this.hits.delete(key);
     this.hits.set(key, list);
-    while (this.hits.size > this.maxKeys) this.hits.delete(this.hits.keys().next().value!);
+    // Over the cap, drop the oldest key that is NOT locked out: someone who can invent addresses must not be able to push a
+    // blocked account out of the map by filling it. (Only if every key is blocked does the oldest go.)
+    while (this.hits.size > this.maxKeys) {
+      let drop: string | undefined;
+      for (const k of this.hits.keys()) { if (!this.blockedFor(k, now)) { drop = k; break; } }
+      this.hits.delete(drop ?? this.hits.keys().next().value!);
+    }
   }
 
   reset(key: string): void { this.hits.delete(key); }

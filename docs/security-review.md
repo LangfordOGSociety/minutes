@@ -61,3 +61,18 @@ Set `EMBED_ORIGINS` to the sites that actually embed meetings when that list is 
 3. **Narrow the trusted proxy.** Set `TRUSTED_PROXIES` to the ingress addresses only, and confirm a request from another pod cannot supply `X-Forwarded-For`.
 
 Sources: `src/serve.ts`, `src/accounts.ts`, `src/net.ts`, `src/runner.ts`, `src/site.ts`, `src/feeds/context.ts`, `src/docfetch.ts`, `src/agendavocab.ts`, `deploy/k8s/minutes.yaml`.
+
+## Status
+
+Worked through on 28 Nov 2026.
+
+**Done**
+- Manifest closed. `/admin/media` serves media, subtitles and the transcript's own JSON (`*.transcript.json`, `*.speakers.json`, `*.zoom-captions.json`, `live.json`, `speaker-names.json`) and 404s every other `.json`, including `manifest.json` (`adminMediaOk` in `serve.ts`; test in `test/public.test.ts`).
+- Private addresses refused on every hop (`src/netguard.ts`). Feed HTTP resolves each host, refuses private, loopback, link-local, unique-local and mapped addresses, and follows redirects itself, checking each one (`guardedFetch`). The headless feed page and the document browser run behind `guardBrowser`, which aborts any request, redirect hops included, to a non-public address (checked: a page pointed at 127.0.0.1 never reached the server). The agenda fetch uses the same check and now re-checks after redirects. Tests: `test/netguard.test.ts`. The suite sets `MINUTES_ALLOW_PRIVATE_HOSTS=1` because its fixtures are servers on 127.0.0.1; never set it on a deployment.
+- Trusted proxy: kept `TRUSTED_PROXIES=10.42.0.0/16` (Traefik's pod addresses change when it restarts) and added a NetworkPolicy, `minutes-web-from-ingress`, so only the `traefik-system` namespace can open a connection to the web pod's port 8080. Other pods can no longer send `X-Forwarded-For` at all.
+- Login-failure map: when it is full it drops the oldest key that is not locked out, so spraying new addresses cannot evict a blocked account (`FailureLimiter`, tested).
+
+**Not changed**
+- Mirrored PDFs: still served, matching what the city publishes. Rule for any new document source: open each file in an anonymous browser before mirroring it.
+- `EMBED_ORIGINS` stays `*` until the list of embedding sites is known. Set it then.
+- Failure limits still live in one process, which is correct for the one-replica deployment.
