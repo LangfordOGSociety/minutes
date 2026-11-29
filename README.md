@@ -332,6 +332,9 @@ about 0.35 Mbps). Each recording also keeps its raw capture part
 `KEEP_PARTS_DAYS=7` to delete the parts of finished recordings whose MP4 is
 that old and checked (same length as the stitch recorded, same size as the
 parts); off by default.
+`KEEP_FAILED_DAYS=30` removes the folder of a failed, interrupted or stopped
+capture attempt (no video) that old, when it recorded under 1 MB or the
+meeting has a later attempt that worked; off by default.
 
 **Permalinks and embedding.** Every public meeting has a permanent page,
 `/m/<slug>` (`?t=90` or `?t=1m30s` starts the video there), and

@@ -1,7 +1,10 @@
 # Modularization plan
 
-Status: design, 2026-11-24, revised the same day with the owner's
-decisions. Nothing here is built yet. Ticket numbers refer to issues in
+Status: written 2026-11-24 as the design; brought in line with the code on
+2026-11-28. What was planned and why stays below as it was written, because
+the reasoning is still the reason; where the code went another way, the
+"Status (2026-11-28)" section near the end says so and a note sits at the top
+of the section it affects. Ticket numbers refer to issues in
 LangfordOGSociety/minutes (project board "minutes").
 
 Goal: turn minutes from "one admin schedules Zoom links by hand" into a
@@ -437,27 +440,32 @@ Nightly `VACUUM INTO` of `minutes.db` plus `auth/` to a second location
 tested restore. Recordings themselves are out of scope (large, and the
 city publishes its own copy). (#31)
 
-## Status (2026-11-26)
+## Status (2026-11-28)
 
-Phases 0-4 and 6 are built and deployed, and phase 5 is partly built:
+Phases 0-4 and 6 are built and deployed. Phase 5 is built for Zoom, YouTube and
+Granicus; Microsoft Teams was not built as a capture platform.
 
 | built | notes |
 |---|---|
 | Phase 0-1 | database, accounts, hardening, mail, backups |
-| Phase 2 | feeds: iCal, HTML, eScribe, Granicus, PrimeGov, YouTube channels; change history; review, dedup |
+| Phase 2 | feeds: iCal, HTML, eScribe, Granicus, PrimeGov (+ Teams join links from a city's own schedule page), CivicWeb (Colwood), YouTube channels; change history; review, dedup |
 | Phase 3 | public pages, live status, permalinks, `/embed` + oEmbed, `/search`, email alerts, posters, sitemap and structured data |
 | Phase 4 | tokens, `/api/v1`, usage, OpenAPI, optional speed caps |
-| Phase 5 | YouTube stream (`yt-dlp`), YouTube channel feed, Granicus (archived clips imported; live events assumed, not verified) |
+| Phase 5 | YouTube (the video is embedded; only the sound is captured, for the transcript), Granicus (archived clips imported; live events assumed, not verified) |
 | Phase 6 | `docs/extending/*` and `minutes feed test` |
-| Also | speaker names by hand, transcribe again, operator notifications (push or `OPERATOR_EMAIL`), search rate limit |
+| Also | search and email alerts, document mirror, speaker names by hand, transcribe again, operator notifications, smaller copies of each video and a Quality menu (GPU worker), edit and delete from a meeting's page |
 
-Not built: the YouTube **screen** method and `auto` fallback (#35), Microsoft
-Teams (#22), fetching a YouTube stream's archived VOD afterwards, reading the
-Granicus archive table, per-token rate limits (the hook exists). Verified
-live: Zoom webinars (Langford), the YouTube and Granicus *archive* paths from
-a residential IP and the cluster's image. Not verified live: YouTube from the
-homelab's IP (bot checks), a live Granicus event, a real Saanich import on the
-cluster.
+**Where the code went another way**
+
+- *Out of scope, since built*: transcript search and alerts (`search.ts`, `alerts.ts`), notifications to the operator (`ops.ts`), official-document linking (`docs.ts`, `docfetch.ts`, the feeds' documents). Still out: storage tiers, a takedown workflow, metrics.
+- *Source layout*: flat, not `web/` and `auth/`. The server is `serve.ts` (routing and the request path), its periodic passes are `background.ts`, pages are strings in `pages/`, accounts and sessions in `accounts.ts`, tokens in `tokens.ts`, the public model in `site.ts`. Feeds are `feeds/` with the parsers in `feeds/parsers/`; platforms are `platforms/` (Zoom, YouTube, Granicus). Added since: `renditions.ts` and `encoder.ts` (smaller copies; the encoder is its own container), `parts.ts` (retention), `search.ts`, `thumbs.ts`, `speakers.ts`.
+- *Platforms*: Zoom, YouTube (stream: sound only, because the page embeds the video), Granicus (archive import). Microsoft Teams is not a capture platform: Saanich's Teams join links are shown as the meeting's join link, nothing joins a Teams meeting.
+- *Namespace*: the cluster namespace is `minutes` (it was `zoom-capture` when this was written).
+- *Deployment*: three Deployments, not one: `minutes` (web, scheduler, captures), `minutes-transcriber` (WhisperX on k3s-07's GPU) and `minutes-encoder` (the smaller copies, on the same GPU's video encoder). `deploy/k8s/README.md` has the layout.
+
+Not built: the YouTube **screen** method and `auto` fallback (#35), Microsoft Teams as a capture platform (#22), fetching a missed YouTube stream's sound afterwards, reading the Granicus archive table, per-token rate limits (the hook exists). Verified live: Zoom webinars (Langford), the YouTube and Granicus *archive* paths from a residential IP and the cluster's image, the GPU encoder in the cluster. Not verified live: YouTube capture from the homelab's IP (bot checks), a live Granicus event.
+
+How far it scales, and what was changed for it: `docs/scaling.md` and `docs/architecture-review.md`.
 
 ## Phases
 

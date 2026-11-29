@@ -84,3 +84,42 @@ export function deleteAudio(o: { out: string; slug: string; days: number; now?: 
     return freed;
   } catch { return null; }
 }
+
+/**
+ * Failed attempts: a capture that never produced a video (blocked, never started, interrupted, stopped) leaves a folder of logs, debug
+ * dumps and sometimes parts, next to the meeting's later, successful attempt (`slug-2`, ...). Such a folder is removed once it is `days`
+ * old, when it has no stitched video and either another attempt at the same meeting has one, or it holds less than a megabyte of
+ * recorded data (nothing worth recovering). A folder with real parts and no good sibling is kept: someone may want to stitch it.
+ * Off unless KEEP_FAILED_DAYS is set. The originals of recordings that have copies are never removed here: the Original choice and the
+ * Video download are part of the product.
+ */
+export interface AttemptInfo { slug: string; meetingRef: string; status: string }
+
+function bytesIn(dir: string): number {
+  let n = 0;
+  try { for (const f of readdirSync(dir)) { try { const s = statSync(path.join(dir, f)); if (s.isFile()) n += s.size; } catch { /* gone */ } } } catch { /* gone */ }
+  return n;
+}
+
+export function pruneAttempts(o: { out: string; days: number; now?: number; jobs: AttemptInfo[]; hasVideo: (slug: string) => boolean; isBusy: (slug: string) => boolean }): [string, number][] {
+  const now = o.now ?? Date.now();
+  const freed: [string, number][] = [];
+  const goodBy = new Set(o.jobs.filter((j) => o.hasVideo(j.slug)).map((j) => j.meetingRef));
+  for (const j of o.jobs) {
+    if (!["failed", "interrupted", "stopped", "cancelled"].includes(j.status) || o.hasVideo(j.slug) || o.isBusy(j.slug) || !SLUG_RE.test(j.slug)) continue;
+    const dir = path.join(o.out, j.slug);
+    let m: { output?: unknown };
+    try {
+      if (now - statSync(path.join(dir, "manifest.json")).mtimeMs < o.days * 86_400_000) continue;
+      m = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8"));
+    } catch { continue; }   // no folder, or no manifest to date it by
+    if (typeof m.output === "string" && existsSync(path.join(dir, m.output))) continue;   // a stitched video is there
+    const recorded = readdirSync(dir).filter((f) => PART_RE.test(f)).reduce((s, f) => s + statSync(path.join(dir, f)).size, 0);
+    if (!goodBy.has(j.meetingRef) && recorded >= 1_000_000) continue;
+    const size = bytesIn(dir);
+    rmSync(dir, { recursive: true, force: true });
+    freed.push([j.slug, size]);
+    log.info(`${j.slug}: removed a failed attempt (${j.status}), ${(size / 1e6).toFixed(1)} MB`);
+  }
+  return freed;
+}

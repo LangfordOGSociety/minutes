@@ -193,6 +193,21 @@ captures).
   and IP are behind "Details"); capture outcomes are in plain words;
   revoked/expired API keys are folded away; the account page has no
   "Signed in / Continue" card.
+- Architecture review follow-up (`docs/architecture-review.md`): the
+  snapshot's lifetime is `max(snapshotMs, 20 x the last rebuild)` so a slow
+  volume costs ~5% however many folders; the background timers read the
+  snapshot (`recordings()`), not their own scans; the encoder's `Scanner`
+  and the transcriber's `pending()` remember each folder by the mtimes of
+  the folder, manifest (and status) and skip an unchanged one without
+  reading it (a quiet pass is 2-3 stats a folder, was ~10 syscalls);
+  `pending()` is newest first and re-asked after each transcript, so
+  tonight's meeting isn't behind an archive import; `/media` for the
+  public sends ETag/Last-Modified (304) and `public, max-age=3600` for
+  mp4/jpg only; the sitemap is built once per snapshot; `/api/recordings`
+  pages with `?limit=`; `/api/admin/backlog` (overview line);
+  `KEEP_PARTS_DAYS=14` in the manifest. `scripts/bench-volume.mjs` times
+  the scans on a volume (run it on the Ceph mount). Not done: see the
+  Status section of that document.
 - Scale (`docs/scaling.md`, `test/scale.test.ts`, 3000 meetings): `serve.ts`
   keeps the recordings list and the public model in snapshots (rebuilt on
   `Meetings.version` / `Scheduler.version` changes, after any write request,
@@ -265,6 +280,9 @@ captures).
   overrides the per-token one. Token buckets paced through a Transform in
   `serveFile`, so Range works and usage counts what was written; /media
   (playback) is never throttled.
+- `src/background.ts` (`startBackground`) the server's periodic passes, out of serve.ts: search index slices, transcript history + operator messages, posters, copies (when RENDITIONS is on), KEEP_PARTS_DAYS and KEEP_FAILED_DAYS (`parts.ts pruneAttempts`: failed attempt folders with no video, under 1 MB or a good sibling attempt), YouTube sound deletion. All read `recordings()`, `stop()` on close.
+- Search visibility (migration 19): `transcript_index.listed/body/source/start_at`, set by `Search.setListing` from the public model (only changes written), read by `Search.searchListed`. The snapshot's `e.m` has no `link`.
+- GPU order: the transcriber touches `<recordings>/.transcriber-busy` while a final transcript runs; the encoder (`transcriberBusy`) skips recordings older than 36 h meanwhile.
 - `src/search.ts` public transcript search (migration 11: FTS5
   `transcript_search` of ~30 s passages cut at speaker changes, porter +
   unicode61, plus `transcript_index` of each file's size/mtime so changed

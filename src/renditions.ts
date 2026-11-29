@@ -81,7 +81,7 @@ function probeVideo(file: string, bytes: number, durationS: number | null): Prom
   });
 }
 
-export interface RenditionTask { slug: string; video: string; dir: string; duration: number | null; have: number[] }
+export interface RenditionTask { slug: string; video: string; dir: string; duration: number | null; have: number[]; /** When the video was made (ms), for a caller that ranks or yields by age. */ videoMtime?: number }
 
 export interface RenditionOpts {
   /** "vaapi" makes the copies on the GPU (falling back to x264 if it can't); default x264. */
@@ -107,13 +107,13 @@ export class Renditions {
   abort(): void { this.aborted = true; this.child?.kill("SIGTERM"); }
 
   /** One pass over recordings that have a video. `stop()` says a capture needs the machine: nothing new is started while it is true. Returns how many were made. */
-  async run(todo: RenditionTask[], stop: () => boolean = () => false, now = Date.now()): Promise<number> {
+  async run(todo: RenditionTask[], stop: (task?: RenditionTask) => boolean = () => false, now = Date.now()): Promise<number> {
     if (this.busy || !this.ladder.length) return 0;
     this.busy = true;
     let made = 0;
     try {
       for (const t of todo) {
-        if (stop() || this.aborted) break;
+        if (stop(t) || this.aborted) continue;   // not this one now (it may be a different answer for the next)
         const file = path.join(t.dir, t.video);
         let bytes = 0;
         try { bytes = statSync(file).size; } catch { continue; }
@@ -124,7 +124,7 @@ export class Renditions {
         const want = planHeights(v.height, this.ladder, v.kbps).filter((x) => !t.have.includes(x));
         if (!want.length) { this.settled.set(t.slug, key); continue; }
         for (const height of want) {
-          if (stop() || this.aborted) return made;
+          if (stop(t) || this.aborted) break;
           if (now - (this.failed.get(`${t.slug}:${height}`) ?? -Infinity) < 3_600_000) continue;
           const ok = await this.make(file, path.join(t.dir, renditionFile(t.slug, height)), height, v.height, t.duration);
           if (ok) { made++; log.info(`${t.slug}: ${height}p`); } else this.failed.set(`${t.slug}:${height}`, now);

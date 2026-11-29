@@ -310,6 +310,13 @@ const MIGRATIONS: string[] = [
   // 18: the review queue and slug lookups stay cheap with thousands of meetings (meetings_start exists since 5)
   `CREATE INDEX IF NOT EXISTS meetings_review ON meetings (review) WHERE review IS NOT NULL;
    CREATE INDEX IF NOT EXISTS meetings_slug ON meetings (slug);`,
+  // 19: who may find a transcript in a search is kept on its index row (listed = public meeting, public recording, transcript there; and the body,
+  // municipality and start to filter by), so a search joins on it instead of sending the whole list of eligible meeting ids with every query
+  `ALTER TABLE transcript_index ADD COLUMN listed INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE transcript_index ADD COLUMN body TEXT;
+   ALTER TABLE transcript_index ADD COLUMN source TEXT;
+   ALTER TABLE transcript_index ADD COLUMN start_at TEXT;
+   CREATE INDEX transcript_index_listed ON transcript_index (listed) WHERE listed = 1;`,
 ];
 
 export function openDb(file: string): DB {

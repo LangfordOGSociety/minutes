@@ -121,19 +121,18 @@ import { OVER_AFTER_MS, PUBLIC_KINDS, collapseDocFlaps, filterMeetings, publicCh
 import type { Recording } from "./recordings.js";
 import { zonedTime } from "./feeds/time.js";
 import { platformFor } from "./platforms/registry.js";
-import { deleteAudio, pruneParts } from "./parts.js";
-import { Renditions } from "./renditions.js";
+import { startBackground } from "./background.js";
 import { FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search } from "./search.js";
-import { NAMES_FILE, NamesError, applyNames, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
+import { NamesError, applyNames, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
-import { Thumbs, latestFrame } from "./thumbs.js";
+import { latestFrame } from "./thumbs.js";
 import { SEARCH_PAGE } from "./pages/search.js";
 import { SLUG_RE, logger, notify, setOperatorSink } from "./util.js";
 
@@ -163,6 +162,8 @@ export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
   renditions?: number[] | false;
   /** How many days to keep the sound of a YouTube meeting after its transcript is done, for transcribing again (default 0: delete at once; parts.ts). */
   keepAudioDays?: number;
+  /** Remove a failed capture attempt's folder this many days after it, when it recorded nothing worth keeping or a later attempt succeeded (parts.ts). Unset = keep. */
+  keepFailedDays?: number;
   /** Delete a recording's raw capture parts once its MP4 is verified and this many days old (parts.ts). Unset = keep them. */
   keepPartsDays?: number;
   /** How long the recordings list and the public model are kept before being rebuilt, in ms (default 5000; 0 = rebuild every time,
@@ -332,7 +333,11 @@ function tail(file: string, bytes = 64 * 1024): string {
 }
 
 /** pace: buckets to throttle this response through (API downloads; see throttle.ts). */
-function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, pace: Bucket[] = []): void {
+/** What the public may keep: a video, a smaller copy or a poster is written once, so a browser or a cache in front may keep it for an hour. Everything
+ *  else (a transcript, the live draft) is asked about each time. Admin media never uses this. */
+const sharedCache = (file: string): string => (/\.(mp4|jpg)$/i.test(file) ? "public, max-age=3600" : "no-cache");
+
+function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, pace: Bucket[] = [], cache = "no-cache"): void {
   const stream = (s: NodeJS.ReadableStream) => {
     if (!pace.length) return void s.pipe(res);
     // pipeline ends everything if the client goes away mid-download.
@@ -340,8 +345,17 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: st
   };
   const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
   if (!type || !existsSync(file)) return send(res, 404, "not found");
-  const size = statSync(file).size;
-  const base = { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": "no-cache" };
+  const st = statSync(file), size = st.size;
+  const etag = `W/"${size.toString(16)}-${Math.round(st.mtimeMs).toString(16)}"`;
+  const base = { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": cache, ETag: etag, "Last-Modified": st.mtime.toUTCString() };
+  // A whole file asked about again: unchanged is a 304 with no body (a Range request is always answered).
+  if (!req.headers.range) {
+    const inm = req.headers["if-none-match"], ims = Date.parse(String(req.headers["if-modified-since"] ?? ""));
+    if ((inm !== undefined && inm.split(",").map((x) => x.trim()).includes(etag)) || (inm === undefined && ims >= Math.floor(st.mtimeMs / 1000) * 1000)) {
+      res.writeHead(304, { "Cache-Control": cache, ETag: etag, "Last-Modified": base["Last-Modified"] });
+      return void res.end();
+    }
+  }
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
   if (m && (m[1] || m[2])) {
     let start = m[1] ? Number(m[1]) : size - Number(m[2]);
@@ -499,13 +513,16 @@ export function createApp(o: ServeOpts, entry: string): App {
   const SNAP_MS = o.snapshotMs ?? 5000;
   let epoch = 0;
   const snapKey = () => `${sched.version}.${sched.meetings.version}.${epoch}`;
+  // How long a snapshot is kept before the disk is looked at again: SNAP_MS, or 20 times what the last rebuild took if that is longer, so a slow
+  // volume (CephFS answering a stat in a millisecond instead of a microsecond) costs at most about 5% of the time however many folders there are.
   const snapshot = <T>(build: () => T): (() => T) => {
-    let kept: { key: string; at: number; v: T } | null = null;
+    let kept: { key: string; at: number; v: T; ttl: number } | null = null;
     return () => {
       const key = snapKey(), now = Date.now();
-      if (kept && kept.key === key && now - kept.at < SNAP_MS) return kept.v;
+      if (kept && kept.key === key && now - kept.at < kept.ttl) return kept.v;
       const v = build();
-      kept = { key, at: now, v };
+      const took = Date.now() - now;
+      kept = { key, at: now, v, ttl: SNAP_MS === 0 ? 0 : Math.max(SNAP_MS, took * 20) };
       return v;
     };
   };
@@ -515,35 +532,10 @@ export function createApp(o: ServeOpts, entry: string): App {
     return { list, bySlug: new Map(list.map((r) => [r.slug, r])) };
   });
   const publicRecordings = () => publicRecs().list;
+  let listedFor: ReturnType<typeof publicSite> | null = null;   // the public model the search index's listing was last brought in step with
+  let sitemapKept: { site: ReturnType<typeof publicSite>; base: string; xml: string } | null = null;
 
-  /** Bring the transcript search index in step with the files on disk (cheap when nothing changed). */
-  let searchSyncedAt = 0, closed = false;
-  let searchBusy = false;
-  const syncSearch = (force = false) => {
-    if (closed || searchBusy || (!force && Date.now() - searchSyncedAt < 30_000)) return;
-    searchSyncedAt = Date.now();
-    searchBusy = true;
-    let items: Parameters<Search["sync"]>[0];
-    let indexed = 0, removed = 0;
-    try {
-      items = sched.list().map((j) => ({ recSlug: j.slug, meetingId: j.meetingRef, file: path.join(o.out, j.slug, `${j.slug}.transcript.json`), namesFile: path.join(o.out, j.slug, NAMES_FILE) }))
-        .filter((i) => existsSync(i.file));
-    } catch (e) { searchBusy = false; log.warn("indexing transcripts for search failed", e); return; }
-    // In slices of about 40 ms with the event loop free in between, so a first pass over thousands of transcripts
-    // doesn't stall the site (video included) while it runs.
-    const slice = () => {
-      try {
-        if (closed) { searchBusy = false; return; }
-        const r = search.sync(items, new Date(), 40);
-        indexed += r.indexed; removed += r.removed;
-        if (r.more) { setImmediate(slice); return; }
-        searchBusy = false;
-        if (indexed || removed) log.info(`transcript search: indexed ${indexed}, dropped ${removed}`);
-        void processAlerts();
-      } catch (e) { searchBusy = false; log.warn("indexing transcripts for search failed", e); }
-    };
-    slice();
-  };
+  let closed = false;   // set by close(); the alert pass checks it
   /** Email people whose alerts match meetings that got transcripts (alerts.ts). Needs mail; harmless without. */
   let alertsBusy = false;
   const processAlerts = async (): Promise<number> => {
@@ -579,95 +571,11 @@ export function createApp(o: ServeOpts, entry: string): App {
       text: `${text}\n\n-- \nminutes${site ? " · " + site : ""}${opts.priority === "high" || opts.priority === "urgent" ? "\nThis one needs a look." : ""}\n` }));
     log.info(`operator messages are also emailed to ${o.operatorEmail}`);
   }
-  /** Put transcription start, finish and failure in the meetings' history, at the times the transcriber wrote. */
-  const transcriptsSeen = new Map<string, string>();
-  const recordTranscripts = () => {
-    if (closed) return;
-    try {
-      const seen = transcriptsSeen;
-      const when = (s: string | null | undefined) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
-      for (const r of listRecordings(o.out, sched, o.tz)) {
-        const t = r.transcript;
-        const sig = t ? `${t.status}|${t.started}|${t.finished}|${t.updated}` : "";
-        if (seen.get(r.slug) === sig) continue;   // nothing new since the last pass
-        const job = t ? sched.jobBySlug(r.slug) : undefined;
-        const m = t && job ? sched.meetings.get(job.meetingRef) : undefined;
-        if (!t || !m) continue;
-        seen.set(r.slug, sig);
-        const started = when(t.started);
-        if (started) sync.transcriptEvent(m, `${r.slug}:started:${t.started}`, "transcript_started", started, { recording: r.slug }, "transcription started");
-        if (t.status === "done" && when(t.finished)) sync.transcriptEvent(m, `${r.slug}:done:${t.finished}`, "transcript_done", when(t.finished)!, { recording: r.slug }, "transcript ready");
-        if (t.status === "failed") sync.transcriptEvent(m, `${r.slug}:failed:${t.started ?? ""}`, "transcript_failed", when(t.updated) ?? new Date(), { recording: r.slug }, "transcription failed");
-      }
-    } catch (e) { log.warn("recording transcription history failed", e); }
-  };
-  const opsTranscripts = () => {
-    recordTranscripts();
-    if (closed || (!o.session.notifyUrl && !emailOperator)) return;
-    try { ops.transcripts(listRecordings(o.out, sched, o.tz)); } catch (e) { log.warn("checking transcripts for the operator failed", e); }
-  };
-  const searchTimer = setInterval(() => { syncSearch(true); opsTranscripts(); }, 120_000);
-  searchTimer.unref();
-  setImmediate(() => { syncSearch(true); opsTranscripts(); });
-
-  /** Poster images: a frame of each recording's video, made one at a time in the background. */
-  const thumbs = new Thumbs();
-  const syncThumbs = (): Promise<number> => {
-    const todo = listRecordings(o.out, sched, o.tz).filter((r) => r.video && !r.audioOnly && !r.files.thumb)
-      .map((r) => ({ slug: r.slug, video: path.join(o.out, r.slug, r.video!), dest: path.join(o.out, r.slug, `${r.slug}.jpg`), duration: r.duration }));
-    return todo.length ? thumbs.run(todo).catch((e) => { log.warn("making posters failed", e); return 0; }) : Promise.resolve(0);
-  };
-  const thumbTimer = setInterval(() => { if (o.thumbnails !== false) void syncThumbs(); }, 120_000);
-  thumbTimer.unref();
-  if (o.thumbnails !== false) setImmediate(() => void syncThumbs());
-
-  /** Smaller copies for slow connections, one at a time and never while a capture runs or is about to (renditions.ts). */
-  const renditions = new Renditions(o.renditions === false ? [] : o.renditions);
-  const captureBusy = () => {
-    const now = Date.now();
-    return sched.list().some((j) => j.status === "running" || j.status === "stopping" || j.status === "queued" ||
-      (j.status === "scheduled" && Date.parse(j.start) - now < 30 * 60_000));
-  };
-  const syncRenditions = (): Promise<number> => {
-    if (o.renditions === false || closed || captureBusy()) return Promise.resolve(0);
-    const todo = listRecordings(o.out, sched, o.tz).filter((r) => r.video && r.public && !r.audioOnly)
-      .map((r) => ({ slug: r.slug, video: r.video!, dir: path.join(o.out, r.slug), duration: r.duration, have: r.renditions.map((x) => x.height) }));
-    return renditions.run(todo, () => closed || captureBusy()).then((n) => { if (n) epoch++; return n; }, (e) => { log.warn("making smaller copies failed", e); return 0; });
-  };
-  const renditionTimer = setInterval(() => void syncRenditions(), 5 * 60_000);
-  renditionTimer.unref();
-  if (o.renditions !== false) setTimeout(() => void syncRenditions(), 30_000).unref();
-
-  /** Raw parts of finished, verified recordings, when KEEP_PARTS_DAYS says to (parts.ts). One pass at a time, an hour apart. */
-  let pruning = false;
-  const syncParts = async () => {
-    if (!o.keepPartsDays || closed || pruning) return;
-    pruning = true;
-    try {
-      const gone = await pruneParts({ out: o.out, days: o.keepPartsDays, isBusy: (slug) => sched.activeSlugs().has(slug) || sched.jobBySlug(slug)?.status !== "done" });
-      if (gone.length) audit.record({ id: null, label: "system", ip: null }, "recording.parts.prune", { type: "recording", id: "", label: `${gone.length} recording(s)` }, null,
-        { recordings: gone.map(([s, b]) => `${s} (${Math.round(b / 1e6)} MB)`).join(", ").slice(0, 500) });
-    } catch (e) { log.warn("removing raw parts failed", e); }
-    finally { pruning = false; }
-  };
-  const partsTimer = setInterval(() => void syncParts(), 3_600_000);
-  partsTimer.unref();
-  if (o.keepPartsDays) setTimeout(() => void syncParts(), 120_000).unref();
-
-  /** The sound of YouTube meetings, once their transcripts are done (parts.ts deleteAudio): nothing of YouTube's video is kept. */
-  const syncAudio = () => {
-    if (closed) return;
-    try {
-      for (const r of listRecordings(o.out, sched, o.tz)) {
-        if (!r.audioOnly || r.audioGone || r.active || r.transcript?.status !== "done" || sched.activeSlugs().has(r.slug)) continue;
-        const freed = deleteAudio({ out: o.out, slug: r.slug, days: o.keepAudioDays ?? 0 });
-        if (freed !== null) epoch++;
-      }
-    } catch (e) { log.warn("deleting the sound of finished transcripts failed", e); }
-  };
-  const audioTimer = setInterval(syncAudio, 5 * 60_000);
-  audioTimer.unref();
-  setTimeout(syncAudio, 60_000).unref();
+  // The periodic passes (search index, transcript history, posters, copies, parts, failed attempts, sound): src/background.ts.
+  const bg = startBackground({ out: o.out, thumbnails: o.thumbnails, renditions: o.renditions, keepPartsDays: o.keepPartsDays, keepFailedDays: o.keepFailedDays,
+    keepAudioDays: o.keepAudioDays, notifyOperator: !!o.session.notifyUrl || emailOperator },
+  { sched, sync, search, ops, audit, recordings, invalidate: () => { epoch++; }, indexed: () => void processAlerts() });
+  const { syncSearch, syncThumbs, checkTranscripts: opsTranscripts } = bg;
 
   /** The feed a meeting came from, by its name: what the public pages call its municipality. */
   const sourceOf = (m: Meeting): string | null => (m.feedId ? feeds.get(m.feedId)?.name ?? null : null);
@@ -685,14 +593,17 @@ export function createApp(o: ServeOpts, entry: string): App {
       // Gone from its feed before it happened: nothing to show (a recording keeps it).
       if (m.removedAt && !rec?.video && Date.parse(m.start) > now - OVER_AFTER_MS) continue;
       const f = m.feedId ? feedBy.get(m.feedId) : undefined;
-      const e = { m, p: toPublicMeeting(m, jobs, rec, now, copies.get(m.id), f?.name ?? null, f?.color ?? null), rec, jobs };
+      const p = toPublicMeeting(m, jobs, rec, now, copies.get(m.id), f?.name ?? null, f?.color ?? null);   // the only place the secret link is read: for the join and embed it yields
+      // What the snapshot keeps of the meeting has no link (or the feed's own id): nothing later in a request can leak it by being handed `e.m`.
+      const e = { m: { ...m, link: "", externalId: undefined, lastSeenAt: undefined } as Meeting, p, rec, jobs };
       entries.push(e);
       bySlug.set(m.slug, e);
       for (const j of jobs) if (!byJobSlug.has(j.slug)) byJobSlug.set(j.slug, e);
     }
     // A shared link may carry a capture's folder name (slug-2, or an old recording link).
     const find = (slug: string) => bySlug.get(slug) ?? byJobSlug.get(slug);
-    return { entries, find, now };
+    const byId = new Map(entries.map((e) => [e.m.id, e]));
+    return { entries, find, byId, now };
   });
 
   const server = http.createServer({ maxHeaderSize: 16 * 1024, requestTimeout: 30_000, headersTimeout: 15_000 }, async (req, res) => {
@@ -758,10 +669,10 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (req.method === "HEAD") res.end(); else res.end(buf);
         return true;
       };
-      const media = (slug: string, file: string, allowed: (slug: string, file: string) => boolean) => {
+      const media = (slug: string, file: string, allowed: (slug: string, file: string) => boolean, shared = false) => {
         if (!read || !SLUG_RE.test(slug) || !FILE_RE.test(file) || !allowed(slug, file)) return send(res, 404, "not found");
         if (serveWithNames(slug, file)) return;
-        return serveFile(req, res, path.join(o.out, slug, file));
+        return serveFile(req, res, path.join(o.out, slug, file), [], shared ? sharedCache(file) : "no-cache");
       };
 
       // The site's own address: PUBLIC_URL, else what the request says (a plausible Host only).
@@ -841,10 +752,15 @@ export function createApp(o: ServeOpts, entry: string): App {
       if (read && url.pathname === "/sitemap.xml") {
         const b = base();
         if (!b) return send(res, 404, "not found");
-        const urls = [{ loc: `${b}/` }, { loc: `${b}/search` }, { loc: `${b}/api/docs` },
-          ...publicSite().entries.slice(0, 40_000).map((e) => ({ loc: `${b}/m/${encodeURIComponent(e.m.slug)}`, lastmod: e.m.updatedAt }))];
-        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-          urls.map((u) => `<url><loc>${esc(u.loc)}</loc>${"lastmod" in u && u.lastmod ? `<lastmod>${esc(u.lastmod)}</lastmod>` : ""}</url>`).join("\n") + "\n</urlset>\n";
+        // Built once per snapshot (and per address it is asked at), not per request: crawlers read all of it.
+        const site = publicSite();
+        if (sitemapKept?.site !== site || sitemapKept.base !== b) {
+          const urls = [{ loc: `${b}/` }, { loc: `${b}/search` }, { loc: `${b}/api/docs` },
+            ...site.entries.slice(0, 40_000).map((e) => ({ loc: `${b}/m/${encodeURIComponent(e.m.slug)}`, lastmod: e.m.updatedAt }))];
+          sitemapKept = { site, base: b, xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+            urls.map((u) => `<url><loc>${esc(u.loc)}</loc>${"lastmod" in u && u.lastmod ? `<lastmod>${esc(u.lastmod)}</lastmod>` : ""}</url>`).join("\n") + "\n</urlset>\n" };
+        }
+        const xml = sitemapKept.xml;
         return send(res, 200, xml, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" });
       }
 
@@ -868,7 +784,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (!allow("watch")) return;
         openCors(res);
         const r = publicRecs().bySlug.get(parts[1]);
-        return media(parts[1], parts[2], (_, f) => !!r && publicFiles(r).has(f));
+        return media(parts[1], parts[2], (_, f) => !!r && publicFiles(r).has(f), true);
       }
       if (parts[0] === "doc" && parts.length === 3 && read) {
         if (!allow("watch")) return;
@@ -884,7 +800,11 @@ export function createApp(o: ServeOpts, entry: string): App {
       }
       if (parts[0] === "api" && parts[1] === "recordings" && parts.length === 2 && read) {
         if (!allow("watch")) return;
-        return send(res, 200, publicRecordings());
+        // ?limit=N (with ?offset=) pages it and gives the total in X-Total-Count; without it, every public recording as before.
+        const lim = url.searchParams.get("limit"), all = publicRecordings();
+        if (lim === null) return send(res, 200, all);
+        const off = Math.max(Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0, 0);
+        return send(res, 200, all.slice(off, off + int(lim, 50, 1, 500)), { "X-Total-Count": String(all.length) });
       }
       if (rp[0] === "api" && rp[1] === "search" && rp.length === 2 && read) {
         // "What did council say about X": transcripts of the meetings the public can see (search.ts).
@@ -902,12 +822,14 @@ export function createApp(o: ServeOpts, entry: string): App {
         const from = day(sp.get("from")), to = day(sp.get("to"), 1), body = sp.get("body")?.slice(0, 100).toLowerCase(), source = sp.get("source")?.slice(0, 100).toLowerCase();
         syncSearch();
         const site = publicSite();
-        const eligible = site.entries.filter((e) => e.rec?.public && e.rec.files.transcript
-          && (!body || (e.m.body ?? "").toLowerCase() === body) && (!source || (e.p.source ?? "").toLowerCase() === source) && (!from || Date.parse(e.m.start) >= from.getTime()) && (!to || Date.parse(e.m.start) < to.getTime()));
-        const byId = new Map(eligible.map((e) => [e.m.id, e]));
-        const r = search.search(q, { meetingIds: [...byId.keys()], limit: int(sp.get("limit"), 20, 1, 50), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) });
+        // Who may be found is kept on the index rows (migration 19), refreshed whenever the public model was rebuilt: a hide shows at the next search.
+        if (listedFor !== site) {
+          search.setListing(site.entries.filter((e) => e.rec?.public && e.rec.files.transcript).map((e) => ({ recSlug: e.rec!.slug, meetingId: e.m.id, body: e.m.body ?? null, source: e.p.source, start: e.m.start })));
+          listedFor = site;
+        }
+        const r = search.searchListed(q, { body, source, from: from?.toISOString(), to: to?.toISOString(), limit: int(sp.get("limit"), 20, 1, 50), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) });
         return send(res, 200, { query: q, terms: r.terms, total: r.total, hits: r.hits.flatMap((h) => {
-          const e = byId.get(h.meetingId);
+          const e = site.byId.get(h.meetingId);
           return e ? [{ meeting: { id: e.p.id, title: e.p.title, body: e.p.body, source: e.p.source, sourceColor: e.p.sourceColor, start: e.p.start }, t: Math.floor(h.start), speaker: h.speaker || null, parts: h.parts,
             url: `/m/${encodeURIComponent(e.p.id)}?t=${Math.floor(h.start)}` }] : [];
         }) });
@@ -1281,6 +1203,16 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (what === "info" && parts.length === 3 && read) {
           return send(res, 200, { tz: o.tz, tzdata: process.versions.tz ?? null, leadMinutes: o.leadMs / 60_000, maxConcurrent: o.maxConcurrent });
         }
+        if (what === "backlog" && parts.length === 3 && read) {
+          // What is waiting for the GPU node: transcripts, and the smaller copies. Counts and the oldest, from the snapshot (no scan of its own).
+          const rs = recordings().filter((r) => r.video && !r.active);
+          const oldest = (l: { scheduledStart: string | null }[]) => l.map((r) => r.scheduledStart).filter((x): x is string => !!x).sort()[0] ?? null;
+          const waiting = rs.filter((r) => !r.transcript && !r.files.transcript);
+          const working = rs.filter((r) => r.transcript && r.transcript.status !== "done" && r.transcript.status !== "failed");
+          const copies = rs.filter((r) => r.public && !r.audioOnly && !r.renditions.length);
+          return send(res, 200, { transcripts: { waiting: waiting.length, working: working.length, failed: rs.filter((r) => r.transcript?.status === "failed").length, oldestWaiting: oldest(waiting) },
+            copies: { waiting: copies.length, oldestWaiting: oldest(copies) } });
+        }
         if (what === "recordings" && parts.length === 3 && read) {
           // ?limit=N (with ?offset=): the recordings that have something to play or are running, newest first, and the
           // total in X-Total-Count. Without it, everything on disk (the page used to take it all every few seconds).
@@ -1611,13 +1543,9 @@ export function createApp(o: ServeOpts, entry: string): App {
       server.close();
       server.closeAllConnections();
       clearInterval(pruneTimer);
+      bg.stop();
       closed = true;
       if (emailOperator) setOperatorSink(null);
-      clearInterval(searchTimer);
-      clearInterval(thumbTimer);
-      clearInterval(renditionTimer);
-      clearInterval(partsTimer);
-      clearInterval(audioTimer);
       keeper.stop();
       backups?.stop();
       poller.stop();

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { pruneParts } from "../src/parts.js";
+import { pruneAttempts, pruneParts } from "../src/parts.js";
 import { need, tmpDir } from "./helpers.js";
 
 const ffmpeg = need("ffmpeg");
@@ -52,3 +52,42 @@ describe("raw parts", { skip: ffmpeg }, () => {
     for (const d of kept) assert.equal(existsSync(path.join(d, "part_001.mkv")), true, d);
   });
 });
+
+describe("failed attempts", () => {
+  function attempt(out: string, slug: string, o: { age?: number; partBytes?: number; output?: boolean } = {}) {
+    const d = path.join(out, slug);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(d, "manifest.json"), JSON.stringify({ slug, output: o.output ? `${slug}.mp4` : null }));
+    const t = (Date.now() - (o.age ?? 40) * DAY) / 1000;
+    utimesSync(path.join(d, "manifest.json"), t, t);
+    writeFileSync(path.join(d, "capture.log"), "joining\n");
+    if (o.partBytes) writeFileSync(path.join(d, "part_001.mkv"), "x".repeat(o.partBytes));
+    if (o.output) writeFileSync(path.join(d, `${slug}.mp4`), "v");
+    return d;
+  }
+  const run = (out: string, jobs: { slug: string; meetingRef: string; status: string }[], have: string[] = [], busy: string[] = []) =>
+    pruneAttempts({ out, days: 30, jobs, hasVideo: (s) => have.includes(s), isBusy: (s) => busy.includes(s) }).map((x) => x[0]).sort();
+
+  it("removes an old failed attempt that recorded nothing, or whose meeting has a good one; keeps the rest", (t) => {
+    const out = path.join(tmpDir(t), "rec");
+    const dirs = {
+      empty: attempt(out, "council-blocked"),                                        // a blocked join: nothing recorded
+      sibling: attempt(out, "council-2", { partBytes: 5_000_000 }),                  // real parts, but the meeting has a good attempt
+      lonely: attempt(out, "other-meeting", { partBytes: 5_000_000 }),               // real parts and no good attempt: someone may want to stitch it
+      young: attempt(out, "young-blocked", { age: 3 }),                              // too new
+      stitched: attempt(out, "stitched", { output: true }),                          // has a video
+      running: attempt(out, "running-now"),                                          // a capture is using it
+      done: attempt(out, "council"),                                                 // the good attempt itself
+    };
+    const jobs = [
+      { slug: "council-blocked", meetingRef: "m1", status: "failed" }, { slug: "council-2", meetingRef: "m1", status: "interrupted" }, { slug: "council", meetingRef: "m1", status: "done" },
+      { slug: "other-meeting", meetingRef: "m2", status: "stopped" }, { slug: "young-blocked", meetingRef: "m3", status: "failed" },
+      { slug: "stitched", meetingRef: "m4", status: "failed" }, { slug: "running-now", meetingRef: "m5", status: "failed" },
+    ];
+    assert.deepEqual(run(out, jobs, ["council", "stitched"], ["running-now"]), ["council-2", "council-blocked"]);
+    for (const k of ["empty", "sibling"] as const) assert.equal(existsSync(dirs[k]), false, k);
+    for (const k of ["lonely", "young", "stitched", "running", "done"] as const) assert.equal(existsSync(dirs[k]), true, k);
+    assert.deepEqual(run(out, jobs, ["council", "stitched"], ["running-now"]), [], "once");
+  });
+});
+

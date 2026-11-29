@@ -96,6 +96,7 @@ label.check[hidden] { display: none; }
   <div>
     <section class="o-now">
       <h2>Right now</h2>
+      <div class="kv" id="backlog"></div>
       <div class="list" id="now"><div class="empty">Loading...</div></div>
     </section>
     <section class="o-next">
@@ -742,6 +743,14 @@ function renderOverview() {
 }
 function loadOverviewExtra() {
   aapi("GET", "/api/admin/feeds").then(function (d) { feedsNow = Array.isArray(d) ? d : (d.feeds || []); renderOverview(); }, function () {});
+  aapi("GET", "/api/admin/backlog").then(function (b) {
+    var parts = [];
+    if (b.transcripts.working) parts.push(b.transcripts.working + (b.transcripts.working === 1 ? " transcript being made" : " transcripts being made"));
+    if (b.transcripts.waiting) parts.push(b.transcripts.waiting + (b.transcripts.waiting === 1 ? " waiting for a transcript" : " waiting for transcripts") + " (oldest " + fmt(b.transcripts.oldestWaiting) + ")");
+    if (b.copies.waiting) parts.push(b.copies.waiting + (b.copies.waiting === 1 ? " waiting for smaller copies" : " waiting for smaller copies") + " (oldest " + fmt(b.copies.oldestWaiting) + ")");
+    if (b.transcripts.failed) parts.push(b.transcripts.failed + " transcript " + (b.transcripts.failed === 1 ? "failed" : "failures"));
+    fill(document.getElementById("backlog"), el("span", null, parts.length ? "Backlog: " + parts.join(" · ") : "Nothing waiting for the transcriber or the encoder."));
+  }, function () {});
   aapi("GET", "/api/admin/meetings?view=review").then(function (d) { reviewCount = (Array.isArray(d) ? d : (d.meetings || [])).length; renderOverview(); }, function () {});
   aapi("GET", "/api/admin/audit?limit=8").then(function (d) {
     fill.apply(null, [document.getElementById("recent")].concat(d.entries.length ? d.entries.map(function (e) {

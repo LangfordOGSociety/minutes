@@ -64,6 +64,42 @@ describe("the index", () => {
   }
   const seg = (start: number, text: string, label = "Speaker 1"): Seg => ({ start, end: start + 5, text, label });
 
+  it("who may be found is kept on the index rows: listed ones only, narrowed by municipality, body and day", (t) => {
+    const { db, write, search } = store(t);
+    const a = write("langford-a", [seg(1, "The harbour zoning bylaw is before us.")]);
+    const b = write("saanich-b", [seg(1, "A harbour walkway and the zoning review.")]);
+    const c = write("hidden-c", [seg(1, "Harbour zoning in a hidden meeting.")]);
+    search.sync([{ recSlug: "langford-a", meetingId: "m-a", file: a }, { recSlug: "saanich-b", meetingId: "m-b", file: b }, { recSlug: "hidden-c", meetingId: "m-c", file: c }]);
+    assert.equal(search.searchListed("harbour", {}).total, 0, "nothing is listed until someone says so");
+    const rows = [
+      { recSlug: "langford-a", meetingId: "m-a", body: "Council", source: "Langford Council", start: "2026-11-24T01:30:00.000Z" },
+      { recSlug: "saanich-b", meetingId: "m-b", body: "Committee", source: "Saanich Council", start: "2026-12-02T21:00:00.000Z" },
+    ];
+    search.setListing(rows);
+    const all = search.searchListed("harbour zoning", {});
+    assert.deepEqual(all.hits.map((h) => h.recSlug).sort(), ["langford-a", "saanich-b"], "the unlisted meeting is never found");
+    assert.deepEqual(search.searchListed("harbour", { source: "saanich council" }).hits.map((h) => h.recSlug), ["saanich-b"]);
+    assert.deepEqual(search.searchListed("harbour", { body: "COUNCIL" }).hits.map((h) => h.recSlug), ["langford-a"]);
+    assert.deepEqual(search.searchListed("harbour", { from: "2026-12-01T00:00:00.000Z" }).hits.map((h) => h.recSlug), ["saanich-b"]);
+    assert.deepEqual(search.searchListed("harbour", { to: "2026-12-01T00:00:00.000Z" }).hits.map((h) => h.recSlug), ["langford-a"]);
+    // Unlisted again (hidden): gone at once. An edit to the body is a change too.
+    search.setListing([{ ...rows[1], body: "Panel" }]);
+    assert.deepEqual(search.searchListed("harbour", {}).hits.map((h) => h.recSlug), ["saanich-b"]);
+    assert.deepEqual(search.searchListed("harbour", { body: "panel" }).hits.map((h) => h.recSlug), ["saanich-b"]);
+    assert.equal(search.searchListed("harbour", { body: "committee" }).total, 0);
+    // A new process starts from what the rows say: it lists the same ones and unlists the ones left out.
+    const again = new Search(db);
+    again.setListing([]);
+    assert.equal(again.searchListed("harbour", {}).total, 0);
+    again.setListing([rows[0]]);
+    assert.deepEqual(again.searchListed("harbour", {}).hits.map((h) => h.recSlug), ["langford-a"]);
+    // A recording listed before its transcript is indexed is found once it is.
+    search.setListing([{ recSlug: "late-d", meetingId: "m-d", body: null, source: null, start: "2026-12-05T00:00:00.000Z" }]);
+    search.sync([{ recSlug: "late-d", meetingId: "m-d", file: write("late-d", [seg(1, "Harbour news at last.")]) }]);
+    search.setListing([{ recSlug: "late-d", meetingId: "m-d", body: null, source: null, start: "2026-12-05T00:00:00.000Z" }]);
+    assert.deepEqual(search.searchListed("harbour", {}).hits.map((h) => h.recSlug), ["late-d"]);
+  });
+
   it("indexes in slices when given a time budget, and drops nothing until it has seen everything", (t) => {
     const db = openDb(path.join(tmpDir(t), "minutes.db"));
     t.after(() => db.close());
