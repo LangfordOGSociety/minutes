@@ -8,7 +8,8 @@
  * the file into the container. Storage state is plain JSON, so it moves
  * between platforms, unlike a Chrome profile.
  */
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { logger } from "./util.js";
@@ -21,10 +22,21 @@ export const SIGNED_IN = /^https:\/\/([a-z0-9-]+\.)?zoom\.us\/(myhome|profile|me
 
 export function saveStorageState(file: string, state: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  // A unique name: two captures ending together must not share one temp file.
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* not written */ }
+    throw e;
+  }
+}
+
+/** The interactive login replaces the saved session only after Zoom shows a signed-in page. */
+export function replaceSavedLogin(signedIn: boolean): boolean {
+  return signedIn;
 }
 
 export async function login(authFile: string): Promise<number> {
@@ -47,14 +59,11 @@ export async function login(authFile: string): Promise<number> {
 
   // Don't call ctx.storageState() in this loop: in a headed browser it opens
   // a page per origin to read localStorage, which pops tabs and steals focus.
-  // Poll the URL, and keep a cookies-only snapshot (no pages opened) in case
-  // the window is closed before sign-in is detected.
+  // Poll the URL. Closing the window before a signed-in page leaves the previous file alone.
   let saved = false;
   let signedIn = false;
-  let cookies: Awaited<ReturnType<typeof ctx.cookies>> = [];
   while (open) {
     try {
-      cookies = await ctx.cookies();
       if (SIGNED_IN.test(page.url())) {
         signedIn = true;
         await new Promise((r) => setTimeout(r, 2_000)); // let post-login cookies settle
@@ -66,15 +75,11 @@ export async function login(authFile: string): Promise<number> {
     } catch { /* window closing */ }
     await new Promise((r) => setTimeout(r, 2_000));
   }
-  if (!saved && cookies.length) {
-    saveStorageState(authFile, { cookies, origins: [] });
-    saved = true;
-  }
   try { await browser.close(); } catch { /* already closed */ }
 
-  if (signedIn) return 0;
+  if (replaceSavedLogin(signedIn)) return 0;
   log.warn(saved
-    ? `window closed before sign-in was detected; kept the last save in ${authFile}, verify with a test join`
-    : "window closed before anything was saved");
-  return saved ? 0 : 1;
+    ? `window closed before sign-in was detected; left the previous session in ${authFile}`
+    : "window closed before sign-in was detected; nothing was saved");
+  return 1;
 }

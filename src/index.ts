@@ -85,7 +85,10 @@ function parse(): Config {
     strict: true,
   });
   if (v.help) { console.log(USAGE); process.exit(0); }
-  if (!v.link) fail("--link is required");
+  // The scheduler passes the link in the environment so it is not on the command line.
+  const link = v.link || env.CAPTURE_LINK;
+  if (!link) fail("--link is required");
+  v.link = link;
   if (!v.start) fail("--start is required");
 
   const start = new Date(v.start);

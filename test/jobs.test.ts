@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { openDb, type DB } from "../src/db.js";
-import { BadRequest, Scheduler, type SchedulerOpts } from "../src/jobs.js";
+import { BadRequest, SHUTDOWN_WAIT_MS, Scheduler, redactLog, type SchedulerOpts } from "../src/jobs.js";
 import { inDays, tmpDir } from "./helpers.js";
 
 const LINK = "https://zoom.us/j/87093163922?pwd=429539";
@@ -136,5 +136,87 @@ describe("capture output reaches the server's log", () => {
       "[council-2026-12-08] joining https://zoom.us/j/87093163922?pwd=<hidden>&x=1 and \"https://app.zoom.us/wc/join/1?pwd=<hidden>\"\n",
       "[council-2026-12-08] last line without a newline\n",
     ]);
+  });
+
+  it("redacts a passcode in capture.log, including one split across chunks", async () => {
+    const { Writable } = await import("node:stream");
+    const chunks: string[] = [];
+    const dest = new Writable({ write(c, _e, cb) { chunks.push(c.toString()); cb(); } });
+    const t = redactLog();
+    t.pipe(dest);
+    t.write("open https://zoom.us/j/1?pwd=42");
+    t.write("9539&x=1\nnext\n");
+    t.end("tail https://zoom.us/j/2?pwd=secret");
+    await new Promise((r) => dest.on("finish", r));
+    const text = chunks.join("");
+    assert.match(text, /pwd=<hidden>&x=1/);
+    assert.match(text, /pwd=<hidden>$/);
+    assert.doesNotMatch(text, /429539|secret/);
+  });
+});
+
+describe("a cancel during launch", () => {
+  it("does not spawn the child, and the job stays cancelled", async (t) => {
+    const out = tmpDir(t);
+    const entry = path.join(out, "entry.mjs");
+    writeFileSync(entry, `import { writeFileSync } from "node:fs";
+      const a = process.argv; const get = (k) => a[a.indexOf(k) + 1];
+      writeFileSync(get("--out") + "/spawned", process.env.CAPTURE_LINK ?? "");
+      setInterval(() => {}, 1000);\n`);
+    const db = openDb(path.join(out, "minutes.db"));
+    t.after(() => db.close());
+    let s: Scheduler;
+    const o: SchedulerOpts = {
+      out, entry, auth: null, defaultName: "Recorder", leadMs: 0, noShowMs: 30 * 60_000, maxConcurrent: 1, width: 1280, height: 720,
+      beforeLaunch: async (j) => { s.cancel(j.id); },
+    };
+    s = new Scheduler(o, db);
+    const j = s.add({ link: "https://saanich.ca.granicus.com/player/clip/1356", start: "2020-01-01T00:00:00Z", slug: "clip" });
+    s.start();
+    for (let i = 0; i < 100 && s.get(j.id)!.status === "scheduled"; i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(s.get(j.id)!.status, "cancelled");
+    assert.equal(existsSync(path.join(out, "spawned")), false);
+    await s.shutdown();
+  });
+
+  it("passes the link in the environment, not on the command line, and the log hides a passcode", async (t) => {
+    const out = tmpDir(t);
+    const entry = path.join(out, "entry.mjs");
+    writeFileSync(entry, `import { mkdirSync, writeFileSync } from "node:fs"; import path from "node:path";
+      const a = process.argv; const get = (k) => a[a.indexOf(k) + 1];
+      const dir = path.join(get("--out"), get("--slug")); mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "args.json"), JSON.stringify(a.slice(2)));
+      writeFileSync(path.join(dir, "env-link"), process.env.CAPTURE_LINK ?? "");
+      console.log("opening https://zoom.us/j/1?pwd=429539");
+      writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ outcome: "ended" }));
+      setTimeout(() => process.exit(0), 30);\n`);
+    const db = openDb(path.join(out, "minutes.db"));
+    t.after(() => db.close());
+    const s = new Scheduler({ out, entry, auth: null, defaultName: "Recorder", leadMs: 0, noShowMs: 30 * 60_000, maxConcurrent: 1, width: 8, height: 8 }, db);
+    const link = "https://zoom.us/j/87093163922?pwd=429539";
+    // A stream job: no display. YouTube is stream, and this link is only checked for the platform.
+    const j = s.add({ link: "https://www.youtube.com/watch?v=abcdefghijk", start: new Date(Date.now() + 20_000).toISOString(), slug: "yt" });
+    s.start();
+    for (let i = 0; i < 100 && s.get(j.id)!.status !== "done" && s.get(j.id)!.status !== "failed"; i++) await new Promise((r) => setTimeout(r, 20));
+    const args = JSON.parse(readFileSync(path.join(out, "yt", "args.json"), "utf8")) as string[];
+    assert.equal(args.includes("--link"), false);
+    assert.equal(readFileSync(path.join(out, "yt", "env-link"), "utf8"), "https://www.youtube.com/watch?v=abcdefghijk");
+    let log = "";
+    for (let i = 0; i < 20 && !log.includes("pwd="); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      try { log = readFileSync(path.join(out, "yt", "capture.log"), "utf8"); } catch { /* still closing */ }
+    }
+    assert.match(log, /pwd=<hidden>/);
+    assert.doesNotMatch(log, /429539/);
+    assert.ok(link.includes("pwd="));
+    await s.shutdown();
+  });
+});
+
+describe("shutdown wait", () => {
+  it("fits inside the pod grace period", () => {
+    assert.equal(SHUTDOWN_WAIT_MS, 170_000);
+    assert.ok(SHUTDOWN_WAIT_MS < 180_000);
   });
 });

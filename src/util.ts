@@ -38,6 +38,11 @@ export class Waker {
   }
 }
 
+/** Hide a Zoom passcode in a URL (`pwd=`) so logs and dumps can be kept. */
+export function redactPwd(s: string): string {
+  return s.replace(/([?&]pwd=)[^&\s"']+/gi, "$1<hidden>");
+}
+
 const LEVELS = { DEBUG: 10, INFO: 20, WARN: 30, ERROR: 40 } as const;
 type Level = keyof typeof LEVELS;
 const MIN = LEVELS[(process.env.LOG_LEVEL?.toUpperCase() ?? "INFO") as Level] ?? 20;

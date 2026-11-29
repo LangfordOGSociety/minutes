@@ -18,7 +18,7 @@ import path from "node:path";
 import { Recorder, type Encoder, type Part } from "./recorder.js";
 import { stitch, type Gap, type PartOffset } from "./stitch.js";
 import { appendTimeline, finalizeTimelines, type TimelineKind } from "./timeline.js";
-import { Waker, logger } from "./util.js";
+import { Waker, logger, redactPwd } from "./util.js";
 import { platformFor } from "./platforms/registry.js";
 import { State, type CaptureMethod, type CaptureSession, type Platform } from "./platforms/types.js";
 
@@ -80,6 +80,7 @@ export class Capture {
   private lastSpeaker = "";
   /** Parts reading a finished video (RecorderInput.once): ffmpeg reaching its end completes the capture. */
   private oncePart = new Set<number>();
+  private eofEnds = new Set<number>();
   private archiveFails = 0;
 
   constructor(private cfg: Config) {
@@ -169,10 +170,14 @@ export class Capture {
       let result: SessionResult = "interrupted";
       try {
         await session.open();
-        result = await this.runSession(session);
+        if (session.fatal) {
+          this.event("session_error", { error: session.fatal });
+          result = "blocked";
+        } else result = await this.runSession(session);
       } catch (e) {
         log.error("session error", e);
-        this.event("session_error", { error: String(e).slice(0, 300) });
+        this.event("session_error", { error: redactPwd(String(e)).slice(0, 300) });
+        if (session.fatal) result = "blocked";
       } finally {
         session.onChange = () => {};
         session.onSpeaker = () => {};
@@ -300,6 +305,10 @@ export class Capture {
               this.oncePart.delete(cur.index);
               this.event("archive_retry", { part: cur.index, exitCode: cur.exitCode, livedMs: lived });
               if (++this.archiveFails >= ARCHIVE_TRIES) { this.event("archive_failed", { tries: this.archiveFails }); return "archive_failed"; }
+            } else if (cur.exitCode === 0 && this.eofEnds.has(cur.index)) {
+              // A live Granicus playlist that ffmpeg read to a clean end is over. A non-zero exit still starts another part.
+              this.event("stream_ended", { part: cur.index, livedMs: lived });
+              return "ended";
             }
             this.ffFastFails = lived < FF_MIN_PART_MS ? this.ffFastFails + 1 : 0;
             const delay = this.ffFastFails
@@ -316,6 +325,7 @@ export class Capture {
             const part = this.rec.start(this.parts.length + 1, input);
             this.parts.push(part);
             if (input.kind === "stream" && input.once) this.oncePart.add(part.index);
+            if (input.kind === "stream" && input.eofEnds) this.eofEnds.add(part.index);
             this.writeManifest();
             // Each part starts with whoever was already speaking.
             if (this.lastSpeaker) this.track("speakers", this.lastSpeaker);
