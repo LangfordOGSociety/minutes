@@ -7,6 +7,7 @@
  *   smaller copies  only when the web server itself encodes (RENDITIONS); the homelab has a GPU worker (src/encoder.ts)
  *   raw parts       KEEP_PARTS_DAYS, then failed attempts KEEP_FAILED_DAYS (hourly)
  *   sound           the sound of YouTube meetings, once their transcripts are done (every 5 min)
+ *   webhooks        tell a registered address about transcripts and smaller copies (every 2 min), and send what is due (every 15 s)
  *
  * Every pass reads `recordings()` (the server's snapshot of the volume), never a scan of its own. Each is best effort: an error is
  * logged and the timer goes on. `stop()` clears the timers and ends the passes; a pass already running finishes.
@@ -50,6 +51,10 @@ export interface BackgroundDeps {
   invalidate: () => void;
   /** After a search index pass: email people whose alerts match (needs mail; the server decides). */
   indexed: () => void;
+  /** Transcripts and smaller copies, so a webhook can be sent for ones that finished. */
+  observe?: (recs: Recording[]) => void;
+  /** Send webhook deliveries that are due. */
+  deliver?: () => Promise<unknown>;
 }
 
 export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
@@ -109,9 +114,11 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
   };
   const checkTranscripts = (): void => {
     recordTranscripts();
+    try { d.observe?.(recordings()); } catch (e) { log.warn("checking recordings for webhooks failed", e); }
     if (stopped || !o.notifyOperator) return;
     try { ops.transcripts(recordings()); } catch (e) { log.warn("checking transcripts for the operator failed", e); }
   };
+  every(15_000, () => { void d.deliver?.().catch((e) => log.warn("sending webhooks failed", e)); });
   every(120_000, () => { syncSearch(true); checkTranscripts(); });
   setImmediate(() => { syncSearch(true); checkTranscripts(); });
 

@@ -18,6 +18,8 @@
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tx, type DB } from "./db.js";
 import { Meetings, type Meeting } from "./meetings.js";
@@ -103,6 +105,13 @@ function checkLink(link: string): { platform: string; link: string } {
   }
 }
 
+/** Copy a capture child's output to this process's stdout as `[<tag>] <line>`, whole lines only (the child's lines are already time-stamped; a passcode in a link is hidden again here, in case one slips through). */
+export function forwardLines(stream: Readable, tag: string, write: (s: string) => void = (s) => void process.stdout.write(s)): void {
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  rl.on("line", (line) => { if (line.trim()) write(`[${tag}] ${line.slice(0, 2000).replace(/([?&]pwd=)[^&\s"']+/gi, "$1<hidden>")}\n`); });
+  rl.on("error", () => { /* the stream ended badly: the file copy has what there is */ });
+}
+
 export class Scheduler {
   private jobs: Job[] = [];
   readonly meetings: Meetings;
@@ -113,9 +122,14 @@ export class Scheduler {
   private ticking = false;
   /** Called for a capture starting, finishing, or not starting when it should have. Must not throw (errors are logged). */
   onEvent: (e: JobEvent) => void = () => {};
+  /** Called when a capture is put on the calendar (a new meeting, a feed's link, or another attempt). Must not throw. */
+  onScheduled: (j: Job) => void = () => {};
   private overdueSeen = new Set<string>();
   private emit(kind: JobEvent["kind"], j: Job): void {
     try { this.onEvent({ kind, job: { ...j } }); } catch (e) { log.warn(`job event ${kind} for ${j.slug} failed`, e); }
+  }
+  private announceScheduled(j: Job): void {
+    try { this.onScheduled({ ...j }); } catch (e) { log.warn(`schedule event for ${j.slug} failed`, e); }
   }
 
   constructor(private o: SchedulerOpts, private db: DB) {
@@ -256,6 +270,7 @@ export class Scheduler {
     this.writeActive();
     log.info(`scheduled ${slug} for ${job.start}`);
     void this.tick();
+    this.announceScheduled(job);
     return { ...job };
   }
 
@@ -365,6 +380,7 @@ export class Scheduler {
     this.writeActive();
     log.info(`another attempt at ${m.slug}: ${slug} for ${job.start}`);
     void this.tick();
+    this.announceScheduled(job);
     return { ...job };
   }
 
@@ -398,6 +414,7 @@ export class Scheduler {
     this.writeActive();
     log.info(`scheduled ${slug} for ${job.start} (meeting ${m.title})`);
     void this.tick();
+    this.announceScheduled(job);
     return { ...job };
   }
 
@@ -556,6 +573,10 @@ export class Scheduler {
     });
     proc.stdout?.pipe(capLog, { end: false });
     proc.stderr?.pipe(capLog, { end: false });
+    // Also onto the server's own output, a line at a time and tagged with the capture's folder, so the cluster's log collector (Loki)
+    // has what the join and the recording did, not just the file on the volume.
+    if (proc.stdout) forwardLines(proc.stdout, j.slug);
+    if (proc.stderr) forwardLines(proc.stderr, j.slug);
 
     const run: Running = { proc, display: n, xvfb: xvfb ?? null, sinkModule, stopRequested: false, exited: Promise.resolve() };
     // Seen 2026-11-09 (twice): the VM ran out of memory and the kernel
