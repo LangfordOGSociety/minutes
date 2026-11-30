@@ -84,6 +84,7 @@ export function routeOf(pathname: string): { route: string; audience: Audience; 
   switch (s[0]) {
     case "": return pub("/");
     case "search": return pub("/search");
+    case "developers": return pub("/developers");
     case "m": return s.length === 2 ? pub("/m/:slug", s[1]) : pub("other");
     case "embed": return s.length === 2 ? pub(s[1] === "upcoming" ? "/embed/upcoming" : "/embed/:slug") : pub("other");
     case "media": return s.length === 3 ? pub("/media/:slug/:file") : pub("other");

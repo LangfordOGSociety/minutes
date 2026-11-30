@@ -61,7 +61,16 @@ label.check input { width: auto; }
 main.wide { max-width: 760px; margin-top: 4vh; }
 header.site { display: flex; align-items: center; gap: 6px 22px; flex-wrap: wrap; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
 header.site h1 { margin: 0; }
-header.site .me { margin-left: auto; color: var(--muted); font-size: 13px; }
+header.site .me { margin-left: auto; color: var(--muted); font-size: 13px; position: relative; }
+.ume { position: relative; display: inline-block; text-align: left; }
+.userbtn { width: 34px; height: 34px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; }
+.userbtn .ico { width: 18px; height: 18px; }
+.usermenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 220px; max-width: 280px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
+.usermenu[hidden] { display: none; }
+.usermenu .who { padding: 6px 10px 8px; color: var(--ink); font-size: 13px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.usermenu a { display: block; padding: 7px 10px; border-radius: 7px; text-decoration: none; color: var(--ink); }
+.usermenu a:hover { background: var(--bg); }
+.ico { width: 18px; height: 18px; display: block; }
 nav.site { display: flex; gap: 4px; flex-wrap: wrap; }
 nav.site a { color: var(--ink); text-decoration: none; padding: 5px 10px; border-radius: 7px; font-size: 14px; }
 nav.site a:hover { background: var(--bg); }
@@ -383,23 +392,49 @@ function signedOut(pane) {
 }
 
 // --- site header: the same nav as every other page ---
+function userIcon() {
+  var s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ico"); s.setAttribute("aria-hidden", "true");
+  s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.6");
+  s.setAttribute("stroke-linecap", "round");
+  var c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  c.setAttribute("cx", "12"); c.setAttribute("cy", "8"); c.setAttribute("r", "3.1"); s.appendChild(c);
+  var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", "M5.2 19.2v-.8c0-2.5 2.7-4.4 6.8-4.4s6.8 1.9 6.8 4.4v.8"); s.appendChild(p);
+  return s;
+}
 function drawHeader(user) {
-  var items = [["Meetings", "/"], ["Search", "/search"], ["For developers", "/account#embed"]];
+  var items = [["Meetings", "/"], ["Search", "/search"], ["For developers", "/developers"]];
   if (user && user.caps.indexOf("admin.view") >= 0) items.push(["Admin", "/admin"]);
   var nav = $("sitenav"); nav.replaceChildren();
   items.forEach(function (x) {
     var a = h("a", "", x[0]); a.href = x[1];
-    if (x[1].indexOf("/account") === 0 && location.pathname === "/account") a.setAttribute("aria-current", "page");
+    if (location.pathname === x[1]) a.setAttribute("aria-current", "page");
     nav.appendChild(a);
   });
   var me = $("me"); me.replaceChildren();
   if (!user) { if (location.pathname === "/account") return; var si = h("a", "", "Sign in"); si.href = "/login"; me.appendChild(si); return; }
-  me.appendChild(document.createTextNode(user.email + " \u00b7 "));
-  var ac = h("a", "", "account"); ac.href = "/account"; me.appendChild(ac);
-  me.appendChild(document.createTextNode(" \u00b7 "));
-  var so = h("a", "", "sign out"); so.href = "#";
+  var menu = h("div", "usermenu"); menu.hidden = true; menu.setAttribute("role", "menu");
+  menu.appendChild(h("div", "who", user.email));
+  var ac = h("a", "", "Account"); ac.href = "/account"; ac.setAttribute("role", "menuitem"); menu.appendChild(ac);
+  var so = h("a", "", "Sign out"); so.href = "#"; so.setAttribute("role", "menuitem");
   so.addEventListener("click", function (ev) { ev.preventDefault(); api("POST", "/api/logout").then(function () { location.replace("/login"); }); });
-  me.appendChild(so);
+  menu.appendChild(so);
+  var btn = h("button", "userbtn"); btn.type = "button"; btn.setAttribute("aria-haspopup", "menu"); btn.setAttribute("aria-expanded", "false"); btn.setAttribute("aria-label", "Account menu");
+  btn.appendChild(userIcon());
+  btn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    var open = menu.hidden; menu.hidden = !open; btn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  var wrap = h("div", "ume"); wrap.appendChild(btn); wrap.appendChild(menu); me.appendChild(wrap);
+  if (!me.dataset.menu) {
+    me.dataset.menu = "1";
+    document.addEventListener("click", function () { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape" || menu.hidden) return;
+      menu.hidden = true; btn.setAttribute("aria-expanded", "false"); btn.focus();
+    });
+  }
 }
 
 // --- embed builders ---

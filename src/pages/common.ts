@@ -28,7 +28,19 @@ header { display: flex; align-items: center; gap: 6px 22px; flex-wrap: wrap; pad
 header h1 { font-size: 18px; margin: 0; letter-spacing: -.01em; }
 header h1 a { color: inherit; text-decoration: none; }
 header .meta { color: var(--muted); font-size: 13px; }
-header .me { margin-left: auto; color: var(--muted); font-size: 13px; }
+header .me { margin-left: auto; color: var(--muted); font-size: 13px; position: relative; }
+.ume { position: relative; display: inline-block; text-align: left; }
+.userbtn { width: 34px; height: 34px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; }
+.userbtn .ico { width: 18px; height: 18px; }
+.userbtn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.usermenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 220px; max-width: 280px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 6px; }
+.usermenu[hidden] { display: none; }
+.usermenu .who { padding: 6px 10px 8px; color: var(--ink); font-size: 13px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.usermenu a { display: block; padding: 7px 10px; border-radius: 7px; text-decoration: none; color: var(--ink); }
+.usermenu a:hover, .usermenu a:focus-visible { background: var(--bg); outline: none; }
+.ico { width: 20px; height: 20px; display: block; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 #sitefoot { border-top: 1px solid var(--line); margin-top: 32px; padding: 20px 24px 28px; color: var(--muted); font-size: 13px; }
 #sitefoot .foot { max-width: 1050px; margin: 0 auto; } #sitefoot p { margin: 0 0 6px; max-width: 70ch; }
 nav.site { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -145,6 +157,31 @@ var TZNAME = (function () {
     return p ? p.value : TZ;
   } catch (e) { return TZ; }
 })();
+function icon(name) {
+  var s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ico"); s.setAttribute("aria-hidden", "true");
+  s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.6");
+  s.setAttribute("stroke-linejoin", "round"); s.setAttribute("stroke-linecap", "round");
+  function path(d, fill) {
+    var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", d);
+    if (fill) { p.setAttribute("fill", "currentColor"); p.setAttribute("stroke", "none"); }
+    s.appendChild(p);
+  }
+  if (name === "user") {
+    var c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    c.setAttribute("cx", "12"); c.setAttribute("cy", "8"); c.setAttribute("r", "3.1"); s.appendChild(c);
+    path("M5.2 19.2v-.8c0-2.5 2.7-4.4 6.8-4.4s6.8 1.9 6.8 4.4v.8");
+  } else if (name === "horn") {
+    path("M14 7v10l-8.4-3.2v-3.6z");
+    path("M16.2 8.6a3.2 3.2 0 0 1 0 6.8");
+    path("M18.4 6.6a6 6 0 0 1 0 10.8");
+  } else {
+    path("M4.5 6.5h15v11h-15z");
+    path("M10 9.2v5.6l5-2.8z", true);
+  }
+  return s;
+}
 function ago(iso) {
   var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (m < 1) return "just now";
@@ -172,7 +209,7 @@ function api(method, url, body, signIn) {
 // holds who is signed in and the account links.
 var NAV = [["Meetings", "/", function (p) { return p === "/" || p.indexOf("/m/") === 0; }],
   ["Search", "/search", function (p) { return p === "/search"; }],
-  ["For developers", "/account#embed", function (p) { return p === "/account"; }]];
+  ["For developers", "/developers", function (p) { return p === "/developers"; }]];
 function siteNav(box, extra) {
   var nav = document.getElementById("sitenav");
   if (!nav) { nav = el("nav", { "class": "site", id: "sitenav", "aria-label": "Site" }); box.parentNode.insertBefore(nav, box); }
@@ -183,7 +220,7 @@ function siteNav(box, extra) {
 // The page's foot: what the site is, where the data and the embeds are, and (if the operator set one) where to report a mistake.
 function renderFooter() {
   if (document.getElementById("sitefoot")) return;
-  var links = [el("a", { href: "/search", text: "Search transcripts" }), el("a", { href: "/account#embed", text: "Embed and API for developers" }), el("a", { href: "/api/docs", text: "API documentation" })];
+  var links = [el("a", { href: "/search", text: "Search transcripts" }), el("a", { href: "/developers", text: "For developers" }), el("a", { href: "/api/docs", text: "API documentation" })];
   if (CONTACT) links.push(el("a", { href: CONTACT, text: "Report a mistake" }));
   var nav = el("div", { "class": "footlinks" });
   links.forEach(function (a, i) { if (i) nav.appendChild(document.createTextNode(" · ")); nav.appendChild(a); });
@@ -198,16 +235,31 @@ function renderMe(box, admin) {
     var isAdmin = !!u && u.caps.indexOf("admin.view") >= 0;
     if (isAdmin) siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]);
     if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname), text: "Sign in" })); return; }
-    var links = [u.email];
-    if (!u.verified && d.signup) links.push(el("a", { href: "/account", text: "confirm your email" }));
-    if (admin) links.push(el("a", { href: "/", text: "public site" }));
-    links.push(el("a", { href: "/account", text: "account" }));
-    links.push(el("a", { href: "#", text: "sign out", on: { click: function (ev) {
+    var menu = el("div", { "class": "usermenu", role: "menu" }, el("div", { "class": "who", text: u.email }));
+    menu.hidden = true;
+    if (!u.verified && d.signup) menu.appendChild(el("a", { href: "/account", role: "menuitem", text: "Confirm your email" }));
+    if (admin) menu.appendChild(el("a", { href: "/", role: "menuitem", text: "Public site" }));
+    menu.appendChild(el("a", { href: "/account", role: "menuitem", text: "Account" }));
+    menu.appendChild(el("a", { href: "#", role: "menuitem", text: "Sign out", on: { click: function (ev) {
       ev.preventDefault(); api("POST", "/api/logout").then(function () { location.href = admin ? "/login" : "/"; });
     } } }));
-    var kids = [];
-    links.forEach(function (x, i) { if (i) kids.push(" · "); kids.push(x); });
-    fill.apply(null, [box].concat(kids));
+    var btn = el("button", { type: "button", "class": "userbtn", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": "Account menu",
+      on: { click: function (ev) {
+        ev.stopPropagation();
+        var open = menu.hidden;
+        menu.hidden = !open;
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) { var first = menu.querySelector("a"); if (first) first.focus(); }
+      } } }, icon("user"));
+    fill(box, el("div", { "class": "ume" }, btn, menu));
+    if (!box.dataset.menu) {
+      box.dataset.menu = "1";
+      document.addEventListener("click", function () { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Escape" || menu.hidden) return;
+        menu.hidden = true; btn.setAttribute("aria-expanded", "false"); btn.focus();
+      });
+    }
   }, function () {});
 }
 `;
@@ -445,8 +497,10 @@ main { max-width: 1100px; margin: 0 auto; padding: 12px 24px 40px; }
 @media (max-width: 900px) { .hsearch { padding: 0 16px; } }
 .mcard { display: flex; gap: 12px; align-items: flex-start; text-decoration: none; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .mcard .p { flex: none; width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); }
+.mcard .ph { display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.mcard .ph .ico { width: 28px; height: 28px; }
 .mcard .b { min-width: 0; flex: 1; }
-@media (max-width: 480px) { .mcard .p { width: 88px; } }
+@media (max-width: 480px) { .mcard .p { width: 88px; } .mcard .ph .ico { width: 22px; height: 22px; } }
 .mcard:hover, .mcard:focus-visible { border-color: var(--accent); outline: none; }
 .mh { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 3px; }
 .mh .pill { margin: 0; }
@@ -468,6 +522,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 12px 24px 40px; }
 .upd .ev { white-space: nowrap; color: var(--muted); }
 .upd .ev::before { content: "\2013  "; }
 @media (max-width: 600px) { .upd { grid-template-columns: 1fr; gap: 0; } }
+/* Recent updates: municipality and time on one line, the meeting under them, the event on its own line. */
+.side .upd { display: block; }
+.side .upd .w { float: right; margin-left: 12px; }
+.side .upd .src { color: var(--muted); font-size: 13px; min-height: 1.2em; }
+.side .upd a { display: block; clear: both; }
+.side .upd .ev { display: block; clear: both; margin-top: 2px; white-space: normal; }
+.side .upd .ev::before { content: none; }
+.side .upd .horn { display: inline-block; width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; color: var(--accent); }
+.side .upd .horn .ico { width: 16px; height: 16px; }
 .crumbs { margin: 4px 0 12px; font-size: 14px; }
 .mtitle { font-size: 22px; line-height: 1.25; text-transform: none; letter-spacing: -.01em; color: var(--ink); margin: 0 0 6px; overflow-wrap: anywhere; font-weight: 700; }
 .facts { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
@@ -541,7 +604,7 @@ function meetingCard(m) {
   var sub = [whenOf(m.start), m.body && m.body !== m.title ? m.body : null, m.duration ? lenOf(m.duration) : null].filter(Boolean).join(" · ");
   var quiet = m.stage === "cancelled" || m.stage === "not_recorded" || m.stage === "failed";
   return el("a", { "class": "mcard" + (quiet ? " quiet" : ""), href: "/m/" + encodeURIComponent(m.id) },
-    m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : null,
+    m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : el("span", { "class": "p ph", "aria-hidden": "true" }, icon("film")),
     el("div", { "class": "b" },
       el("div", { "class": "mh" }, m.source ? muniBadge(m) : null, stagePill(m.stage)),
       el("div", { "class": "t", text: m.title }), el("div", { "class": "s", text: sub })));
