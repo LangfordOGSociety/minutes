@@ -40,7 +40,15 @@ describe("robots.txt and sitemap.xml", () => {
     assert.match(sm.headers.get("content-type") ?? "", /^application\/xml/);
     assert.match(sm.text, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
     const locs = [...sm.text.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-    assert.ok(locs.includes(`${base}/`) && locs.includes(`${base}/search`) && locs.includes(`${base}/api/docs`));
+    assert.ok(locs.includes(`${base}/`) && locs.includes(`${base}/search`) && locs.includes(`${base}/developers`) && locs.includes(`${base}/api/docs`));
+    const dev = await pub.get("/developers");
+    assert.equal(dev.status, 200);
+    assert.match(dev.text, /id="api"/);
+    assert.match(dev.text, /id="mcp"/);
+    assert.match(dev.text, /id="webhooks"/);
+    assert.match(dev.text, /meeting\.scheduled/);
+    assert.match(dev.text, /X-Minutes-Signature/);
+    assert.doesNotMatch(dev.headers.get("content-type") ?? "", /json/);
     assert.ok(locs.includes(`${base}/m/council-a`) && locs.includes(`${base}/m/live-e`));
     assert.ok(!locs.some((l) => /hidden-b|orphan-c/.test(l)), locs.join("\n"));
     assert.match(sm.text, /<loc>[^<]*\/m\/council-a<\/loc><lastmod>\d{4}-\d\d-\d\dT[^<]*Z<\/lastmod>/);

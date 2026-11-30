@@ -38,7 +38,6 @@ ${PUBLIC_CSS}
 #livenow h2 { color: var(--live); }
 details.filt { margin-bottom: 12px; }
 details.filt summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
-.side .upd { grid-template-columns: 1fr; gap: 0; }
 #updbox > summary { cursor: pointer; list-style: none; } #updbox > summary::-webkit-details-marker { display: none; }
 #updbox > summary h2 { display: inline; margin: 0; } #updbox > summary::after { content: ' ▾'; color: var(--muted); } #updbox:not([open]) > summary::after { content: ' ▸'; }
 #updbox[open] > summary { margin-bottom: 12px; }
@@ -180,10 +179,21 @@ function groupUpdates(cs) {
       if (c.at > d.at) d.at = c.at;
       return;
     }
-    out.push({ at: c.at, meeting: c.meeting, text: changeText(c) });
+    out.push({ at: c.at, meeting: c.meeting, text: changeText(c), horn: c.kind === "added", when: c.kind === "added" ? whenOf(c.to) : "" });
   });
   out.forEach(function (u) { if (u.n) u.text = u.n === 1 ? changeText(u.first) : u.n + " documents added or updated"; });
   return out.sort(function (a, b) { return b.at.localeCompare(a.at); });
+}
+function updateRow(u, hideSource) {
+  var src = el("div", { "class": "src" });
+  if (u.meeting.source && !hideSource) src.textContent = u.meeting.source;
+  var ev = el("div", { "class": "ev" });
+  if (u.horn) {
+    ev.appendChild(el("span", { "class": "horn", title: "Announced" }, icon("horn"), el("span", { "class": "sr", text: "Announced" })));
+    ev.appendChild(document.createTextNode(" " + (u.when || "")));
+  } else ev.textContent = u.text || "";
+  return el("div", { "class": "upd" }, el("div", { "class": "w", text: ago(u.at) }), src,
+    el("a", { href: "/m/" + encodeURIComponent(u.meeting.id), text: u.meeting.title }), ev);
 }
 function loadUpdates() {
   var box = document.getElementById("updates");
@@ -191,11 +201,7 @@ function loadUpdates() {
     if (muni) cs = cs.filter(function (c) { return c.meeting.source === muni; });
     var ups = groupUpdates(cs).slice(0, 10);
     if (!ups.length) { fill(box, el("div", { "class": "empty", text: "Nothing has changed lately." })); return; }
-    fill.apply(null, [box].concat(ups.map(function (u) {
-      return el("div", { "class": "upd" }, el("span", { "class": "w", text: ago(u.at) }),
-        el("span", {}, u.meeting.source && !muni ? el("span", { "class": "src", text: u.meeting.source + " · " }) : null,
-          el("a", { href: "/m/" + encodeURIComponent(u.meeting.id), text: u.meeting.title }), " ", el("span", { "class": "ev", text: u.text })));
-    })));
+    fill.apply(null, [box].concat(ups.map(function (u) { return updateRow(u, muni); })));
   }, function (e) { offline(box, e); });
 }
 

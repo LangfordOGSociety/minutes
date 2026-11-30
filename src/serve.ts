@@ -10,6 +10,7 @@
  *   GET    /api/meetings/:slug       detail + recording + public history; /status is polled
  *   GET    /api/changes              recent announcements, moves, cancellations, documents
  *   GET    /search                   search every public transcript (pages/search.ts)
+ *   GET    /developers               API, MCP, and webhooks (pages/developers.ts)
  *   POST   /mcp                      MCP (JSON-RPC, needs an API token): find_meetings by municipality, date and time, get_meeting, get_transcript, search_transcripts
  *   GET    /api/search               ?q= &body &from &to &limit &offset: passages with highlighted snippets and a link at the second
  *   GET    /api/recordings           published recordings, public fields only
@@ -124,6 +125,7 @@ import { FEEDS_PAGE } from "./pages/feeds.js";
 import { ADMIN_PAGE } from "./pages/admin.js";
 import { LOGIN_PAGE } from "./pages/login.js";
 import { PUBLIC_PAGE } from "./pages/public.js";
+import { DEVELOPERS_PAGE } from "./pages/developers.js";
 import { MEETING_PAGE } from "./pages/meeting.js";
 import { OVER_AFTER_MS, PUBLIC_KINDS, collapseDocFlaps, filterMeetings, publicChange, recordingOf, teamsJoin, toPublicMeeting, visible, type PublicMeeting } from "./site.js";
 import type { Recording } from "./recordings.js";
@@ -525,11 +527,11 @@ export function createApp(o: ServeOpts, entry: string): App {
     log.warn("no BACKUP_DIR: nightly backups are off");
   }
 
-  const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
+  const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, developers: DEVELOPERS_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
     const body = html.replace("__TZ__", JSON.stringify(o.tz)).replace("__CONTACT__", () => JSON.stringify(o.contactUrl ?? "").replace(/</g, "\\u003c"));
     // The account page previews the embeds it builds, in a frame of our own /embed pages.
     return [k, { body, csp: pageCsp(body, "'none'", k === "login" ? "'self'" : "") }];
-  })) as Record<"public" | "admin" | "login" | "feeds" | "meeting" | "embed" | "embedlist" | "search" | "stop", { body: string; csp: string }>;
+  })) as Record<"public" | "admin" | "login" | "feeds" | "meeting" | "embed" | "embedlist" | "search" | "developers" | "stop", { body: string; csp: string }>;
   const sendPage = (res: http.ServerResponse, p: { body: string; csp: string }) =>
     send(res, 200, p.body, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": p.csp });
 
@@ -957,7 +959,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         // Built once per snapshot (and per address it is asked at), not per request: crawlers read all of it.
         const site = publicSite();
         if (sitemapKept?.site !== site || sitemapKept.base !== b) {
-          const urls = [{ loc: `${b}/` }, { loc: `${b}/search` }, { loc: `${b}/api/docs` },
+          const urls = [{ loc: `${b}/` }, { loc: `${b}/search` }, { loc: `${b}/developers` }, { loc: `${b}/api/docs` },
             ...site.entries.slice(0, 40_000).map((e) => ({ loc: `${b}/m/${encodeURIComponent(e.m.slug)}`, lastmod: e.m.updatedAt }))];
           sitemapKept = { site, base: b, xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
             urls.map((u) => `<url><loc>${esc(u.loc)}</loc>${"lastmod" in u && u.lastmod ? `<lastmod>${esc(u.lastmod)}</lastmod>` : ""}</url>`).join("\n") + "\n</urlset>\n" };
@@ -973,6 +975,7 @@ export function createApp(o: ServeOpts, entry: string): App {
       }
       if (read && url.pathname === "/") return sendPage(res, pages.public);
       if (read && url.pathname === "/search") return sendPage(res, pages.search);
+      if (read && url.pathname === "/developers") return sendPage(res, pages.developers);
       if (read && (url.pathname === "/login" || url.pathname === "/account")) return sendPage(res, pages.login);
       if (read && url.pathname === "/admin/feeds") {
         return allow("admin.view", true) ? sendPage(res, pages.feeds) : undefined;

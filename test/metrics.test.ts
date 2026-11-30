@@ -22,7 +22,7 @@ describe("routes", () => {
     assert.equal(r("/api/v1/search"), "/api/v1/search");
     assert.equal(r("/doc/12/agenda.pdf"), "/doc/:id/:name");
     assert.equal(r("/alerts/abc123/stop"), "/alerts/:token/stop");
-    assert.equal(r("/mcp"), "/mcp"); assert.equal(r("/search/"), "/search");
+    assert.equal(r("/mcp"), "/mcp"); assert.equal(r("/search/"), "/search"); assert.equal(r("/developers"), "/developers");
     for (const junk of ["/wp-login.php", "/.env", "/api/whatever", "/a/b/c/d/e"]) assert.equal(r(junk), "other", junk);
     assert.equal(routeOf("/admin").audience, "admin"); assert.equal(routeOf("/api/admin/jobs/5").audience, "admin"); assert.equal(routeOf("/api/admin/jobs/5").route, "/api/admin");
     assert.equal(routeOf("/login").audience, "account"); assert.equal(routeOf("/m/x").audience, "public");

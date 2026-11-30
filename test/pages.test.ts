@@ -63,6 +63,8 @@ describe("pages in Chromium", { skip: skipReason() }, () => {
     await Promise.race([page.waitForURL(base + "/admin"), page.waitForSelector("#changemsg.err")]);
     if (new URL(page.url()).pathname !== "/admin") assert.fail("password change: " + await page.textContent("#changemsg"));
     await page.waitForLoadState();
+    await page.waitForSelector("#me .userbtn");
+    await page.click("#me .userbtn");
     await page.waitForSelector("#me a[href='/account']");
     assert.match(await page.textContent("#me") ?? "", /admin@example.com/);
     await page.click("#tabs a[href='#captures']");
@@ -93,7 +95,8 @@ describe("pages in Chromium", { skip: skipReason() }, () => {
     await page.selectOption("#aaction", "job.create");
     await page.waitForSelector("#audit .row");
 
-    await page.click("#me a:has-text('sign out')");
+    if (await page.locator("#me .usermenu").evaluate((e) => (e as HTMLElement).hidden)) await page.click("#me .userbtn");
+    await page.click("#me a:has-text('Sign out')");
     await page.waitForURL(/\/login$/);
     await page.goto(base + "/admin");
     assert.equal(new URL(page.url()).pathname, "/login");
@@ -322,12 +325,15 @@ describe("sign-up and reset in Chromium", { skip: skipReason() }, () => {
     await page.fill("#su-code", mailer.code("reader@example.com")!);
     await page.click("#signupcodeform button");
     await page.waitForURL(base + "/");
+    await page.waitForSelector("#me .userbtn");
+    await page.click("#me .userbtn");
     await page.waitForSelector("#me a[href='/account']");
     assert.match(await page.textContent("#me") ?? "", /reader@example\.com/);
     assert.doesNotMatch(await page.textContent("#me") ?? "", /confirm your email/);
     assert.equal(app.accounts.byEmail("reader@example.com")?.role, "user");
 
-    await page.click("#me a:has-text('sign out')");
+    if (await page.locator("#me .usermenu").evaluate((e) => (e as HTMLElement).hidden)) await page.click("#me .userbtn");
+    await page.click("#me a:has-text('Sign out')");
     await page.waitForSelector("#me a:has-text('Sign in')");   // reloaded, signed out
     await page.goto(base + "/login");
     await page.fill("#email", "reader@example.com");
@@ -728,7 +734,34 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.ok(await page.locator(".mcard.quiet").count() >= 1);
     // The footer says what the site is and where the developer pages are; no contact link unless the operator set one.
     assert.match(await page.textContent("#sitefoot") ?? "", /check the video before quoting/);
-    assert.equal(await page.locator("#sitefoot a[href='/account#embed']").count(), 1);
+    assert.equal(await page.locator("#sitefoot a[href='/developers']").count(), 1);
+    const cards = await page.locator(".home .mcard").count();
+    assert.ok(cards > 0);
+    assert.equal(await page.locator(".home .mcard .p").count(), cards, "every meeting keeps a thumbnail slot");
+    const lay = await page.evaluate(() => {
+      const box = document.getElementById("updates")!;
+      const row = (globalThis as unknown as { updateRow(u: object, hide: string): HTMLElement }).updateRow(
+        { at: new Date(Date.now() - 3_600_000).toISOString(), meeting: { id: "x", title: "Council", source: "Langford" }, horn: true, when: "Mon, Dec 1, 7:00 PM", text: "Announced for Mon, Dec 1, 7:00 PM" }, "");
+      box.appendChild(row);
+      const rect = (sel: string) => row.querySelector(sel)!.getBoundingClientRect();
+      const src = rect(".src"), w = rect(".w"), a = rect("a"), ev = rect(".ev");
+      const out = {
+        horn: !!row.querySelector(".horn svg"),
+        words: /Announced for/.test(row.querySelector(".ev")!.textContent ?? ""),
+        srcBeforeTime: src.left < w.left && Math.abs(src.top - w.top) < 8,
+        titleNext: a.top >= src.bottom - 2,
+        evOwnLine: ev.top >= a.bottom - 2 && getComputedStyle(row.querySelector(".ev")!).display === "block",
+        date: (row.querySelector(".ev")!.textContent ?? "").includes("Dec 1"),
+      };
+      row.remove();
+      return out;
+    });
+    assert.deepEqual(lay, { horn: true, words: false, srcBeforeTime: true, titleNext: true, evOwnLine: true, date: true });
+    await page.click("#sitenav a[href='/developers']");
+    await page.waitForSelector("#webhooks");
+    assert.match(await page.textContent("#api") ?? "", /GET \/api\/v1\/meetings/);
+    assert.match(await page.textContent("#mcp") ?? "", /list_municipalities/);
+    assert.match(await page.textContent("#webhooks") ?? "", /recording\.ended/);
     assert.equal(await page.locator("#sitefoot a:has-text('Report a mistake')").count(), 0);
     // Search: examples to click before anything is typed, and a municipality filter.
     await page.goto(base + "/search");
