@@ -77,11 +77,13 @@ ${PUBLIC_CSS}
     <p>An administrator can register a public https address. This site POSTs JSON when something happens. The body is the public meeting, plus the capture or the recording. It does not include the join link, the passcode, or an email.</p>
     <ul>
       <li><code>meeting.scheduled</code> a meeting was put on the capture schedule.</li>
-      <li><code>recording.started</code> and <code>recording.ended</code>.</li>
-      <li><code>transcription.ended</code> the transcript is ready or it failed.</li>
+      <li><code>recording.started</code> and <code>recording.ended</code> the capture began and ended.</li>
+      <li><code>stitch.started</code> and <code>stitch.ended</code> the recording's parts are being joined into one video, and the video is ready.</li>
+      <li><code>encoding.started</code> and <code>encoding.ended</code> smaller copies of the video are being made, and are ready.</li>
+      <li><code>transcription.started</code> and <code>transcription.ended</code> the transcript was started, and is ready or failed.</li>
       <li><code>diarization.ended</code> speakers have been separated, when a speaker count was written.</li>
-      <li><code>encoding.ended</code> smaller copies of the video are ready.</li>
     </ul>
+    <p>The same moments appear in the meeting's History on its page (recording started and ended, video ready, smaller copies, transcription), at the time they happened. <code>stitch.*</code>, <code>encoding.started</code> and <code>transcription.started</code> carry the meeting and a <code>recording</code> object: <code>slug</code>, <code>at</code>, and for stitching the number of <code>parts</code> and the video's length in <code>seconds</code>; for encoding the <code>heights</code> being made and the <code>encoder</code>. Events that were already in the past when webhooks were turned on, or more than three hours old when noticed, are not sent.</p>
     <p>Each request is signed. The header <code>X-Minutes-Signature</code> is <code>t=</code> the unix time, <code>v1=</code> the hex HMAC-SHA256 of <code>&lt;time&gt;.&lt;body&gt;</code> using a secret shown once when the webhook is created. A failed delivery is retried. A redirect or a 4xx response is not. Treat the delivery id as something you may see twice.</p>
     <p>Create one, send a test, and read the recent deliveries on the admin page, under <a href="/admin#webhooks">Webhooks</a>. That page is for administrators.</p>
   </section>

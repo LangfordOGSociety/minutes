@@ -127,7 +127,7 @@ import { LOGIN_PAGE } from "./pages/login.js";
 import { PUBLIC_PAGE } from "./pages/public.js";
 import { DEVELOPERS_PAGE } from "./pages/developers.js";
 import { MEETING_PAGE } from "./pages/meeting.js";
-import { OVER_AFTER_MS, PUBLIC_KINDS, collapseDocFlaps, filterMeetings, publicChange, recordingOf, teamsJoin, toPublicMeeting, visible, type PublicMeeting } from "./site.js";
+import { NEWS_KINDS, OVER_AFTER_MS, PUBLIC_KINDS, collapseDocFlaps, filterMeetings, publicChange, recordingOf, teamsJoin, toPublicMeeting, visible, type PublicMeeting } from "./site.js";
 import type { Recording } from "./recordings.js";
 import { zonedTime } from "./feeds/time.js";
 import { platformFor } from "./platforms/registry.js";
@@ -143,7 +143,7 @@ import { Search, type Seg as SearchSeg } from "./search.js";
 import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
-import { WebhookError, Webhooks, type DeliveryResult } from "./webhooks.js";
+import { WebhookError, Webhooks, type DeliveryResult, type WebhookEvent } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
 import { latestFrame } from "./thumbs.js";
@@ -652,6 +652,16 @@ export function createApp(o: ServeOpts, entry: string): App {
     if (holdT) webhooks.mark("seeded:transcripts");
     if (holdE) webhooks.mark("seeded:encoding");
   };
+  // The recording's own events, as they enter a meeting's history (background.ts): stitching, smaller copies starting, transcription starting.
+  // Events from before this ran (the archive, noticed for the first time) or more than 3 hours old are noted, not sent.
+  const HOOK_OF: Partial<Record<string, WebhookEvent>> = { stitch_started: "stitch.started", stitch_ended: "stitch.ended", encoding_started: "encoding.started", transcript_started: "transcription.started" };
+  sync.onObserved = ({ meeting, kind, at, after }) => {
+    const event = HOOK_OF[kind];
+    if (!event) return;
+    const slug = typeof after?.recording === "string" ? after.recording : "";
+    const { recording: _r, detail: _d, ...rest } = after ?? {};
+    webhooks.emit(event, `${event}:${slug}:${at.toISOString()}`, { meeting: hookMeeting(meeting.id), recording: { slug, at: at.toISOString(), ...rest } }, Date.now() - at.getTime() > 3 * 3_600_000);
+  };
   sched.onScheduled = (j) => webhooks.emit("meeting.scheduled", `meeting.scheduled:${j.id}`, { meeting: hookMeeting(j.meetingRef), capture: hookCapture(j) });
   sched.onEvent = (e) => {
     ops.job(e);
@@ -1049,7 +1059,7 @@ export function createApp(o: ServeOpts, entry: string): App {
           meeting: (id) => {
             const e = site.find(id);
             if (!e) return undefined;
-            const history = collapseDocFlaps(sync.changes({ meetingId: e.m.id, kinds: PUBLIC_KINDS, limit: 100 }).flatMap((c) => publicChange(c, e.m, e.p.source) ?? []));
+            const history = collapseDocFlaps(sync.changes({ meetingId: e.m.id, kinds: PUBLIC_KINDS, limit: 100 }).flatMap((c) => publicChange(c, e.m, e.p.source) ?? [])).sort((a, b) => b.at.localeCompare(a.at));
             return { p: e.p, history };
           },
           transcript: (id) => {
@@ -1134,8 +1144,9 @@ export function createApp(o: ServeOpts, entry: string): App {
             transcript: t ? { status: t.status, stage: t.stage, progress: t.progress } : null });
         }
         const live = e.jobs.find((j) => j.status === "running" || j.status === "stopping");
+        // Newest first by when it happened: the recording's events are noticed a little after the fact, so insertion order is not time order.
         const history = collapseDocFlaps(sync.changes({ meetingId: e.m.id, kinds: PUBLIC_KINDS, limit: 100 })
-          .flatMap((c) => publicChange(c, e.m, e.p.source) ?? []));
+          .flatMap((c) => publicChange(c, e.m, e.p.source) ?? [])).sort((a, b) => b.at.localeCompare(a.at));
         return send(res, 200, { ...e.p, recording: e.rec?.public ? toPublic(e.rec) : null, startedAt: live?.launchedAt ?? null, history });
       }
       if (rp[0] === "api" && rp[1] === "changes" && rp.length === 2 && read) {
@@ -1145,7 +1156,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         const site = publicSite();
         const byId = new Map(site.entries.map((e) => [e.m.id, e.m]));
         const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get("limit") ?? "", 10) || 30, 1), 100);
-        const list = collapseDocFlaps(sync.changes({ kinds: PUBLIC_KINDS, limit: 1000 }).flatMap((c) => {
+        const list = collapseDocFlaps(sync.changes({ kinds: NEWS_KINDS, limit: 1000 }).flatMap((c) => {
           const m = byId.get(c.meetingId);
           const pc = m && publicChange(c, m, sourceOf(m));
           // Meetings listed after the fact (history imports) aren't news.

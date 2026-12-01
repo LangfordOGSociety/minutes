@@ -621,6 +621,12 @@ function changeText(c) {
     case "document_added": return "Added " + d;
     case "document_changed": return "Updated " + d;
     case "document_removed": return "Removed " + d;
+    case "recording_started": return "Recording started" + (c.detail ? " (" + c.detail + ")" : "");
+    case "recording_ended": return "Recording ended" + (c.detail ? " (" + c.detail + ")" : "");
+    case "stitch_started": return "Joining the recording's parts into one video";
+    case "stitch_ended": return "Video ready" + (c.detail ? " (" + c.detail + ")" : "");
+    case "encoding_started": return "Making smaller copies" + (c.detail ? " (" + c.detail + ")" : "");
+    case "encoding_ended": return "Smaller copies ready" + (c.detail ? " (" + c.detail + ")" : "");
     case "transcript_started": return "Transcription started";
     case "transcript_done": return "Transcript ready";
     case "transcript_failed": return "Transcription failed";

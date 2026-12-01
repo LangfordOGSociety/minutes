@@ -10,7 +10,7 @@
  * are the only files /media will serve for it.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { RENDITION_RE } from "./renditions.js";
+import { ENCODE_STATUS, RENDITION_RE } from "./renditions.js";
 import path from "node:path";
 import type { Scheduler } from "./jobs.js";
 import { SLUG_RE } from "./util.js";
@@ -44,6 +44,9 @@ export interface Recording {
   duration: number | null;          // seconds, from the stitch offsets
   parts: { index: number; started: string; ended: string | null }[];
   chapters: { title: string; at: number }[];
+  /** When each stage of the recording's life happened, from the files (the manifest's events and parts, encode.status.json); null = not yet, or not recorded. */
+  timeline: { recordingStarted: string | null; recordingEnded: string | null; stitchStarted: string | null; stitchEnded: string | null;
+    encoding: { status: string; started: string | null; finished: string | null; heights: number[]; encoder: string | null; error: string | null } | null };
   /** From the transcriber's transcript.status.json, if it has seen this one. */
   transcript: { status: string; stage: string | null; progress: number | null; error: string | null; started: string | null; finished: string | null; updated: string | null } | null;
   /** Side files that exist: subtitles, transcript, Zoom captions, speakers, live draft. */
@@ -102,8 +105,20 @@ function readFolder(out: string, slug: string, clock: Intl.DateTimeFormat): Omit
     } catch { /* unreadable folder: none */ }
     renditions.sort((a, b) => b.height - a.height);
   }
+  const ev: { t?: string; event?: string }[] = Array.isArray(m.events) ? m.events : [];
+  const at = (name: string) => { const e = ev.filter((x) => x.event === name && typeof x.t === "string").at(-1); return e?.t ?? null; };
+  const enc = (() => { try { return JSON.parse(readFileSync(path.join(dir, ENCODE_STATUS), "utf8")); } catch { return null; } })();
+  const lastPart = parts.at(-1);
+  const timeline: Recording["timeline"] = {
+    recordingStarted: parts[0]?.started ?? null,
+    // Open until every part is closed: a capture that is still going, or one that died, has no end yet.
+    recordingEnded: parts.length && parts.every((p: any) => p.ended) ? lastPart.ended : null,
+    stitchStarted: at("stitching"), stitchEnded: at("stitched"),
+    encoding: enc && typeof enc.started === "string" ? { status: String(enc.status ?? "unknown"), started: enc.started, finished: typeof enc.finished === "string" ? enc.finished : null,
+      heights: Array.isArray(enc.heights) ? enc.heights.filter((h: unknown) => typeof h === "number") : [], encoder: typeof enc.encoder === "string" ? enc.encoder : null, error: typeof enc.error === "string" ? enc.error : null } : null,
+  };
   return {
-    slug, renditions,
+    slug, renditions, timeline,
     transcript: st ? { status: String(st.status ?? "unknown"), stage: st.stage ?? null,
       progress: typeof st.progress === "number" ? st.progress : null, error: st.error ?? null,
       started: typeof st.started === "string" ? st.started : null, finished: typeof st.finished === "string" ? st.finished : null,

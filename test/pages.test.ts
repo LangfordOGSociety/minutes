@@ -585,6 +585,22 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.match(await page.textContent("#oe-example") ?? "", /^\/oembed\?url=http/);
   });
 
+  it("meeting page: a recording's events read as plain history lines", async () => {
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".mtitle");
+    const lines = await page.evaluate(() => {
+      const g = globalThis as unknown as { changeText(c: object): string };
+      return [
+        g.changeText({ kind: "recording_started" }), g.changeText({ kind: "recording_ended", detail: "40 min, 2 parts" }), g.changeText({ kind: "stitch_started" }),
+        g.changeText({ kind: "stitch_ended", detail: "38 min" }), g.changeText({ kind: "encoding_started", detail: "720p, 480p" }), g.changeText({ kind: "encoding_ended", detail: "720p, 480p" }),
+        g.changeText({ kind: "transcript_started" }),
+      ];
+    });
+    assert.deepEqual(lines, ["Recording started", "Recording ended (40 min, 2 parts)", "Joining the recording's parts into one video", "Video ready (38 min)",
+      "Making smaller copies (720p, 480p)", "Smaller copies ready (720p, 480p)", "Transcription started"]);
+  });
+
   it("meeting page: edit and delete controls for admins only", async () => {
     const hand = app.sched.meetings.create({ title: "Parks hearing", platform: "zoom", link: "", start: new Date(Date.now() + 72 * 3_600_000).toISOString(), slug: "parks-hearing" });
     // The public never sees the controls.
