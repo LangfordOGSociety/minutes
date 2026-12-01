@@ -4,18 +4,53 @@
  * (a public page can send you to 10.x.x.x). `guardedFetch` does both; `checkUrl` is the check alone, for a browser's requests.
  */
 import dns from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import net from "node:net";
+import { Readable } from "node:stream";
+import zlib from "node:zlib";
 
-/** Node's fetch is undici. The package isn't a dependency, and @types/node doesn't name the module, so it's loaded by a string. */
-type PinAgent = { close(): Promise<void> };
-let AgentCtor: (new (o: { connect: { lookup: ReturnType<typeof pinnedLookup> } }) => PinAgent) | undefined;
-async function pinAgent(addrs: string[]): Promise<PinAgent> {
-  if (!AgentCtor) {
-    const spec = "node:undici";
-    const mod = await import(spec) as { Agent: NonNullable<typeof AgentCtor> };
-    AgentCtor = mod.Agent;
+/**
+ * One request that connects only to `addrs` (already checked), whatever the name resolves to later. Node's fetch can't do this
+ * without the undici package (there is no `node:undici`), so it's node:http(s) with a fixed `lookup`; TLS still checks the
+ * certificate against the name in the URL. The body is decompressed like fetch does. Never follows a redirect.
+ */
+export async function pinnedRequest(url: string, init: RequestInit, addrs: string[]): Promise<Response> {
+  const u = new URL(url);
+  const secure = u.protocol === "https:";
+  const headers: Record<string, string> = {};
+  new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+  if (!headers["accept-encoding"]) headers["accept-encoding"] = "gzip, deflate, br";
+  let body: Buffer | undefined;
+  if (init.body != null) {
+    const b = init.body;
+    body = typeof b === "string" ? Buffer.from(b) : b instanceof URLSearchParams ? Buffer.from(b.toString()) : Buffer.from(b as ArrayBuffer | Uint8Array);
+    if (b instanceof URLSearchParams && !headers["content-type"]) headers["content-type"] = "application/x-www-form-urlencoded;charset=UTF-8";
+    headers["content-length"] = String(body.length);
   }
-  return new AgentCtor({ connect: { lookup: pinnedLookup(addrs) } });
+  return await new Promise<Response>((resolve, reject) => {
+    const req = (secure ? https : http).request(u, {
+      method: init.method ?? "GET", headers, lookup: pinnedLookup(addrs) as never, signal: init.signal ?? undefined, servername: net.isIP(u.hostname) ? undefined : u.hostname,
+    } as http.RequestOptions, (res) => {
+      const enc = String(res.headers["content-encoding"] ?? "").toLowerCase();
+      let out: NodeJS.ReadableStream = res;
+      if (enc === "gzip" || enc === "x-gzip") out = res.pipe(zlib.createGunzip());
+      else if (enc === "deflate") out = res.pipe(zlib.createInflate());
+      else if (enc === "br") out = res.pipe(zlib.createBrotliDecompress());
+      const h = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) {
+        if (v === undefined || (out !== res && (k === "content-encoding" || k === "content-length"))) continue;
+        for (const x of Array.isArray(v) ? v : [v]) h.append(k, x);
+      }
+      const status = res.statusCode ?? 502;
+      const nobody = status === 204 || status === 205 || status === 304 || req.method === "HEAD";
+      if (out !== res) res.on("error", (e) => (out as zlib.Gunzip).destroy(e));
+      resolve(new Response(nobody ? null : (Readable.toWeb(out as Readable) as ReadableStream<Uint8Array>), { status, statusText: res.statusMessage ?? "", headers: h }));
+      if (nobody) res.resume();
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
 }
 
 /** An address a public web page is served from: not loopback, private, link-local, unique-local, mapped or unspecified. */
@@ -65,26 +100,7 @@ export async function guardedFetch(url: string, init: RequestInit = {}, o: { fet
     const addrs = await publicAddrs(cur, o.lookup ?? systemLookup);
     if (!addrs) throw new Error(`refusing ${new URL(cur, "http://x").host}: not a public http(s) address`);
     // Connect to the addresses just checked. A later lookup of the same name must not be able to point elsewhere.
-    const agent = !o.fetchImpl && addrs.length ? await pinAgent(addrs) : null;
-    const r = await doFetch(cur, { ...init, redirect: "manual", ...(agent ? { dispatcher: agent } : {}) });
-    if (agent && (r.status < 300 || r.status >= 400 || !r.headers.get("location"))) {
-      const body = r.body;
-      if (body) {
-        const reader = body.getReader();
-        const stream = new ReadableStream<Uint8Array>({
-          async pull(c) {
-            try {
-              const n = await reader.read();
-              if (n.done) { c.close(); await agent.close(); }
-              else c.enqueue(n.value);
-            } catch (e) { await agent.close(); c.error(e); }
-          },
-          async cancel() { await reader.cancel(); await agent.close(); },
-        });
-        return new Response(stream, { status: r.status, statusText: r.statusText, headers: r.headers });
-      }
-      await agent.close();
-    } else if (agent) await agent.close();
+    const r = !o.fetchImpl && addrs.length ? await pinnedRequest(cur, { ...init, redirect: "manual" }, addrs) : await doFetch(cur, { ...init, redirect: "manual" });
     const loc = r.headers.get("location");
     if (r.status >= 300 && r.status < 400 && loc) {
       await r.body?.cancel().catch(() => {});
