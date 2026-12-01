@@ -133,6 +133,14 @@ describe("public meetings API", () => {
     assert.equal((await admin.post(`/api/admin/meetings/${council.id}/show`)).status, 200);
     assert.equal((await admin.post(`/api/admin/meetings/${cttee.id}/reject`)).status, 200);
     assert.equal((await pub.get("/api/meetings?scope=upcoming")).json.meetings.length, 2);    // rejected stays out
+    // Undo the rejection: back in the review queue, and not public; only a rejected meeting can be undone.
+    assert.equal((await admin.post(`/api/admin/meetings/${council.id}/unreject`)).status, 409);
+    const undone = await admin.post(`/api/admin/meetings/${cttee.id}/unreject`);
+    assert.equal(undone.status, 200);
+    assert.equal(undone.json.effect, "back in the review queue");
+    assert.ok(((await admin.get("/api/admin/meetings?view=review")).json as { id: string }[]).some((m) => m.id === cttee.id));
+    assert.equal((await pub.get("/api/meetings?scope=upcoming")).json.meetings.length, 2);
+    assert.equal((await admin.post(`/api/admin/meetings/${cttee.id}/reject`)).status, 200);
 
     // Not one secret anywhere in what the public gets.
     const text = [(await pub.get("/api/meetings?scope=upcoming")).text, (await pub.get("/api/meetings?scope=past")).text, (await pub.get("/api/changes")).text].join("\n");

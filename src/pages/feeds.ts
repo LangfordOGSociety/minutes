@@ -290,6 +290,9 @@ function changeTable(d) {
 }
 
 var MEETINGS = [];
+// Meetings can be a year away: the review queue shows the year.
+var fmtYear = new Intl.DateTimeFormat(undefined, { timeZone: TZ, weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+function fmtY(iso) { return iso ? fmtYear.format(new Date(iso)) : "?"; }
 function meetingRow(m, inQueue) {
   var pills = [];
   if (m.status === "cancelled") pills.push(pill("cancelled"));
@@ -299,7 +302,7 @@ function meetingRow(m, inQueue) {
   if (m.capture && m.capture.status !== "cancelled") pills.push(pill(m.capture.status));
   if (m.removedAt) pills.push(el("span", { "class": "pill s-failed", text: "gone from feed" }));
   if (m.visibility === "hidden") pills.push(el("span", { "class": "pill s-stopped", text: "hidden" }));
-  var sub = [fmt(m.start), m.body && m.body !== m.title ? m.body : null, m.feedName,
+  var sub = [fmtY(m.start), m.body && m.body !== m.title ? m.body : null, m.feedName,
     m.capture ? "capture " + m.capture.slug : null,
     m.duplicateOf ? "same as " + m.duplicateOf.title + " (" + m.duplicateOf.slug + ")" : null].filter(Boolean).join(" · ");
   var hist = el("div", { "class": "sub" });
@@ -314,13 +317,14 @@ function meetingRow(m, inQueue) {
     actions.appendChild(el("button", { text: "Approve", on: { click: act("approve") } }));
     actions.appendChild(el("button", { "class": "danger", text: "Reject", on: { click: act("reject") } }));
   }
+  if (m.review === "rejected" && !m.duplicateOf) actions.appendChild(el("button", { text: "Undo reject", on: { click: act("unreject") } }));
   {
     if (m.duplicateOf) { if (!inQueue) actions.appendChild(el("button", { text: "Split", on: { click: act("split") } })); }
     else {
       var near = MEETINGS.filter(function (x) { return x.id !== m.id && !x.duplicateOf && Math.abs(Date.parse(x.start) - Date.parse(m.start)) < 86400000; });
       if (near.length) {
         var sel = el("select", { "aria-label": "Merge into another meeting" }, el("option", { value: "", text: "Merge into..." }));
-        near.forEach(function (x) { sel.appendChild(el("option", { value: x.id, text: x.title + " · " + fmt(x.start) + (x.feedName ? " · " + x.feedName : "") })); });
+        near.forEach(function (x) { sel.appendChild(el("option", { value: x.id, text: x.title + " · " + fmtY(x.start) + (x.feedName ? " · " + x.feedName : "") })); });
         sel.addEventListener("change", function () {
           if (sel.value && confirm("Treat " + m.title + " as the same meeting? It won't be captured itself.")) act("merge", { into: sel.value })();
           else sel.value = "";

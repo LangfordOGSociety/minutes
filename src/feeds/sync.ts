@@ -48,7 +48,7 @@ import type { DetectedMeeting, MeetingDocument } from "./types.js";
 const log = logger("feeds");
 
 export type ChangeKind = "added" | "date_changed" | "time_changed" | "link_changed" | "cancelled" | "reinstated" | "removed" | "returned" |
-  "details_changed" | "document_added" | "document_removed" | "document_changed" | "link_detected" | "link_removed" | "transcript_started" | "transcript_done" | "transcript_failed" | "approved" | "rejected" | "merged" | "split";
+  "details_changed" | "document_added" | "document_removed" | "document_changed" | "link_detected" | "link_removed" | "transcript_started" | "transcript_done" | "transcript_failed" | "approved" | "rejected" | "unrejected" | "merged" | "split";
 
 /** Same documents, by URL, in the same order? */
 function sameDocs(a: MeetingDocument[] | undefined, b: MeetingDocument[] | undefined): boolean {
@@ -370,14 +370,16 @@ export class Sync implements Applier {
 
   // --- the review queue and dedup, by an admin ---
 
-  review(meetingId: string, decision: "approved" | "rejected"): { meeting: Meeting; effect: string } {
+  review(meetingId: string, decision: "approved" | "rejected" | "pending"): { meeting: Meeting; effect: string } {
     const m = this.meetings.get(meetingId);
     if (!m) throw new Error("no such meeting");
     const before = m.review ?? null;
     m.review = decision;
-    let effect = decision === "approved" ? "approved" : "rejected: never captured";
+    let effect = decision === "approved" ? "approved" : decision === "pending" ? "back in the review queue" : "rejected: never captured";
     this.meetings.save(m);
-    if (decision === "approved") {
+    if (decision === "pending") {
+      // Undo a rejection: nothing was captured, nothing to cancel. The admin decides again.
+    } else if (decision === "approved") {
       if (!this.sched.activeJobFor(m.id) && m.link && m.status !== "cancelled" && !m.duplicateOf
           && (Date.parse(m.start) > Date.now() - PAST_MS || this.archiveOk(m, new Date()))) {
         effect = `capture ${this.sched.scheduleMeeting(m.id).slug} scheduled`;
@@ -386,7 +388,7 @@ export class Sync implements Applier {
       const n = this.sched.cancelMeetingJobs(m.id);
       if (n) effect += `, ${n} capture(s) cancelled`;
     }
-    this.logChange({ meetingId: m.id, feedId: m.feedId ?? null, runId: null, kind: decision, before: { review: before }, after: { review: decision }, effect }, new Date());
+    this.logChange({ meetingId: m.id, feedId: m.feedId ?? null, runId: null, kind: decision === "pending" ? "unrejected" : decision, before: { review: before }, after: { review: decision }, effect }, new Date());
     return { meeting: this.meetings.get(m.id)!, effect };
   }
 
