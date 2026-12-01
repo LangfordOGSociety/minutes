@@ -50,3 +50,43 @@ describe("outgoing requests stay on the public internet", () => {
     assert.equal(one, "203.0.113.5");
   });
 });
+
+describe("pinnedRequest", () => {
+  it("connects to the checked address whatever the name is, posts a body, and unzips", async (t) => {
+    const { createServer } = await import("node:http");
+    const { gzipSync } = await import("node:zlib");
+    const { pinnedRequest } = await import("../src/netguard.js");
+    const seen: { host?: string; method?: string; body: string }[] = [];
+    const srv = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        seen.push({ host: req.headers.host, method: req.method, body: Buffer.concat(chunks).toString() });
+        res.writeHead(200, { "content-encoding": "gzip", "content-type": "text/plain" }).end(gzipSync("hello city"));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    t.after(() => srv.close());
+    const port = (srv.address() as import("node:net").AddressInfo).port;
+    const r = await pinnedRequest(`http://city.example:${port}/x`, { method: "POST", body: "a=1", headers: { "x-a": "b" } }, ["127.0.0.1"]);
+    assert.equal(r.status, 200);
+    assert.equal(await r.text(), "hello city");
+    assert.equal(r.headers.get("content-encoding"), null);
+    assert.deepEqual(seen, [{ host: `city.example:${port}`, method: "POST", body: "a=1" }]);
+  });
+
+  it("guardedFetch really pins (no test switch, no fetchImpl)", async (t) => {
+    const { createServer } = await import("node:http");
+    const srv = createServer((_q, res) => res.end("pinned"));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    t.after(() => srv.close());
+    const port = (srv.address() as import("node:net").AddressInfo).port;
+    const prev = process.env.MINUTES_ALLOW_PRIVATE_HOSTS;
+    delete process.env.MINUTES_ALLOW_PRIVATE_HOSTS;
+    t.after(() => { if (prev !== undefined) process.env.MINUTES_ALLOW_PRIVATE_HOSTS = prev; });
+    // The name resolves to a public address (a documentation one) but the pinned connection must go there, not to 127.0.0.1.
+    await assert.rejects(guardedFetch(`http://city.example:${port}/`, { signal: AbortSignal.timeout(300) }, { lookup: async () => ["93.184.216.34"] }));
+    // And a public lookup that does not exist for loopback is refused outright.
+    await assert.rejects(guardedFetch(`http://city.example:${port}/`, {}, { lookup: async () => ["127.0.0.1"] }), /not a public/);
+  });
+});
