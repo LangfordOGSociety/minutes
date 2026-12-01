@@ -1,7 +1,12 @@
-# The public site, https://minutes.emc2.build/ (#6). Everything but the
-# admin: /admin and /api/admin match no route here, so from the internet
-# they're a Traefik 404 (the app also requires an admin session for them).
-# Admin stays on the LAN host, minutes.lab.emc2.build (minutes.yaml).
+# The site, https://minutes.emc2.build/ (#6): the public pages AND the admin
+# (/admin, /api/admin), as the full production deployment will have it. Until
+# 2026-12-01 the admin was left out here (a Traefik 404 from the internet) and
+# lived on the LAN host only, minutes.lab.emc2.build (minutes.yaml), which
+# still serves it. What guards the admin on the internet is the app: every
+# admin route needs an admin session; sign-in failures are limited per client
+# address (30 per 15 min) and per account (10 per 15 min); writes need a
+# same-origin request; the session cookie is Secure and __Host- prefixed;
+# and the rate limit below applies to it too.
 #
 # DNS: the DNS-only *.emc2.build wildcard points at the home IP, so viewers
 # stream from the homelab. Traefik's service is externalTrafficPolicy
@@ -28,9 +33,7 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: >-
-        Host(`minutes.emc2.build`)
-        && !PathPrefix(`/admin`) && !PathPrefix(`/api/admin`)
+      match: Host(`minutes.emc2.build`)
       middlewares: [{ name: public-ratelimit }]
       services: [{ name: minutes, port: http }]
   tls:
