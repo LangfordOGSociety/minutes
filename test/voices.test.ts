@@ -3,7 +3,7 @@
  * Embeddings are private: no response, file the public can read, or admin media route may carry them.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { openDb } from "../src/db.js";
@@ -23,9 +23,11 @@ describe("matching", () => {
     const people = [{ id: "a", name: "Lee", embeddings: [A, A2] }, { id: "b", name: "Park", embeddings: [B] }, { id: "n", name: "Nobody yet", embeddings: [] }];
     const m = matchVoice([1, 0.15, 0, 0], people);
     assert.equal(m.suggested?.name, "Lee");
-    assert.deepEqual(m.candidates.map((c) => c.name), ["Lee", "Park"]);            // a person with no ready sample is not a candidate
+    assert.deepEqual(m.candidates.map((c) => c.name), ["Lee"]);                    // Park is too far to list; a person with no ready sample never is
     assert.equal(matchVoice(C, people).suggested, null);                           // matches nobody: no suggestion
-    assert.ok(matchVoice(C, people).candidates.length > 0);                        // but it still lists the nearest
+    assert.deepEqual(matchVoice(C, people).candidates, []);                       // too far from everyone to be worth listing
+    assert.equal(matchVoice([0.6, 0, 1, 0], people).candidates[0].name, "Lee");    // a middling match is listed (as "might be"), not suggested
+    assert.equal(matchVoice([0.6, 0, 1, 0], people).suggested, null);
     // Two people who sound alike: no suggestion without a clear lead.
     assert.equal(matchVoice([1, 1, 0, 0], [{ id: "a", name: "X", embeddings: [[1, 0.9, 0, 0]] }, { id: "b", name: "Y", embeddings: [[0.9, 1, 0, 0]] }]).suggested, null);
     assert.equal(matchVoice(A, []).suggested, null);
@@ -198,5 +200,35 @@ describe("teaching through the admin API", () => {
     const gone = await admin.req("DELETE", `/api/admin/voices/people/${roster[0].id}`);
     assert.equal(gone.status, 200);
     assert.equal((await admin.get("/api/admin/voices?scope=council")).json.people.some((p: { name: string }) => p.name === "Mayor Smith"), false);
+  });
+});
+
+describe("old transcripts that carried their voices in the public file", () => {
+  it("moves the embeddings to the private file once, keeps the rest of the transcript, and matching works on them", async () => {
+    const { moveEmbeddings } = await import("../src/voices.js");
+    const out = tmpDir({ after: () => {} } as HasAfter);
+    const dir = path.join(out, "saanich-old");
+    mkdirSync(dir, { recursive: true });
+    const old = { model: "m", diarization: { speakers_found: 2, labels: { SPEAKER_00: "Speaker 1" }, embeddings: { SPEAKER_00: [1, 0.1, 0, 0] } }, segments: [{ start: 1, end: 2, text: "hi", label: "Speaker 1" }] };
+    writeFileSync(path.join(dir, "saanich-old.transcript.json"), JSON.stringify(old));
+    mkdirSync(path.join(out, "saanich-new"));
+    writeFileSync(path.join(out, "saanich-new", "saanich-new.transcript.json"), JSON.stringify({ diarization: { labels: {} }, segments: [] }));
+    assert.equal(moveEmbeddings(out), 1);
+    const t = JSON.parse(readFileSync(path.join(dir, "saanich-old.transcript.json"), "utf8"));
+    assert.equal(t.diarization.embeddings, undefined);
+    assert.deepEqual(t.diarization.labels, { SPEAKER_00: "Speaker 1" });                            // everything else stays
+    assert.equal(t.segments[0].text, "hi");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(dir, "saanich-old.embeddings.json"), "utf8")), { embeddings: { SPEAKER_00: [1, 0.1, 0, 0] } });
+    assert.equal(readFileSync(path.join(dir, "saanich-old.transcript.json"), "utf8").includes("0.1"), false);
+    assert.equal(moveEmbeddings(out), 0);                                                         // the marker: not read again
+    // An existing private file is never overwritten with the transcript's copy.
+    const dir2 = path.join(out, "saanich-two");
+    mkdirSync(dir2);
+    writeFileSync(path.join(dir2, "saanich-two.transcript.json"), JSON.stringify(old));
+    writeFileSync(path.join(dir2, "saanich-two.embeddings.json"), JSON.stringify({ embeddings: { SPEAKER_00: [9, 9, 9, 9] } }));
+    rmSync(path.join(out, ".embeddings-moved"));
+    assert.equal(moveEmbeddings(out), 1);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(dir2, "saanich-two.embeddings.json"), "utf8")).embeddings.SPEAKER_00, [9, 9, 9, 9]);
+    assert.equal(JSON.parse(readFileSync(path.join(dir2, "saanich-two.transcript.json"), "utf8")).diarization.embeddings, undefined);
   });
 });

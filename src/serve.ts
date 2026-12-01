@@ -147,7 +147,7 @@ import { Search, type Seg as SearchSeg } from "./search.js";
 import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
-import { VoiceError, Voices, bestTurns } from "./voices.js";
+import { VoiceError, Voices, bestTurns, moveEmbeddings } from "./voices.js";
 import { WebhookError, Webhooks, type DeliveryResult, type WebhookEvent } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
@@ -613,6 +613,8 @@ export function createApp(o: ServeOpts, entry: string): App {
   const webhooks = new Webhooks(db, { onDelivery: (event, result) => noteDelivery(event, result) });
   // Taught voices: a clip is cut and turned into an embedding by the transcriber (it has pyannote); the answer is read back here.
   const voices = new Voices(db, { out: o.out, hasVideo: (slug) => !!recordings().find((r) => r.slug === slug)?.video });
+  // Older transcripts carried their voice embeddings in the public transcript file: move them out (once; a marker file says so).
+  setImmediate(() => { try { moveEmbeddings(o.out); } catch (e) { log.warn("moving voice embeddings failed", e); } });
   /** The municipality a recording belongs to, for voices: the feed's slug prefix it starts with (else its first word). */
   const voiceScope = (slug: string): string | null => {
     const hit = feeds.list().map((f) => f.slugPrefix).filter((p) => p && slug.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
