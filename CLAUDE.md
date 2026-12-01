@@ -171,7 +171,8 @@ captures).
   closed `<details>` that keeps its state across refreshes); no second
   title above the player; the municipality badge in the header; a
   speaker's consecutive transcript lines don't repeat the name
-  (`.tline.same`, shown again while searching); the transcript note is
+  (`.tline.same`, shown again while searching); the transcript's search box highlights every match in place (`mark`, the current
+  one `.cur`), counts them ("2 of 5 matches") and steps with Previous / Next or Enter / Shift+Enter, never hiding a line; the transcript note is
   plain and the model/diarization detail is a disclosure. Narrow screens:
   brand and sign-in on one row, nav below (`common.ts` header CSS).
   Batch 3: headings and pills are sentence case (no tracked uppercase); the
@@ -394,7 +395,7 @@ captures).
   pipeline on it as one speaker and answers in `.voices/done|failed/<id>.json`; `Voices.ingest()` (every 10 s, cheap when
   nothing is pending) stores the embedding. MATCHING is in Node (`matchVoice`, cosine against each person's average) on demand when
   the Speakers panel loads: suggestions only (name + score, `VOICE_MATCH_MIN` 0.6 / `_MARGIN`; measured on one real meeting: same person 0.93-0.96, different people <= 0.47), never applied by themselves.
-  Needs the transcript's `<slug>.embeddings.json` (older transcripts have none: transcribe again). Embeddings are voice biometrics:
+  Needs the transcript's `<slug>.embeddings.json` (`moveEmbeddings` moved the old ones out of the public transcript file at startup, once). The municipality (`scope`) of a recording is its meeting's feed's slug prefix (`voiceScopes` in serve.ts; a hand-scheduled recording may not start with it), else the folder's prefix; the Speakers panel has a picker (`?scope=`). Embeddings are voice biometrics:
   never in an API response, public file or admin media (`adminMediaOk` refuses `.embeddings.json`); a test greps for it.
   Not built: names from the agenda (roster, delegations), automatic naming. Python test: `transcriber/test_voices.py`.
 - Transcribe again: `POST /api/admin/recordings/:slug/retranscribe`

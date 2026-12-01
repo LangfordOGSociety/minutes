@@ -123,6 +123,7 @@ const cleanName = (v: unknown): string => {
   if (/[<>&\u0000-\u001f\u007f]/.test(name)) throw new VoiceError("a name can't contain < > & or control characters");
   return name;
 };
+const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const cleanScope = (v: unknown): string => {
   if (typeof v !== "string" || !SCOPE_RE.test(v)) throw new VoiceError("scope is the municipality's prefix, like saanich");
@@ -200,7 +201,7 @@ export class Voices {
   addSample(personId: string, slug: unknown, start: unknown, end: unknown, by: string | null): { id: string; start: number; end: number } {
     const p = this.get(personId);
     if (!p) throw new VoiceError("no such person", 404);
-    if (typeof slug !== "string" || !slug.startsWith(`${p.scope}-`)) throw new VoiceError(`${p.name} is taught for ${p.scope}: pick one of its recordings`);
+    if (typeof slug !== "string" || !SLUG.test(slug)) throw new VoiceError("pick a recording");
     if (!this.o.hasVideo(slug)) throw new VoiceError("that recording has no video to take a clip from", 404);
     const s = parseTime(start), e = parseTime(end);
     if (s === null || e === null || e <= s) throw new VoiceError("give a start and an end time (like 12:30 and 13:10), the end after the start");

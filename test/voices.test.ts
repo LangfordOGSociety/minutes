@@ -94,7 +94,7 @@ describe("the roster and the transcriber's answers", () => {
     bad("1:00", "3:00", /at most 90 seconds/);
     bad("2:00", "1:00", /end after the start|the end after/);
     bad("x", "1:00", /start and an end/);
-    assert.throws(() => voices.addSample(p.id, "langford-a", 0, 10, null), /taught for saanich/);
+    assert.throws(() => voices.addSample(p.id, "../x", 0, 10, null), /pick a recording/);
     const { voices: v2 } = world(t, () => false);
     const q = v2.person("saanich", "X");
     assert.throws(() => v2.addSample(q.id, "saanich-a", 0, 10, null), /no video/);
@@ -161,6 +161,10 @@ describe("teaching through the admin API", () => {
 
     let ed = (await admin.get(url)).json;
     assert.equal(ed.scope, "council");
+    assert.ok(ed.scopes.includes("council"));
+    // A municipality can be picked, but only one this recording may be taught under.
+    assert.equal((await admin.get(`${url}?scope=elsewhere`)).json.scope, "council");
+    assert.equal((await admin.post(`${url}/teach`, { label: "Speaker 1", name: "X", scope: "elsewhere" })).status, 400);
     assert.equal(ed.voices.available, true);
     assert.equal(ed.labels[0].voices, null);                                                       // nobody taught yet
 

@@ -92,6 +92,11 @@ a { color: var(--accent); }
 .thead { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
 .thead h4 { margin: 0; font-size: 15px; color: var(--ink); font-weight: 650; }
 .thead input { width: auto; flex: 1 1 200px; max-width: 320px; padding: 6px 10px; }
+.snavbar { display: flex; gap: 6px; align-items: center; }
+.scount { color: var(--muted); font-size: 13px; min-width: 6.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.snav { padding: 4px 10px; font-size: 13px; }
+.tline mark { background: color-mix(in srgb, #f5c542 55%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+.tline mark.cur { background: #f5c542; color: #1a1a1a; outline: 2px solid var(--accent); }
 .tlist { max-height: min(62vh, 560px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .tline { display: grid; grid-template-columns: 4.2em minmax(0, 9em) 1fr; gap: 10px; width: 100%; text-align: left;
   border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 7px 10px; background: transparent; font-size: 14px; }
@@ -431,14 +436,57 @@ function loadTranscript(url, v, box) {
         el("span", { "class": "tx", text: (sg.text || "").trim() }));
       row._seg = sg; list.appendChild(row); return row;
     });
-    search.addEventListener("input", function () {
-      var q = search.value.trim().toLowerCase();
+    // Search: every match is highlighted in place, a count says how many, and Previous / Next (or Enter / Shift+Enter) step through
+    // them. The transcript stays whole (rows are never hidden) so a match can be read in its context.
+    var count = el("span", { "class": "scount", "aria-live": "polite" });
+    var prevB = el("button", { type: "button", "class": "snav", text: "Previous", "aria-label": "Previous match", disabled: "disabled" });
+    var nextB = el("button", { type: "button", "class": "snav", text: "Next", "aria-label": "Next match", disabled: "disabled" });
+    var marks = [], at = -1, marked = [];
+    function clearMarks() {
+      marked.forEach(function (row) { var tx = row.lastChild; tx.textContent = (row._seg.text || "").trim(); });
+      marked = []; marks = []; at = -1;
+    }
+    function show(i, scroll) {
+      if (!marks.length) return;
+      if (at >= 0 && marks[at]) marks[at].classList.remove("cur");
+      at = (i + marks.length) % marks.length;
+      marks[at].classList.add("cur");
+      count.textContent = (at + 1) + " of " + marks.length + (marks.length === 1 ? " match" : " matches");
+      if (scroll) marks[at].scrollIntoView({ block: "center", inline: "nearest" });
+    }
+    function runSearch() {
+      var q = search.value.trim(), ql = q.toLowerCase();
+      clearMarks();
       list.classList.toggle("filtered", !!q);
+      if (!q) { count.textContent = ""; prevB.disabled = nextB.disabled = true; return; }
       rows.forEach(function (row) {
-        var hit = !q || (row._seg.text || "").toLowerCase().indexOf(q) >= 0 || who(row._seg).toLowerCase().indexOf(q) >= 0;
-        row.hidden = !hit;
+        var text = (row._seg.text || "").trim(), low = text.toLowerCase();
+        if (low.indexOf(ql) < 0) return;
+        var tx = row.lastChild, pos = 0, i;
+        fill(tx);
+        while ((i = low.indexOf(ql, pos)) >= 0) {
+          if (i > pos) tx.appendChild(document.createTextNode(text.slice(pos, i)));
+          var m = el("mark", { text: text.slice(i, i + ql.length) });
+          tx.appendChild(m); marks.push(m);
+          pos = i + ql.length;
+        }
+        if (pos < text.length) tx.appendChild(document.createTextNode(text.slice(pos)));
+        marked.push(row);
       });
+      prevB.disabled = nextB.disabled = !marks.length;
+      if (!marks.length) { count.textContent = "No matches"; return; }
+      // Start at the first match at or after the current time in the video, else the first.
+      var first = 0;
+      for (var k = 0; k < marks.length; k++) { if (marks[k].parentNode.parentNode._seg.start >= v.currentTime - 1) { first = k; break; } }
+      show(first, true);
+    }
+    search.addEventListener("input", runSearch);
+    search.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); show(at + (e.shiftKey ? -1 : 1), true); }
+      else if (e.key === "Escape" && search.value) { search.value = ""; runSearch(); }
     });
+    prevB.addEventListener("click", function () { show(at - 1, true); });
+    nextB.addEventListener("click", function () { show(at + 1, true); });
     var cur = null;
     v.addEventListener("timeupdate", function () {
       var tnow = v.currentTime, found = null;
@@ -450,7 +498,7 @@ function loadTranscript(url, v, box) {
       }
     });
     fill(box,
-      el("div", { "class": "thead" }, el("h4", { text: "Transcript" }), search),
+      el("div", { "class": "thead" }, el("h4", { text: "Transcript" }), search, el("div", { "class": "snavbar" }, count, prevB, nextB)),
       segs.length ? list : el("div", { "class": "hint", text: "No speech was found." }),
       el("div", { "class": "hint", text: "Made automatically: words and speaker labels can be wrong, so check the video before quoting. Times in " + TZNAME + "." +
         (t.names_applied ? " Some speaker names were added by hand." : "") }),

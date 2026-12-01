@@ -615,11 +615,25 @@ export function createApp(o: ServeOpts, entry: string): App {
   const voices = new Voices(db, { out: o.out, hasVideo: (slug) => !!recordings().find((r) => r.slug === slug)?.video });
   // Older transcripts carried their voice embeddings in the public transcript file: move them out (once; a marker file says so).
   setImmediate(() => { try { moveEmbeddings(o.out); } catch (e) { log.warn("moving voice embeddings failed", e); } });
-  /** The municipality a recording belongs to, for voices: the feed's slug prefix it starts with (else its first word). */
-  const voiceScope = (slug: string): string | null => {
-    const hit = feeds.list().map((f) => f.slugPrefix).filter((p) => p && slug.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
+  /**
+   * The municipalities a recording may be taught under, for voices: the feed's slug prefix of its meeting (a hand-scheduled
+   * recording has none, and its folder may not start with the municipality's name), else the prefix its folder starts with,
+   * else its first word; and every feed's prefix, so an admin can pick. `derived` is the best guess.
+   */
+  const voiceScopes = (slug: string): { derived: string | null; all: string[] } => {
+    const prefixes = feeds.list().map((f) => f.slugPrefix).filter((p) => p && /^[a-z0-9][a-z0-9-]{0,39}$/.test(p));
+    const job = sched.jobBySlug(slug);
+    const m = job ? sched.meetings.get(job.meetingRef) : undefined;
+    const fromFeed = m?.feedId ? feeds.get(m.feedId)?.slugPrefix : undefined;
+    const byName = prefixes.filter((p) => slug.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
     const first = slug.split("-")[0].toLowerCase();
-    return hit ?? (/^[a-z0-9][a-z0-9-]{0,39}$/.test(first) ? first : null);
+    const derived = (fromFeed && prefixes.includes(fromFeed) ? fromFeed : undefined) ?? byName ?? (/^[a-z0-9][a-z0-9-]{0,39}$/.test(first) ? first : null);
+    return { derived, all: [...new Set([...(derived ? [derived] : []), ...prefixes])] };
+  };
+  /** The scope to use for a recording: the one asked for if it is allowed, else the derived one. */
+  const voiceScope = (slug: string, wanted?: unknown): string | null => {
+    const { derived, all } = voiceScopes(slug);
+    return typeof wanted === "string" && all.includes(wanted) ? wanted : derived;
   };
   /** What a webhook may say about a meeting: the public page, never the join link. */
   const hookMeeting = (id: string) => {
@@ -1559,7 +1573,8 @@ export function createApp(o: ServeOpts, entry: string): App {
           if (!body) return;
           const dir = path.join(o.out, id), tf = path.join(dir, `${id}.transcript.json`);
           if (!existsSync(tf)) return send(res, 404, { error: "that recording has no transcript" });
-          const scope = voiceScope(id);
+          if (body.scope !== undefined && !voiceScopes(id).all.includes(String(body.scope))) return send(res, 400, { error: "that isn't a municipality this recording can be taught under" });
+          const scope = voiceScope(id, body.scope);
           if (!scope) return send(res, 409, { error: "can't tell which municipality this recording belongs to" });
           let transcript: unknown;
           try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
@@ -1585,10 +1600,10 @@ export function createApp(o: ServeOpts, entry: string): App {
           const labels = labelsOf(transcript), before = readNames(dir);
           if (read) {
             // Taught voices (voices.ts): the nearest roster names for each voice, as suggestions only. Never an embedding.
-            const scope = voiceScope(id);
+            const scope = voiceScope(id, url.searchParams.get("scope"));
             const sug = scope ? voices.suggest(scope, dir, id) : { available: false, reason: "no municipality for this recording", byLabel: {} as Record<string, never> };
             return send(res, 200, { labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, voices: sug.byLabel[l.label] ?? null })), names: before,
-              scope, voices: { available: sug.available, reason: sug.reason ?? null }, people: scope ? voices.list(scope).map((p) => ({ name: p.name, ready: p.ready })) : [] });
+              scope, scopes: voiceScopes(id).all, voices: { available: sug.available, reason: sug.reason ?? null }, people: scope ? voices.list(scope).map((p) => ({ name: p.name, ready: p.ready })) : [] });
           }
           if (method === "PUT") {
             const body = await jsonBody();
@@ -1839,8 +1854,11 @@ export function createApp(o: ServeOpts, entry: string): App {
             if (id === "samples" && parts.length === 4 && method === "POST") {
               const body = await jsonBody();
               if (!body) return;
+              const allowed = typeof body.slug === "string" ? voiceScopes(body.slug).all : [];
+              if (typeof body.personId !== "string" && !allowed.includes(String(body.scope))) return send(res, 400, { error: "that isn't a municipality this recording can be taught under" });
               const person = typeof body.personId === "string" ? voices.get(body.personId) : voices.person(body.scope, body.name);
               if (!person) return send(res, 404, { error: "no such person" });
+              if (!allowed.includes(person.scope)) return send(res, 400, { error: `${person.name} is taught for ${person.scope}, which isn't a municipality this recording can be taught under` });
               const made = voices.addSample(person.id, body.slug, body.start, body.end, actor.label);
               audit.record(actor, "voice.sample.add", { type: "voice", id: person.id, label: person.name }, null, { recording: body.slug, start: made.start, end: made.end });
               return send(res, 201, { sample: made, person: voices.get(person.id) });
