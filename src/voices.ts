@@ -144,7 +144,7 @@ export class Voices {
     return (scope ? this.db.prepare("SELECT * FROM voice_people WHERE scope = ? ORDER BY name").all(scope) : this.db.prepare("SELECT * FROM voice_people ORDER BY scope, name").all()) as unknown as PersonRow[];
   }
   private samplesOf(personId: string): SampleRow[] {
-    return this.db.prepare("SELECT * FROM voice_samples WHERE person_id = ? ORDER BY created_at, id").all(personId) as unknown as SampleRow[];
+    return this.db.prepare("SELECT * FROM voice_samples WHERE person_id = ? ORDER BY created_at, rowid").all(personId) as unknown as SampleRow[];
   }
   private embeddingsOf(rows: SampleRow[]): number[][] {
     return rows.filter((r) => r.status === "ready" && r.embedding).map((r) => { try { return JSON.parse(r.embedding as string) as number[]; } catch { return []; } }).filter((e) => e.length);
