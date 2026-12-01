@@ -728,6 +728,52 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.doesNotMatch(shown, /live-e/);
   });
 
+  it("transcript search: a count, every match highlighted, previous and next step through them, the lines stay", async () => {
+    const dir = path.join(out, "council-a");
+    writeFileSync(path.join(dir, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: [
+      { start: 1, text: "Call to order. The order of business follows.", label: "Speaker 1" }, { start: 5, text: "Roll call.", label: "Speaker 1" },
+      { start: 9, text: "Quorum present, in order.", label: "Speaker 2" }, { start: 20, text: "I move the agenda.", label: "Speaker 2" }] }));
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".tline");
+    assert.equal(await page.isDisabled(".snav[aria-label='Next match']"), true);                                   // nothing to step through yet
+    await page.fill(".thead input", "order");
+    assert.equal((await page.textContent(".scount"))?.trim(), "1 of 3 matches");
+    assert.equal(await page.locator(".tline").count(), 4);                                                         // no line is hidden
+    assert.equal(await page.locator(".tline mark").count(), 3);                                                    // two in one line, one in another
+    assert.equal(await page.locator(".tline:visible").count(), 4);
+    assert.equal(await page.locator("mark.cur").count(), 1);
+    assert.equal(await page.textContent("mark.cur"), "order");
+    assert.equal(await page.textContent(".tline .tx"), "Call to order. The order of business follows.");           // the text is the same, only marked
+    await page.click(".snav[aria-label='Next match']");
+    assert.equal((await page.textContent(".scount"))?.trim(), "2 of 3 matches");
+    await page.click(".snav[aria-label='Next match']");
+    await page.click(".snav[aria-label='Next match']");
+    assert.equal((await page.textContent(".scount"))?.trim(), "1 of 3 matches");                                    // wraps round
+    await page.click(".snav[aria-label='Previous match']");
+    assert.equal((await page.textContent(".scount"))?.trim(), "3 of 3 matches");
+    assert.match(await page.locator("mark.cur").evaluate((e) => e.parentElement!.textContent ?? ""), /Quorum present/);
+    await page.press(".thead input", "Enter");
+    assert.equal((await page.textContent(".scount"))?.trim(), "1 of 3 matches");
+    await page.press(".thead input", "Shift+Enter");
+    assert.equal((await page.textContent(".scount"))?.trim(), "3 of 3 matches");
+    await page.fill(".thead input", "QUORUM");                                                                        // case does not matter
+    assert.equal((await page.textContent(".scount"))?.trim(), "1 of 1 match");
+    await page.fill(".thead input", "zebra");
+    assert.equal((await page.textContent(".scount"))?.trim(), "No matches");
+    assert.equal(await page.locator(".tline mark").count(), 0);
+    assert.equal(await page.isDisabled(".snav[aria-label='Next match']"), true);
+    await page.fill(".thead input", "<b>");                                                                         // text, never markup
+    assert.equal((await page.textContent(".scount"))?.trim(), "No matches");
+    await page.fill(".thead input", "");
+    assert.equal((await page.textContent(".scount"))?.trim(), "");
+    assert.equal(await page.locator(".tline mark").count(), 0);
+    assert.equal(await page.textContent(".tline .tx"), "Call to order. The order of business follows.");
+    assert.deepEqual(errors, []);
+  });
+
   it("meeting page: documents before sharing, one title, a speaker's lines grouped, a calendar entry for what's coming", async () => {
     const dir = path.join(out, "council-a");
     writeFileSync(path.join(dir, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: [

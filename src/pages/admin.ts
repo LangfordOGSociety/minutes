@@ -334,9 +334,12 @@ function renderRecs(recs) {
 // "Teach" saves a voice's longest turns as samples of that person, so the next meetings suggest the name by themselves.
 function toggleSpeakers(r, panel) {
   if (panel.childNodes.length) { fill(panel); return; }
+  showSpeakers(r, panel, null);
+}
+function showSpeakers(r, panel, scope) {
   fill(panel, el("div", { "class": "hint", text: "Loading..." }));
   var base = "/api/admin/recordings/" + encodeURIComponent(r.slug) + "/speakers";
-  aapi("GET", base).then(function (d) {
+  aapi("GET", base + (scope ? "?scope=" + encodeURIComponent(scope) : "")).then(function (d) {
     var inputs = {}, msg = el("div", { "class": "msg" }), listId = "spk-people-" + r.slug;
     var datalist = el("datalist", { id: listId });
     d.people.forEach(function (p) { datalist.appendChild(el("option", { value: p.name })); });
@@ -367,7 +370,7 @@ function toggleSpeakers(r, panel) {
       if (!name) { out.className = "msg err"; out.textContent = "Type who this is first."; return; }
       if (!confirm("Learn this voice as " + name + "? It uses this voice's longest turns in " + recName(r) + ". If it is really two people, remove the samples afterwards.")) return;
       out.className = "msg"; out.textContent = "Saving...";
-      aapi("POST", base + "/teach", { label: label, name: name }).then(function (x) {
+      aapi("POST", base + "/teach", { label: label, name: name, scope: d.scope }).then(function (x) {
         out.className = "msg ok"; out.textContent = "Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next (a few minutes, longer while a transcript is being made).";
         loadRoster();
       }, function (e) { out.className = "msg err"; out.textContent = e.message; });
@@ -409,11 +412,19 @@ function toggleSpeakers(r, panel) {
         loadRoster();
       }, function (e) { tMsg.className = "msg err"; tMsg.textContent = e.message; });
     } } });
+    // A hand-scheduled recording may not be under the right municipality: pick it. Voices are taught and matched per municipality.
+    var scopeSel = null;
+    if (d.scopes && d.scopes.length > 1) {
+      scopeSel = el("select", { "aria-label": "Municipality whose voices to use" });
+      d.scopes.forEach(function (sc) { scopeSel.appendChild(el("option", { value: sc, text: sc, selected: sc === d.scope ? "selected" : null })); });
+      scopeSel.addEventListener("change", function () { showSpeakers(r, panel, scopeSel.value); });
+    }
     var forms = d.scope ? el("details", { "class": "spk" }, el("summary", { text: "Taught voices for " + d.scope }),
       el("div", { "class": "hint", text: "Pick 5 to 90 seconds where only one person speaks, from the replay's time. Several clips from different meetings work best; a clip that fits the others poorly is a bad one to remove." }),
       el("div", { "class": "actions" }, tName, tStart, el("span", { text: "to" }), tEnd, tBtn), tMsg, roster) : null;
     if (d.scope) loadRoster();
     fill.apply(null, [panel, datalist, el("div", { "class": "hint", text: "Name the voices. Two voices given the same name are merged. Names show on every transcript view, public too, and are marked as added by hand." }),
+      scopeSel ? el("div", { "class": "hint" }, "Voices of ", scopeSel) : null,
       d.voices && d.voices.reason ? el("div", { "class": "hint", text: d.voices.reason }) : null]
       .concat(rows, [save, msg, forms]));
   }, function (e) { fill(panel, el("div", { "class": "msg err", text: e.message })); });
