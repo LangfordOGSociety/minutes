@@ -3,7 +3,7 @@
  * password change, the admin page. Needs Playwright's Chromium.
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -290,6 +290,49 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await pub.waitForSelector("#player .tline .tw");
     assert.equal(await pub.textContent("#player .tline .tw"), "Marie Watmo");
     assert.match(await pub.textContent("#player .transcript") ?? "", /Some speaker names were added by hand/);
+    assert.deepEqual(errors, []);
+  });
+  it("an admin teaches a voice: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
+    const d = path.join(out, "council-a");
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ diarization: { labels: { SPEAKER_00: "Speaker 1" } }, segments: [{ start: 1, end: 11, text: "Call to order.", label: "Speaker 1", speaker: "SPEAKER_00" }] }));
+    writeFileSync(path.join(d, "council-a.embeddings.json"), JSON.stringify({ embeddings: { SPEAKER_00: [1, 0.1, 0, 0] } }));
+    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    const smith = app.voices.person("council", "Mayor Smith");
+    const s = app.voices.addSample(smith.id, "council-a", 20, 50, null);
+    mkdirSync(path.join(out, ".voices", "done"), { recursive: true });
+    writeFileSync(path.join(out, ".voices", "done", `${s.id}.json`), JSON.stringify({ id: s.id, embedding: [1, 0.12, 0, 0], speech_s: 20 }));
+    app.voices.ingest();
+    await app.accounts.create({ email: "teacher@example.com", role: "admin", password: "teacher password 1", verified: true });
+    const page = await (await browser.newContext()).newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dlg) => void dlg.accept());
+    await page.goto(base + "/login?next=/admin");
+    await page.fill("#email", "teacher@example.com");
+    await page.fill("#password", "teacher password 1");
+    await page.click("#loginform button");
+    await page.waitForURL(base + "/admin");
+    await page.click("#tabs a[href='#recordings']");
+    await page.click("#recs .row:has-text('council-a') button:has-text('Speakers')");
+    await page.waitForSelector("#recs .spk button:has-text('Use Mayor Smith')");
+    assert.match(await page.textContent("#recs .spk") ?? "", /Sounds like Mayor Smith \(\d+%\)/);
+    await page.click("#recs button:has-text('Use Mayor Smith')");
+    assert.equal(await page.inputValue("#recs .spk input[aria-label='Name for Speaker 1']"), "Mayor Smith");
+    // Teach the voice under another name: its one long turn becomes a sample, waiting for the transcriber.
+    await page.fill("#recs .spk input[aria-label='Name for Speaker 1']", "Councillor Lee");
+    await page.click("#recs button:has-text('Teach this voice')");
+    await page.waitForSelector("#recs .spk .msg.ok");
+    assert.match(await page.textContent("#recs .spk .msg.ok") ?? "", /Learning 1 clip\(s\) of Councillor Lee/);
+    await page.click("#recs summary:has-text('Taught voices for council')");
+    await page.waitForSelector("#recs .spk-roster :text('Councillor Lee')");
+    assert.match(await page.textContent("#recs .spk-roster") ?? "", /Councillor Lee . 0 of 1 samples ready[\s\S]*waiting for the transcriber/);
+    // A clip by its times, for a voice the transcriber got wrong.
+    await page.fill("#recs input[aria-label='Person to teach']", "Mayor Smith");
+    await page.fill("#recs input[aria-label='Clip starts at']", "1:00");
+    await page.fill("#recs input[aria-label='Clip ends at']", "1:20");
+    await page.click("#recs button:has-text('Teach this stretch')");
+    await page.waitForSelector("#recs .spk .msg.ok:has-text('Saved. The transcriber learns it next.')");
+    assert.match(await page.textContent("#recs .spk-roster") ?? "", /Mayor Smith . 1 of 2 samples ready/);
     assert.deepEqual(errors, []);
   });
 });

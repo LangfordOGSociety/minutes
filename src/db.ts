@@ -348,6 +348,30 @@ const MIGRATIONS: string[] = [
      key TEXT PRIMARY KEY,
      at  TEXT NOT NULL
    );`,
+  // 21: taught voices (src/voices.ts). A person per municipality prefix, and the clips an admin pointed at; the transcriber turns
+  // each clip into an embedding (a fingerprint of the voice) and the server keeps it here to match a transcript's voices against.
+  // Private: never in a public file or the API.
+  `CREATE TABLE voice_people (
+     id         TEXT PRIMARY KEY,
+     scope      TEXT NOT NULL,
+     name       TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     UNIQUE (scope, name)
+   );
+   CREATE TABLE voice_samples (
+     id         TEXT PRIMARY KEY,
+     person_id  TEXT NOT NULL REFERENCES voice_people(id) ON DELETE CASCADE,
+     slug       TEXT NOT NULL,
+     start_s    REAL NOT NULL,
+     end_s      REAL NOT NULL,
+     status     TEXT NOT NULL DEFAULT 'pending',
+     error      TEXT,
+     embedding  TEXT,
+     speech_s   REAL,
+     added_by   TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX voice_samples_person ON voice_samples (person_id);`,
 ];
 
 export function openDb(file: string): DB {

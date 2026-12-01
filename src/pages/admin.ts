@@ -331,27 +331,91 @@ function renderRecs(recs) {
 }
 
 // Who the transcriber's "Speaker N" voices are, by hand. Names show on every transcript view, public too.
+// "Teach" saves a voice's longest turns as samples of that person, so the next meetings suggest the name by themselves.
 function toggleSpeakers(r, panel) {
   if (panel.childNodes.length) { fill(panel); return; }
   fill(panel, el("div", { "class": "hint", text: "Loading..." }));
-  aapi("GET", "/api/admin/recordings/" + encodeURIComponent(r.slug) + "/speakers").then(function (d) {
-    var inputs = {}, msg = el("div", { "class": "msg" });
+  var base = "/api/admin/recordings/" + encodeURIComponent(r.slug) + "/speakers";
+  aapi("GET", base).then(function (d) {
+    var inputs = {}, msg = el("div", { "class": "msg" }), listId = "spk-people-" + r.slug;
+    var datalist = el("datalist", { id: listId });
+    d.people.forEach(function (p) { datalist.appendChild(el("option", { value: p.name })); });
+    var roster = el("div", { "class": "spk-roster" });
+    function loadRoster() {
+      if (!d.scope) return;
+      aapi("GET", "/api/admin/voices?scope=" + encodeURIComponent(d.scope)).then(function (v) {
+        var items = v.people.map(function (p) {
+          var bits = p.samples.map(function (s) {
+            var tag = s.status === "ready" ? (s.similarity !== null ? "fits " + Math.round(s.similarity * 100) + "%" : "ready") : s.status === "failed" ? "failed: " + s.error : "waiting for the transcriber";
+            return el("div", { "class": "sub" }, hms(s.start) + " to " + hms(s.end) + " of " + s.slug + " · " + tag + " ",
+              el("button", { text: "Remove", on: { click: function () {
+                aapi("DELETE", "/api/admin/voices/samples/" + s.id).then(loadRoster, function (e) { alert(e.message); });
+              } } }));
+          });
+          var card = el("div", { "class": "spk" }, el("div", { "class": "title", text: p.name + " · " + p.ready + " of " + p.samples.length + " samples ready" }));
+          bits.forEach(function (b) { card.appendChild(b); });
+          card.appendChild(el("button", { "class": "danger", text: "Forget " + p.name, on: { click: function () {
+            if (confirm("Forget " + p.name + " and all of their voice samples?")) aapi("DELETE", "/api/admin/voices/people/" + p.id).then(loadRoster, function (e) { alert(e.message); });
+          } } }));
+          return card;
+        });
+        fill.apply(null, [roster].concat(items.length ? items : [el("div", { "class": "hint", text: "Nobody is taught for " + d.scope + " yet." })]));
+      }, function (e) { fill(roster, el("div", { "class": "msg err", text: e.message })); });
+    }
+    function teach(label, input, out) {
+      var name = input.value.trim();
+      if (!name) { out.className = "msg err"; out.textContent = "Type who this is first."; return; }
+      if (!confirm("Learn this voice as " + name + "? It uses this voice's longest turns in " + recName(r) + ". If it is really two people, remove the samples afterwards.")) return;
+      out.className = "msg"; out.textContent = "Saving...";
+      aapi("POST", base + "/teach", { label: label, name: name }).then(function (x) {
+        out.className = "msg ok"; out.textContent = "Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next (a few minutes, longer while a transcript is being made).";
+        loadRoster();
+      }, function (e) { out.className = "msg err"; out.textContent = e.message; });
+    }
     var rows = d.labels.map(function (l) {
-      var inp = el("input", { type: "text", maxlength: "60", value: l.name || "", placeholder: "Who is this?", "aria-label": "Name for " + l.label });
+      var inp = el("input", { type: "text", maxlength: "60", value: l.name || "", placeholder: "Who is this?", list: listId, "aria-label": "Name for " + l.label });
       inputs[l.label] = inp;
+      var note = el("div", { "class": "msg" }), sugg = null;
+      if (l.voices && l.voices.candidates.length) {
+        var c0 = l.voices.candidates[0];
+        sugg = el("div", { "class": "sub" }, (l.voices.suggested ? "Sounds like " : "Might be ") + c0.name + " (" + Math.round(c0.score * 100) + "%) ",
+          el("button", { text: "Use " + c0.name, on: { click: function () { inp.value = c0.name; } } }));
+        l.voices.candidates.slice(1).forEach(function (c) {
+          sugg.appendChild(el("button", { text: c.name + " " + Math.round(c.score * 100) + "%", on: { click: function () { inp.value = c.name; } } }));
+        });
+      }
       return el("div", { "class": "spk" }, el("div", { "class": "title", text: l.label + " · " + hms(l.seconds) + " · starts at " + hms(l.first.t) }),
-        el("div", { "class": "hint", text: "\u201c" + l.first.text + "\u201d" }), inp);
+        el("div", { "class": "hint", text: "\u201c" + l.first.text + "\u201d" }), sugg, inp,
+        el("div", { "class": "actions" }, el("button", { text: "Teach this voice", title: "Remember how this voice sounds, as the name typed above",
+          on: { click: function () { teach(l.label, inp, note); } } })), note);
     });
     var save = el("button", { "class": "primary", text: "Save names", on: { click: function () {
       var names = {};
       Object.keys(inputs).forEach(function (k) { names[k] = inputs[k].value; });
       msg.className = "msg"; msg.textContent = "Saving...";
-      aapi("PUT", "/api/admin/recordings/" + encodeURIComponent(r.slug) + "/speakers", { names: names }).then(function () {
+      aapi("PUT", base, { names: names }).then(function () {
         msg.className = "msg ok"; msg.textContent = "Saved. The transcript shows them now (a replay in progress needs a reload).";
       }, function (e) { msg.className = "msg err"; msg.textContent = e.message; });
     } } });
-    fill.apply(null, [panel, el("div", { "class": "hint", text: "Name the voices. Two voices given the same name are merged. Names show on every transcript view, public too, and are marked as added by hand." })]
-      .concat(rows, [save, msg]));
+    // Teach from a stretch of this recording by its times, for a voice the transcriber didn't separate cleanly.
+    var tName = el("input", { type: "text", maxlength: "60", placeholder: "Who speaks?", list: listId, "aria-label": "Person to teach" });
+    var tStart = el("input", { type: "text", size: "8", placeholder: "12:30", "aria-label": "Clip starts at" });
+    var tEnd = el("input", { type: "text", size: "8", placeholder: "13:10", "aria-label": "Clip ends at" });
+    var tMsg = el("div", { "class": "msg" });
+    var tBtn = el("button", { text: "Teach this stretch", on: { click: function () {
+      tMsg.className = "msg"; tMsg.textContent = "Saving...";
+      aapi("POST", "/api/admin/voices/samples", { scope: d.scope, name: tName.value, slug: r.slug, start: tStart.value, end: tEnd.value }).then(function () {
+        tMsg.className = "msg ok"; tMsg.textContent = "Saved. The transcriber learns it next.";
+        loadRoster();
+      }, function (e) { tMsg.className = "msg err"; tMsg.textContent = e.message; });
+    } } });
+    var forms = d.scope ? el("details", { "class": "spk" }, el("summary", { text: "Taught voices for " + d.scope }),
+      el("div", { "class": "hint", text: "Pick 5 to 90 seconds where only one person speaks, from the replay's time. Several clips from different meetings work best; a clip that fits the others poorly is a bad one to remove." }),
+      el("div", { "class": "actions" }, tName, tStart, el("span", { text: "to" }), tEnd, tBtn), tMsg, roster) : null;
+    if (d.scope) loadRoster();
+    fill.apply(null, [panel, datalist, el("div", { "class": "hint", text: "Name the voices. Two voices given the same name are merged. Names show on every transcript view, public too, and are marked as added by hand." }),
+      d.voices && d.voices.reason ? el("div", { "class": "hint", text: d.voices.reason }) : null]
+      .concat(rows, [save, msg, forms]));
   }, function (e) { fill(panel, el("div", { "class": "msg err", text: e.message })); });
 }
 
@@ -653,6 +717,11 @@ function describeAudit(e) {
     case "alert.stop": return "An email alert was stopped from its email link";
     case "transcript.redo": return "Asked for the transcript of " + who + " to be made again";
     case "speakers.update": return "Named the speakers of " + who;
+    case "voice.teach": return "Taught the voice of " + who + " from " + (a.recording || "a recording");
+    case "voice.person.add": return "Added " + who + " to the taught voices";
+    case "voice.person.remove": return "Forgot the voice of " + who;
+    case "voice.sample.add": return "Taught a stretch of " + (a.recording || "a recording") + " as the voice of " + who;
+    case "voice.sample.remove": return "Removed a voice sample";
     case "documents.run": return "Fetched the cities' documents now";
     case "recording.parts.prune": return "Deleted raw capture files that were no longer needed";
     case "webhook.create": return "Added the webhook " + who;

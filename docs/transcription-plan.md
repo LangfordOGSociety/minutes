@@ -2,7 +2,7 @@
 
 Status: Phase 1 built and tested 2026-11-06, Phase 2 (diarization) built
 and tested on a real council meeting 2026-11-07 (see the results sections
-at the end). Phase 3 is still design.
+at the end). Phase 3 (voiceprints) is built as "Teach voice", with suggestions only: see `docs/voiceprints.md` (it replaces the `enroll.py` design below).
 
 Goal: subtitles and a speaker-labelled transcript for every recording, the
 same night, on CPU. A GPU later should only change `device` / `compute_type`.
