@@ -387,6 +387,16 @@ captures).
   characters, audited) and a Speakers button per recording on /admin.
   The player says some names were added by hand. Searching an apostrophe
   name: O'Brien is two tokens (o, brien), so search "o'brien".
+- `src/voices.ts` taught voices (migration 21 `voice_people`, `voice_samples`; `docs/voiceprints.md`): an admin teaches a person per
+  municipality (`scope` = the feed's slug prefix) from a voice in the Speakers panel ("Teach this voice": its longest turns,
+  `bestTurns`) or from a time range; `POST /api/admin/recordings/:slug/speakers/teach`, `/api/admin/voices[/people|/samples]`.
+  The server only writes requests (`<out>/.voices/todo/<id>.json`); the transcriber's `voice_step` cuts the clip, runs the
+  pipeline on it as one speaker and answers in `.voices/done|failed/<id>.json`; `Voices.ingest()` (every 10 s, cheap when
+  nothing is pending) stores the embedding. MATCHING is in Node (`matchVoice`, cosine against each person's average) on demand when
+  the Speakers panel loads: suggestions only (name + score, `VOICE_MATCH_MIN`/`_MARGIN`, uncalibrated), never applied by themselves.
+  Needs the transcript's `<slug>.embeddings.json` (older transcripts have none: transcribe again). Embeddings are voice biometrics:
+  never in an API response, public file or admin media (`adminMediaOk` refuses `.embeddings.json`); a test greps for it.
+  Not built: names from the agenda (roster, delegations), automatic naming. Python test: `transcriber/test_voices.py`.
 - Transcribe again: `POST /api/admin/recordings/:slug/retranscribe`
   (admin) deletes `transcript.status.json`; the transcriber's `pending()`
   picks up any recording with a video and no up-to-date status, so that

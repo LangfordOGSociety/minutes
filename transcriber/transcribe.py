@@ -51,6 +51,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -364,6 +365,73 @@ def read_opts(d: Path) -> dict:
     if out["num_speakers"]:
         out["min_speakers"] = out["max_speakers"] = None
     return out
+
+
+# ------------------------------------------------------------- voiceprints --
+# "Teach voice" (src/voices.ts): an admin says a person speaks from `start` to `end` seconds of a recording. The web server
+# writes <recordings>/.voices/todo/<id>.json {id, slug, start, end}; here the clip is cut, the diarization pipeline is run on it
+# alone as ONE speaker (the same embedding model and the same way the per-speaker embeddings of a transcript are made, so the
+# two can be compared), and the result goes to .voices/done/<id>.json {id, embedding, speech_s} or .voices/failed/<id>.json
+# {id, error}. The server stores it; matching a transcript's voices against the taught ones happens there.
+VOICES = ROOT / ".voices"
+VOICE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+VOICE_MIN_SPEECH_S = float(os.environ.get("VOICE_MIN_SPEECH_S", "3"))
+
+
+def voice_embedding(req: dict, pipe) -> tuple[list[float], float]:
+    """(embedding, seconds of speech) for the clip a request names. Raises with a sentence an admin can read."""
+    slug = str(req.get("slug", ""))
+    start, end = float(req["start"]), float(req["end"])
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", slug) or not 0 <= start < end <= start + 120:
+        raise ValueError("not a clip I can read")
+    d = ROOT / slug
+    m = read_json(d / "manifest.json") or {}
+    video = d / str(m.get("output") or "")
+    if not m.get("output") or not video.is_file():
+        raise FileNotFoundError("that recording has no video here")
+    if isinstance(pipe, str):
+        raise RuntimeError(f"speaker separation isn't available: {pipe}")
+    audio = part_audio(video, start, end - start)
+    if len(audio) < SR * 2:
+        raise ValueError("the recording is shorter than that")
+    diar, emb = pipe(audio, return_embeddings=True, num_speakers=1)
+    if not emb:
+        raise ValueError("no speech found in that clip")
+    speech = {}
+    for r in diar.itertuples():
+        speech[r.speaker] = speech.get(r.speaker, 0.0) + float(r.end) - float(r.start)
+    who = max(emb, key=lambda k: speech.get(k, 0.0))
+    if speech.get(who, 0.0) < VOICE_MIN_SPEECH_S:
+        raise ValueError(f"only {speech.get(who, 0.0):.1f} s of speech in that clip (need {VOICE_MIN_SPEECH_S:.0f})")
+    return [round(float(x), 5) for x in emb[who]], round(speech[who], 1)
+
+
+def voice_step(limit: int = 6) -> bool:
+    """Handle waiting voice requests (a few at a time). True if there were any."""
+    todo = sorted((VOICES / "todo").glob("*.json")) if (VOICES / "todo").is_dir() else []
+    if not todo:
+        return False
+    pipe = None
+    for f in todo[:limit]:
+        req = read_json(f) or {}
+        vid = str(req.get("id", ""))
+        if not VOICE_ID.match(vid):
+            f.unlink(missing_ok=True)
+            continue
+        try:
+            if pipe is None:
+                pipe = diarizer()
+            emb, speech = voice_embedding(req, pipe)
+            out, body = "done", {"id": vid, "embedding": emb, "speech_s": speech}
+            log(f"voice {vid}: {speech:.0f} s of speech from {req.get('slug')} {req.get('start')}-{req.get('end')}")
+        except Exception as e:  # noqa: BLE001 - say why in the admin page
+            readable = isinstance(e, (ValueError, FileNotFoundError, RuntimeError))
+            out, body = "failed", {"id": vid, "error": (str(e) if readable else f"{type(e).__name__}: {e}")[:300]}
+            log(f"voice {vid}: {body['error']}")
+        (VOICES / out).mkdir(parents=True, exist_ok=True)
+        write_atomic(VOICES / out / f"{vid}.json", json.dumps(body))
+        f.unlink(missing_ok=True)
+    return True
 
 
 # --------------------------------------------------------------- pipeline --
@@ -837,6 +905,9 @@ def main() -> int:
         if worked:
             idle_since = time.monotonic()
             continue
+        if voice_step():
+            idle_since = time.monotonic()
+            continue
         todo = pending()
         if todo and WAIT_FOR_CAPTURES and captures_running():
             for d in todo:
@@ -855,6 +926,7 @@ def main() -> int:
                     break
                 tried.add(nxt.name)
                 transcribe(nxt)
+                voice_step()
                 queue = pending()
         if todo and not (WAIT_FOR_CAPTURES and captures_running()):
             idle_since = time.monotonic()

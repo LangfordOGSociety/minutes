@@ -80,6 +80,10 @@
  *   GET    /api/admin/meetings/:id/changes            its history
  *   GET    /api/admin/users          accounts
  *   PATCH  /api/admin/users/:id      {role?, disabled?}
+ *   GET    /api/admin/voices[?scope=]  taught voices (the roster and its samples; never an embedding)
+ *   POST   /api/admin/voices/people  {scope, name} | DELETE /api/admin/voices/people/:id
+ *   POST   /api/admin/voices/samples {personId | scope+name, slug, start, end}: learn a clip (seconds or mm:ss) | DELETE .../samples/:id
+ *   POST   /api/admin/recordings/:slug/speakers/teach  {label, name}: learn that voice from its longest turns
  *   GET    /api/admin/webhooks       registered webhooks (no signing secret)
  *   POST   /api/admin/webhooks       {label, url, events} -> {webhook, secret (shown once)}
  *   PATCH  /api/admin/webhooks/:id   {label?, url?, events?, enabled?, rotateSecret?}
@@ -143,6 +147,7 @@ import { Search, type Seg as SearchSeg } from "./search.js";
 import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
+import { VoiceError, Voices, bestTurns } from "./voices.js";
 import { WebhookError, Webhooks, type DeliveryResult, type WebhookEvent } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
@@ -421,6 +426,8 @@ export interface App {
   checkTranscripts(): void;
   /** Outbound webhooks (webhooks.ts). */
   webhooks: Webhooks;
+  /** Taught voices (voices.ts): admin only, never public. */
+  voices: Voices;
   /** Email alert matches for meetings not handled yet (it also runs after each search index pass). */
   processAlerts(): Promise<number>;
   /** Re-read transcripts into the search index now (it also runs by itself). */
@@ -604,6 +611,14 @@ export function createApp(o: ServeOpts, entry: string): App {
   // The counter is created with the other metrics, after this. Deliveries that happen first are still counted.
   let noteDelivery: (event: string, result: DeliveryResult) => void = () => {};
   const webhooks = new Webhooks(db, { onDelivery: (event, result) => noteDelivery(event, result) });
+  // Taught voices: a clip is cut and turned into an embedding by the transcriber (it has pyannote); the answer is read back here.
+  const voices = new Voices(db, { out: o.out, hasVideo: (slug) => !!recordings().find((r) => r.slug === slug)?.video });
+  /** The municipality a recording belongs to, for voices: the feed's slug prefix it starts with (else its first word). */
+  const voiceScope = (slug: string): string | null => {
+    const hit = feeds.list().map((f) => f.slugPrefix).filter((p) => p && slug.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
+    const first = slug.split("-")[0].toLowerCase();
+    return hit ?? (/^[a-z0-9][a-z0-9-]{0,39}$/.test(first) ? first : null);
+  };
   /** What a webhook may say about a meeting: the public page, never the join link. */
   const hookMeeting = (id: string) => {
     const m = sched.meetings.get(id);
@@ -679,7 +694,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   const bg = startBackground({ out: o.out, thumbnails: o.thumbnails, renditions: o.renditions, keepPartsDays: o.keepPartsDays, keepFailedDays: o.keepFailedDays,
     keepAudioDays: o.keepAudioDays, notifyOperator: !!o.session.notifyUrl || emailOperator },
   { sched, sync, search, ops, audit, recordings, invalidate: () => { epoch++; }, indexed: () => void processAlerts(),
-    observe: observeRecordings, deliver: () => webhooks.pump() });
+    observe: observeRecordings, deliver: () => webhooks.pump(), voices: () => { if (voices.pending()) voices.ingest(); } });
   const { syncSearch, syncThumbs, checkTranscripts: opsTranscripts } = bg;
 
   /** The feed a meeting came from, by its name: what the public pages call its municipality. */
@@ -1536,6 +1551,29 @@ export function createApp(o: ServeOpts, entry: string): App {
             rmSync(hold, { force: true });
           }
         }
+        if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach" && method === "POST" && id && SLUG_RE.test(id)) {
+          // Learn a voice from this transcript: the voice's longest uninterrupted turns become samples for the named person.
+          const body = await jsonBody();
+          if (!body) return;
+          const dir = path.join(o.out, id), tf = path.join(dir, `${id}.transcript.json`);
+          if (!existsSync(tf)) return send(res, 404, { error: "that recording has no transcript" });
+          const scope = voiceScope(id);
+          if (!scope) return send(res, 409, { error: "can't tell which municipality this recording belongs to" });
+          let transcript: unknown;
+          try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
+          const label = String(body.label ?? "");
+          if (!labelsOf(transcript).some((l) => l.label === label)) return send(res, 400, { error: "that isn't a speaker in this transcript" });
+          const turns = bestTurns(transcript, label);
+          if (!turns.length) return send(res, 409, { error: "no stretch of 6 seconds or more where only this voice speaks: use the time range instead" });
+          try {
+            const p = voices.person(scope, body.name);
+            let added = 0;
+            const skipped: string[] = [];
+            for (const t of turns) { try { voices.addSample(p.id, id, t.start, t.end, actor.label); added++; } catch (e) { if (e instanceof VoiceError) skipped.push(e.message); else throw e; } }
+            audit.record(actor, "voice.teach", { type: "voice", id: p.id, label: p.name }, null, { recording: id, label, added, scope });
+            return send(res, added ? 201 : 409, added ? { person: p.name, added, skipped } : { error: skipped[0] ?? "nothing to learn from" });
+          } catch (e) { if (e instanceof VoiceError) return send(res, e.status, { error: e.message }); throw e; }
+        }
         if (what === "recordings" && parts.length === 5 && sub === "speakers" && id && SLUG_RE.test(id)) {
           // Who the transcriber's "Speaker N" labels are, added by hand (speakers.ts). Shown to everyone once saved.
           const dir = path.join(o.out, id), tf = path.join(dir, `${id}.transcript.json`);
@@ -1543,7 +1581,13 @@ export function createApp(o: ServeOpts, entry: string): App {
           let transcript: unknown;
           try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
           const labels = labelsOf(transcript), before = readNames(dir);
-          if (read) return send(res, 200, { labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null })), names: before });
+          if (read) {
+            // Taught voices (voices.ts): the nearest roster names for each voice, as suggestions only. Never an embedding.
+            const scope = voiceScope(id);
+            const sug = scope ? voices.suggest(scope, dir, id) : { available: false, reason: "no municipality for this recording", byLabel: {} as Record<string, never> };
+            return send(res, 200, { labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, voices: sug.byLabel[l.label] ?? null })), names: before,
+              scope, voices: { available: sug.available, reason: sug.reason ?? null }, people: scope ? voices.list(scope).map((p) => ({ name: p.name, ready: p.ready })) : [] });
+          }
           if (method === "PUT") {
             const body = await jsonBody();
             if (!body) return;
@@ -1774,6 +1818,38 @@ export function createApp(o: ServeOpts, entry: string): App {
             return send(res, 200, s);
           }
         }
+        if (what === "voices") {
+          // The roster of taught voices and their samples. Embeddings are never returned.
+          try {
+            if (parts.length === 3 && read) { const sc = url.searchParams.get("scope"); return send(res, 200, { people: voices.list(sc || undefined) }); }
+            if (id === "people" && parts.length === 3 + 1 && method === "POST") {
+              const body = await jsonBody();
+              if (!body) return;
+              const p = voices.person(body.scope, body.name);
+              if (p.created) audit.record(actor, "voice.person.add", { type: "voice", id: p.id, label: p.name }, null, { scope: p.scope });
+              return send(res, p.created ? 201 : 200, { person: p });
+            }
+            if (id === "people" && parts.length === 5 && method === "DELETE" && parts[4]) {
+              const gone = voices.removePerson(parts[4]);
+              audit.record(actor, "voice.person.remove", { type: "voice", id: gone.id, label: gone.name }, { scope: gone.scope, samples: gone.samples.length }, null);
+              return send(res, 200, { ok: true });
+            }
+            if (id === "samples" && parts.length === 4 && method === "POST") {
+              const body = await jsonBody();
+              if (!body) return;
+              const person = typeof body.personId === "string" ? voices.get(body.personId) : voices.person(body.scope, body.name);
+              if (!person) return send(res, 404, { error: "no such person" });
+              const made = voices.addSample(person.id, body.slug, body.start, body.end, actor.label);
+              audit.record(actor, "voice.sample.add", { type: "voice", id: person.id, label: person.name }, null, { recording: body.slug, start: made.start, end: made.end });
+              return send(res, 201, { sample: made, person: voices.get(person.id) });
+            }
+            if (id === "samples" && parts.length === 5 && method === "DELETE" && parts[4]) {
+              const s = voices.removeSample(parts[4]);
+              audit.record(actor, "voice.sample.remove", { type: "voice", id: s.personId, label: s.slug }, null, null);
+              return send(res, 200, { ok: true });
+            }
+          } catch (e) { if (e instanceof VoiceError) return send(res, e.status, { error: e.message }); throw e; }
+        }
         if (what === "webhooks") {
           if (parts.length === 3 && read) return send(res, 200, { webhooks: webhooks.list() });
           if (parts.length === 3 && method === "POST") {
@@ -1870,7 +1946,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
 
   return {
-    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks,
+    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices,
     async close() {
       server.close();
       server.closeAllConnections();

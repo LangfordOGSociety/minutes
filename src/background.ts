@@ -55,6 +55,8 @@ export interface BackgroundDeps {
   observe?: (recs: Recording[]) => void;
   /** Send webhook deliveries that are due. */
   deliver?: () => Promise<unknown>;
+  /** Take in the clips the transcriber has turned into voices (cheap when none are waiting). */
+  voices?: () => void;
 }
 
 export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
@@ -147,6 +149,7 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
     if (stopped || !o.notifyOperator) return;
     try { ops.transcripts(recordings()); } catch (e) { log.warn("checking transcripts for the operator failed", e); }
   };
+  every(10_000, () => { try { d.voices?.(); } catch (e) { log.warn("reading taught voices failed", e); } });
   every(15_000, () => { void d.deliver?.().catch((e) => log.warn("sending webhooks failed", e)); });
   every(120_000, () => { syncSearch(true); checkTranscripts(); });
   setImmediate(() => { syncSearch(true); checkTranscripts(); });
