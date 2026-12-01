@@ -340,6 +340,22 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.equal(await adm.locator("#recs button:has-text('Speakers')").count(), 0);                       // the old section is gone
     assert.deepEqual(errors, []);
   });
+  it("an admin on the internet-facing address (no /api/admin there) gets the plain transcript and a note, not an error", async () => {
+    const d = path.join(out, "council-a");
+    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [{ start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }] }));
+    const page = await signInTo("remote@example.com", "remote password 12", "/m/council-a");
+    // What the public ingress does with /api/admin: Traefik's own plain-text 404.
+    await page.route("**/api/admin/**", (route) => route.fulfill({ status: 404, contentType: "text/plain; charset=utf-8", body: "404 page not found" }));
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector("#player .tline .tw");
+    await page.waitForSelector(".spkhost .hint");
+    assert.match(await page.textContent(".spkhost") ?? "", /admin pages are not reachable from this address/);
+    assert.equal(await page.locator(".tw.editable").count(), 0);
+    assert.equal(await page.locator(".spkpane").count(), 0);
+    assert.equal(await page.locator(".sstatus.err").count(), 0);
+    assert.equal(await page.textContent(".sstatus"), "");
+  });
   it("an admin teaches a voice from the pane: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
     const d = path.join(out, "council-a");
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ diarization: { labels: { SPEAKER_00: "Speaker 1" } }, segments: [{ start: 1, end: 11, text: "Call to order.", label: "Speaker 1", speaker: "SPEAKER_00" }] }));

@@ -800,7 +800,12 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     return api("GET", base + "?lines=1" + (scope ? "&scope=" + encodeURIComponent(scope) : "")).then(function (d) {
       D = d;
       makeEditable(); refreshRows(); renderPane();
-    }, function (e) { say("Can't load the speakers: " + e.message, "err"); });
+    }, function (e) {
+      // The internet-facing address has no /admin or /api/admin (the ingress answers "404 page not found", see deploy/k8s/public.yaml):
+      // an admin looking at a meeting from there gets the plain transcript and a plain note, not a red error.
+      if (/\b404\b/.test(e.message)) fill(host, el("div", { "class": "hint", text: "Speakers can be renamed from the admin site: the admin pages are not reachable from this address." }));
+      else say("Can't load the speakers: " + e.message, "err");
+    });
   }
   fill(pane, el("summary", { text: "Speakers in this meeting" }), body);
   fill(host, dl, pane);
