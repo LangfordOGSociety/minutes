@@ -50,6 +50,10 @@ describe("renditions", () => {
     assert.equal(height(path.join(dir, "rec.240p.mp4")), 240);
     assert.equal(height(path.join(dir, "rec.144p.mp4")), 144);
     assert.equal(existsSync(path.join(dir, "rec.480p.mp4")), false);
+    // The run is written down for the meeting's history: when it started, how it ended, which heights.
+    const st = JSON.parse(readFileSync(path.join(dir, "encode.status.json"), "utf8"));
+    assert.equal(st.status, "done"); assert.deepEqual(st.heights, [240, 144]); assert.equal(st.encoder, "x264");
+    assert.ok(Date.parse(st.finished) >= Date.parse(st.started));
     // faststart: the index is at the front, so playback starts before the download ends.
     const bytes = readFileSync(path.join(dir, "rec.240p.mp4"));
     assert.ok(bytes.indexOf("moov") > 0 && bytes.indexOf("moov") < bytes.indexOf("mdat"));

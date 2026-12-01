@@ -219,6 +219,7 @@ export class Capture {
     if (this.parts.length) {
       this.event("stitching", { parts: this.parts.length });
       ({ output, gaps, offsets } = await stitch(this.parts, this.dir, cfg.slug, cfg.tz));
+      this.event("stitched", { output: output ? path.basename(output) : null });
       if (output) {
         try {
           sidecars = finalizeTimelines(this.dir, cfg.slug, offsets,

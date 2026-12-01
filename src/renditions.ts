@@ -15,9 +15,12 @@
  * remembered for an hour.
  */
 import { execFile, type ChildProcess } from "node:child_process";
-import { renameSync, rmSync, statSync } from "node:fs";
+import { renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { logger } from "./util.js";
+
+/** Per recording folder: when making its smaller copies started and how it ended (read into the meeting's history, recordings.ts). */
+export const ENCODE_STATUS = "encode.status.json";
 
 const log = logger("renditions");
 
@@ -123,11 +126,20 @@ export class Renditions {
         if (!v) { this.failed.set(`${t.slug}`, now); continue; }
         const want = planHeights(v.height, this.ladder, v.kbps).filter((x) => !t.have.includes(x));
         if (!want.length) { this.settled.set(t.slug, key); continue; }
+        const status = { status: "running", started: new Date().toISOString(), finished: null as string | null, heights: want, encoder: this.o.encoder ?? "x264", error: null as string | null };
+        const note = () => { try { writeFileSync(path.join(t.dir, `${ENCODE_STATUS}.tmp`), JSON.stringify(status)); renameSync(path.join(t.dir, `${ENCODE_STATUS}.tmp`), path.join(t.dir, ENCODE_STATUS)); } catch { /* a hint for the history, never a reason to fail */ } };
+        let attempted = 0, done = 0, lastFail = "";
         for (const height of want) {
           if (stop(t) || this.aborted) break;
           if (now - (this.failed.get(`${t.slug}:${height}`) ?? -Infinity) < 3_600_000) continue;
+          if (!attempted++) note();   // "started" is when the first copy is actually begun
           const ok = await this.make(file, path.join(t.dir, renditionFile(t.slug, height)), height, v.height, t.duration);
-          if (ok) { made++; log.info(`${t.slug}: ${height}p`); } else this.failed.set(`${t.slug}:${height}`, now);
+          if (ok) { made++; done++; log.info(`${t.slug}: ${height}p`); } else { this.failed.set(`${t.slug}:${height}`, now); lastFail = `${height}p failed`; }
+        }
+        if (attempted) {
+          // An aborted pass (a capture started, shutdown) leaves "running" off: it ends as "interrupted" so no end event claims it finished.
+          Object.assign(status, { status: this.aborted || stop(t) ? "interrupted" : done === attempted ? "done" : done ? "partial" : "failed", finished: new Date().toISOString(), error: done === attempted ? null : lastFail || null });
+          note();
         }
       }
     } finally { this.busy = false; }

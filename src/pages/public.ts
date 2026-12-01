@@ -171,7 +171,7 @@ function loadPast(more) {
 function groupUpdates(cs) {
   var out = [], docs = {};
   cs.forEach(function (c) {
-    if (c.kind === "transcript_started") return;
+    if (c.kind === "transcript_started" || /^(recording|stitch|encoding)_/.test(c.kind)) return;   // the recording's own bookkeeping: on the meeting page, not the home page
     if (c.kind.indexOf("document_") === 0) {
       var d = docs[c.meeting.id];
       if (!d) { d = docs[c.meeting.id] = { at: c.at, meeting: c.meeting, n: 0, first: c }; out.push(d); }

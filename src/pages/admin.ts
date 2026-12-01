@@ -201,9 +201,13 @@ label.check[hidden] { display: none; }
       <label class="check"><input type="checkbox" value="meeting.scheduled" checked> Meeting scheduled</label>
       <label class="check"><input type="checkbox" value="recording.started" checked> Recording started</label>
       <label class="check"><input type="checkbox" value="recording.ended" checked> Recording ended</label>
+      <label class="check"><input type="checkbox" value="stitch.started" checked> Stitching started</label>
+      <label class="check"><input type="checkbox" value="stitch.ended" checked> Stitching ended (video ready)</label>
+      <label class="check"><input type="checkbox" value="encoding.started" checked> Smaller copies started</label>
+      <label class="check"><input type="checkbox" value="encoding.ended" checked> Smaller copies ready</label>
+      <label class="check"><input type="checkbox" value="transcription.started" checked> Transcription started</label>
       <label class="check"><input type="checkbox" value="transcription.ended" checked> Transcript ready</label>
       <label class="check"><input type="checkbox" value="diarization.ended" checked> Speakers separated</label>
-      <label class="check"><input type="checkbox" value="encoding.ended" checked> Smaller copies ready</label>
       <div class="actions"><button class="primary" type="submit">Add webhook</button></div>
       <div class="msg" id="whmsg" role="status"></div>
     </form>
