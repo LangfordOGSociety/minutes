@@ -393,7 +393,7 @@ captures).
   The server only writes requests (`<out>/.voices/todo/<id>.json`); the transcriber's `voice_step` cuts the clip, runs the
   pipeline on it as one speaker and answers in `.voices/done|failed/<id>.json`; `Voices.ingest()` (every 10 s, cheap when
   nothing is pending) stores the embedding. MATCHING is in Node (`matchVoice`, cosine against each person's average) on demand when
-  the Speakers panel loads: suggestions only (name + score, `VOICE_MATCH_MIN`/`_MARGIN`, uncalibrated), never applied by themselves.
+  the Speakers panel loads: suggestions only (name + score, `VOICE_MATCH_MIN` 0.6 / `_MARGIN`; measured on one real meeting: same person 0.93-0.96, different people <= 0.47), never applied by themselves.
   Needs the transcript's `<slug>.embeddings.json` (older transcripts have none: transcribe again). Embeddings are voice biometrics:
   never in an API response, public file or admin media (`adminMediaOk` refuses `.embeddings.json`); a test greps for it.
   Not built: names from the agenda (roster, delegations), automatic naming. Python test: `transcriber/test_voices.py`.

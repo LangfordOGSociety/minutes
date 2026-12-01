@@ -16,7 +16,7 @@
  * file, the public model or an API response (`view()` leaves them out; a test greps for it).
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { tx, type DB } from "./db.js";
 import { logger } from "./util.js";
@@ -50,8 +50,12 @@ export interface VoicePersonView { id: string; scope: string; name: string; samp
 interface PersonRow { id: string; scope: string; name: string; created_at: string }
 interface SampleRow { id: string; person_id: string; slug: string; start_s: number; end_s: number; status: string; error: string | null; embedding: string | null; speech_s: number | null; created_at: string }
 
-export const MATCH_MIN = Number(process.env.VOICE_MATCH_MIN) || 0.5;
+// Measured on the Langford 2026-11-24 recording (13 voices, 4 clips, real pyannote): the same person scored 0.93-0.96, different
+// people 0.01-0.47 (all 78 pairs of the transcript's own voices: median 0.16, max 0.47). So 0.6 to suggest, and nothing under 0.35
+// is worth showing. One meeting: check against more before trusting a lower bar (one person on a room mic and on Zoom may score less).
+export const MATCH_MIN = Number(process.env.VOICE_MATCH_MIN) || 0.6;
 export const MATCH_MARGIN = Number(process.env.VOICE_MATCH_MARGIN) || 0.06;
+export const MATCH_SHOW = 0.35;
 
 // --- the maths, pure so a test can drive it ---
 
@@ -79,7 +83,7 @@ export function matchVoice(voice: number[], people: { id: string; name: string; 
     .sort((a, b) => b.score - a.score);
   const [best, next] = scored;
   const suggested = best && best.score >= min && (!next || best.score - next.score >= margin) ? best : null;
-  return { candidates: scored.slice(0, 3), suggested };
+  return { candidates: scored.filter((c) => c.score >= MATCH_SHOW).slice(0, 3), suggested };
 }
 
 /** "90", "1:30" or "1:02:03" to seconds; null when it isn't one. */
@@ -283,4 +287,38 @@ export class Voices {
 
   /** Make sure tx is used for multi-step writes by callers. */
   tx<T>(fn: () => T): T { return tx(this.db, fn); }
+}
+
+const MOVED = ".embeddings-moved";
+
+/**
+ * Early transcripts kept each voice's embedding INSIDE `<slug>.transcript.json`, which is public. The transcriber now writes
+ * them to `<slug>.embeddings.json` (never served). Once, at startup, move the old ones: write the private file first, then
+ * rewrite the transcript without them (atomically). A marker file in the recordings folder says it's done, so the next start
+ * doesn't read every transcript again. Returns how many were moved.
+ */
+export function moveEmbeddings(out: string): number {
+  const marker = path.join(out, MOVED);
+  if (existsSync(marker)) return 0;
+  let moved = 0, failed = 0;
+  for (const slug of readdirSync(out)) {
+    if (slug.startsWith(".")) continue;
+    const dir = path.join(out, slug), tf = path.join(dir, `${slug}.transcript.json`), ef = path.join(dir, `${slug}.embeddings.json`);
+    try {
+      if (!existsSync(tf)) continue;
+      const text = readFileSync(tf, "utf8");
+      if (!text.includes('"embeddings"')) continue;
+      const t = JSON.parse(text) as { diarization?: { embeddings?: unknown } };
+      const emb = t.diarization?.embeddings;
+      if (!emb || typeof emb !== "object") continue;
+      if (!existsSync(ef)) { writeFileSync(`${ef}.tmp`, JSON.stringify({ embeddings: emb })); renameSync(`${ef}.tmp`, ef); }
+      delete t.diarization!.embeddings;
+      writeFileSync(`${tf}.tmp`, JSON.stringify(t, null, 1));
+      renameSync(`${tf}.tmp`, tf);
+      moved++;
+    } catch (e) { failed++; log.warn(`moving the voice embeddings of ${slug} failed: ${(e as Error).message}`); }
+  }
+  if (!failed) writeFileSync(marker, new Date().toISOString());
+  if (moved) log.info(`moved the voice embeddings of ${moved} transcript(s) out of the public transcript file`);
+  return moved;
 }

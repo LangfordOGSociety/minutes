@@ -24,8 +24,10 @@ Goal: the people who speak at every meeting (mayor, councillors, staff) are name
 
 Limits and honest status:
 
-- The thresholds (`VOICE_MATCH_MIN` 0.5, `VOICE_MATCH_MARGIN` 0.06) are first guesses, not calibrated on real councils.
-  The score is shown so a person decides. Calibrate on the first few taught meetings, then set the env vars.
+- Thresholds (`VOICE_MATCH_MIN` 0.6 to suggest, `VOICE_MATCH_MARGIN` 0.06 ahead of the next person, nothing under 0.35 shown):
+  measured on ONE meeting (Langford 2026-11-24, real pyannote on the GPU): four clips of three people matched their own voice in
+  the transcript at 0.94-0.96 (two clips of one person: 0.93), and the 78 pairs of different voices in that transcript scored
+  0.01-0.47 (median 0.16). One person on a room mic and on Zoom may score lower: check on more meetings before lowering the bar.
 - Matching needs the transcript's `<slug>.embeddings.json`, which the transcriber started keeping with diarization. Older
   transcripts have none: "Transcribe again" makes it (the panel says so).
 - Clips are only as good as their purity. Teaching from a voice the transcriber merged from two people teaches a blend:
