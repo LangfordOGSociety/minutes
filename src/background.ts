@@ -91,26 +91,55 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
     slice();
   };
 
-  // --- transcription in the meetings' history, at the times the transcriber wrote, and the operator's messages ---
+  // --- the recording's life in the meetings' history (and so in webhooks), at the times the files say: recording, stitching, smaller
+  // copies and transcription. Noticed from the folders every 2 minutes; each event once (keyed by what happened and when). ---
   const transcriptsSeen = new Map<string, string>();
+  const words = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`; };
   const recordTranscripts = (): void => {
     if (stopped) return;
     try {
       const when = (s: string | null | undefined) => { const t = s ? new Date(s) : null; return t && !Number.isNaN(t.getTime()) ? t : null; };
       for (const r of recordings()) {
-        const t = r.transcript;
-        const sig = t ? `${t.status}|${t.started}|${t.finished}|${t.updated}` : "";
+        const t = r.transcript, tl = r.timeline;
+        const sig = `${t ? `${t.status}|${t.started}|${t.finished}|${t.updated}` : ""}#${JSON.stringify(tl)}#${r.duration ?? ""}`;
         if (transcriptsSeen.get(r.slug) === sig) continue;   // nothing new since the last pass
-        const job = t ? sched.jobBySlug(r.slug) : undefined;
-        const m = t && job ? sched.meetings.get(job.meetingRef) : undefined;
-        if (!t || !m) continue;
+        const job = sched.jobBySlug(r.slug);
+        const m = job ? sched.meetings.get(job.meetingRef) : undefined;
+        if (!m) continue;
         transcriptsSeen.set(r.slug, sig);
+        const rec = r.slug;
+        // Recording: from the first part's start to the last part's end (not while a capture still runs).
+        const rs = when(tl.recordingStarted);
+        if (rs) sync.observedEvent(m, `${rec}:recording_started:${tl.recordingStarted}`, "recording_started", rs, { recording: rec }, "recording started");
+        const re = !r.active && job && !["running", "stopping", "queued", "scheduled"].includes(job.status) ? when(tl.recordingEnded) : null;
+        if (re && rs) {
+          const seconds = Math.max(0, Math.round((re.getTime() - rs.getTime()) / 1000));
+          sync.observedEvent(m, `${rec}:recording_ended:${tl.recordingEnded}`, "recording_ended", re,
+            { recording: rec, parts: r.parts.length, seconds, detail: `${words(seconds)}${r.parts.length > 1 ? `, ${r.parts.length} parts` : ""}` }, "recording ended");
+        }
+        const ss = when(tl.stitchStarted), se = when(tl.stitchEnded);
+        if (ss) sync.observedEvent(m, `${rec}:stitch_started:${tl.stitchStarted}`, "stitch_started", ss, { recording: rec, parts: r.parts.length }, "stitching started");
+        if (se && r.video) sync.observedEvent(m, `${rec}:stitch_ended:${tl.stitchEnded}`, "stitch_ended", se,
+          { recording: rec, ...(r.duration ? { seconds: r.duration, detail: words(r.duration) } : {}) }, "stitching ended");
+        const en = tl.encoding;
+        if (en && when(en.started)) {
+          const heights = en.heights.map((h) => `${h}p`).join(", ");
+          sync.observedEvent(m, `${rec}:encoding_started:${en.started}`, "encoding_started", when(en.started)!,
+            { recording: rec, heights: en.heights, encoder: en.encoder ?? "x264", detail: heights }, "smaller copies started");
+          if (en.finished && en.status !== "running" && en.status !== "interrupted") {
+            sync.observedEvent(m, `${rec}:encoding_ended:${en.finished}`, "encoding_ended", when(en.finished)!,
+              { recording: rec, status: en.status, heights: en.heights, encoder: en.encoder ?? "x264", ...(en.error ? { error: en.error } : {}),
+                detail: en.status === "done" ? heights : en.status === "failed" ? "failed" : `${heights}, some failed` }, "smaller copies ended");
+          }
+        }
+        // Transcription.
+        if (!t) continue;
         const started = when(t.started);
         if (started) sync.transcriptEvent(m, `${r.slug}:started:${t.started}`, "transcript_started", started, { recording: r.slug }, "transcription started");
         if (t.status === "done" && when(t.finished)) sync.transcriptEvent(m, `${r.slug}:done:${t.finished}`, "transcript_done", when(t.finished)!, { recording: r.slug }, "transcript ready");
         if (t.status === "failed") sync.transcriptEvent(m, `${r.slug}:failed:${t.started ?? ""}`, "transcript_failed", when(t.updated) ?? new Date(), { recording: r.slug }, "transcription failed");
       }
-    } catch (e) { log.warn("recording transcription history failed", e); }
+    } catch (e) { log.warn("recording history events failed", e); }
   };
   const checkTranscripts = (): void => {
     recordTranscripts();

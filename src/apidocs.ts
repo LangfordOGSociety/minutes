@@ -37,11 +37,12 @@ const change = {
   type: "object",
   properties: {
     at: { type: "string", format: "date-time" },
-    kind: { type: "string", enum: ["added", "date_changed", "time_changed", "cancelled", "reinstated", "document_added", "document_changed", "document_removed", "transcript_started", "transcript_done", "transcript_failed"] },
+    kind: { type: "string", enum: ["added", "date_changed", "time_changed", "cancelled", "reinstated", "document_added", "document_changed", "document_removed", "recording_started", "recording_ended", "stitch_started", "stitch_ended", "encoding_started", "encoding_ended", "transcript_started", "transcript_done", "transcript_failed"] },
     meeting: { type: "object", properties: { id: { type: "string" }, title: { type: "string" } } },
     from: { type: ["string", "null"], format: "date-time" },
     to: { type: ["string", "null"], format: "date-time" },
     doc: { type: ["object", "null"], properties: { title: { type: "string" }, type: { type: ["string", "null"] }, url: { type: ["string", "null"] } } },
+    detail: { type: ["string", "null"], description: "A short note on a recording event (length, parts, sizes of the smaller copies)." },
   },
 };
 

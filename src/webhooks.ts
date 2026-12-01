@@ -1,7 +1,8 @@
 /**
  * Outbound webhooks an admin registers (issue #111). When a meeting is
- * scheduled, a recording starts or ends, a transcript is ready, speakers
- * have been separated, or smaller video copies are ready, minutes POSTs
+ * scheduled, a recording starts or ends, its parts are stitched into one
+ * video, smaller copies start and finish, a transcript starts or is ready, or
+ * speakers have been separated, minutes POSTs
  * JSON to each webhook that asked for that event.
  *
  * The body is public information: the meeting's title, time, page and embed
@@ -26,7 +27,9 @@ const log = logger("webhooks");
 
 export const WEBHOOK_EVENTS = [
   "meeting.scheduled", "recording.started", "recording.ended",
-  "transcription.ended", "diarization.ended", "encoding.ended",
+  "stitch.started", "stitch.ended",
+  "encoding.started", "encoding.ended",
+  "transcription.started", "transcription.ended", "diarization.ended",
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 

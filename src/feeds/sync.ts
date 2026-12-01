@@ -48,7 +48,8 @@ import type { DetectedMeeting, MeetingDocument } from "./types.js";
 const log = logger("feeds");
 
 export type ChangeKind = "added" | "date_changed" | "time_changed" | "link_changed" | "cancelled" | "reinstated" | "removed" | "returned" |
-  "details_changed" | "document_added" | "document_removed" | "document_changed" | "link_detected" | "link_removed" | "transcript_started" | "transcript_done" | "transcript_failed" | "approved" | "rejected" | "merged" | "split";
+  "details_changed" | "document_added" | "document_removed" | "document_changed" | "link_detected" | "link_removed" | "recording_started" | "recording_ended" | "stitch_started" | "stitch_ended" | "encoding_started" | "encoding_ended" |
+  "transcript_started" | "transcript_done" | "transcript_failed" | "approved" | "rejected" | "merged" | "split";
 
 /** Same documents, by URL, in the same order? */
 function sameDocs(a: MeetingDocument[] | undefined, b: MeetingDocument[] | undefined): boolean {
@@ -251,6 +252,9 @@ export class Sync implements Applier {
       .run(c.meetingId, c.feedId, c.runId, now.toISOString(), c.kind, c.before ? JSON.stringify(c.before) : null, c.after ? JSON.stringify(c.after) : null, c.effect);
     return Number(r.lastInsertRowid);
   }
+
+  /** Told when a recording event is newly put in a meeting's history (see observedEvent), once it is committed: webhooks. Must not throw (errors are logged). */
+  onObserved?: (e: { meeting: Meeting; kind: ChangeKind; at: Date; after: Rec | null }) => void;
 
   private setEffect(id: number, effect: string): void {
     this.db.prepare("UPDATE meeting_changes SET effect = ? WHERE id = ?").run(effect, id);
@@ -481,14 +485,22 @@ export class Sync implements Applier {
    * Once per `key` (the recording and the moment), however often the status
    * is looked at; returns whether it was new.
    */
-  transcriptEvent(m: Meeting, key: string, kind: ChangeKind, at: Date, after: Rec | null, effect: string): boolean {
+  transcriptEvent(m: Meeting, key: string, kind: ChangeKind, at: Date, after: Rec | null, effect: string): boolean { return this.observedEvent(m, key, kind, at, after, effect); }
+
+  /**
+   * A thing that happened to a meeting's recording, noticed from the files (recording and stitch times, the smaller copies, the transcript): put it
+   * in the history at the time it really happened, once per `key` (remembered across restarts), and tell listeners (webhooks).
+   */
+  observedEvent(m: Meeting, key: string, kind: ChangeKind, at: Date, after: Rec | null, effect: string): boolean {
     const k = `tevent:${key}`;
-    return tx(this.db, () => {
+    const added = tx(this.db, () => {
       if (this.db.prepare("SELECT 1 FROM ops_notified WHERE key = ?").get(k)) return false;
       this.logChange({ meetingId: m.id, feedId: m.feedId ?? null, runId: null, kind, before: null, after, effect }, at);
       this.db.prepare("INSERT INTO ops_notified (key, at) VALUES (?, ?)").run(k, new Date().toISOString());
       return true;
     });
+    if (added) { try { this.onObserved?.({ meeting: m, kind, at, after }); } catch (e) { log.warn(`observed-event listener failed for ${kind}`, e); } }
+    return added;
   }
 
   changes(f: { meetingId?: string; feedId?: string; kinds?: ChangeKind[]; limit?: number }): MeetingChange[] {

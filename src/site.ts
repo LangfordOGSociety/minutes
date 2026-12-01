@@ -64,11 +64,18 @@ export interface PublicMeeting {
 }
 
 export type PublicChangeKind = "added" | "date_changed" | "time_changed" | "cancelled" | "reinstated" |
-  "document_added" | "document_changed" | "document_removed" | "transcript_started" | "transcript_done" | "transcript_failed";
+  "document_added" | "document_changed" | "document_removed" | "recording_started" | "recording_ended" | "stitch_started" | "stitch_ended" |
+  "encoding_started" | "encoding_ended" | "transcript_started" | "transcript_done" | "transcript_failed";
 
 /** The kinds of change the public sees. Not link changes, review decisions, merges, feed removals. */
 export const PUBLIC_KINDS: ChangeKind[] = ["added", "date_changed", "time_changed", "cancelled", "reinstated",
-  "document_added", "document_changed", "document_removed", "transcript_started", "transcript_done", "transcript_failed"];
+  "document_added", "document_changed", "document_removed", "recording_started", "recording_ended", "stitch_started", "stitch_ended",
+  "encoding_started", "encoding_ended", "transcript_started", "transcript_done", "transcript_failed"];
+
+/** The kinds that are the meeting's own story, and the ones that are the pipeline's bookkeeping: a meeting's history shows both, but the site-wide
+ *  "recent updates" and /api/changes carry only the first. */
+export const PIPELINE_KINDS: ChangeKind[] = ["recording_started", "recording_ended", "stitch_started", "stitch_ended", "encoding_started", "encoding_ended", "transcript_started"];
+export const NEWS_KINDS: ChangeKind[] = PUBLIC_KINDS.filter((k) => !PIPELINE_KINDS.includes(k));
 
 export interface PublicChange {
   at: string;
@@ -77,6 +84,8 @@ export interface PublicChange {
   from: string | null;           // start before (date/time changes)
   to: string | null;             // start after (added, date/time changes)
   doc: { title: string; type: string | null; url: string | null } | null;
+  /** A short plain-words note for the recording's own events ("2 parts, 1 h 4 min", "720p, 480p, 360p"); null otherwise. */
+  detail: string | null;
 }
 
 const httpUrl = (u: string | undefined): string | null => (u && /^https?:\/\//i.test(u) ? u : null);
@@ -186,6 +195,7 @@ export function publicChange(c: MeetingChange, m: { slug: string; title: string 
   return {
     at: c.at, kind: c.kind as PublicChangeKind, meeting: { id: m.slug, title: m.title, source },
     from: s(c.before, "start"), to: s(c.after, "start"),
+    detail: PIPELINE_KINDS.includes(c.kind) && typeof c.after?.detail === "string" ? c.after.detail as string : null,
     doc: d && typeof d.title === "string" ? { title: d.title, type: typeof d.type === "string" ? d.type : null,
       url: c.kind === "document_removed" ? null : httpUrl(typeof d.url === "string" ? d.url : undefined) } : null,
   };
