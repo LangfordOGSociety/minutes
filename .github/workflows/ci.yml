@@ -53,8 +53,7 @@ jobs:
   # fails here (CI=true) instead of skipping.
   test:
     runs-on: ubuntu-latest
-    # The apt steps are sometimes slow (ffmpeg alone took 10 minutes once and
-    # the job was cancelled in Chromium's install), and the suite is a few
+    # Chromium's apt step is sometimes slow (the Ubuntu mirror), and the suite is a few
     # minutes: leave room.
     timeout-minutes: 30
     steps:
@@ -64,8 +63,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # A static build (libx264, aac, libass) fetched from GitHub: the Ubuntu mirror was sometimes
+      # so slow that apt took 10 minutes for ffmpeg (14 s on a good day).
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+        uses: FedericoCarboni/setup-ffmpeg@v3.1
+      - name: Check ffmpeg has what the tests use
+        run: ffmpeg -hide_banner -encoders | grep -E "libx264|aac" && ffmpeg -hide_banner -filters | grep -w subtitles
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Tests
