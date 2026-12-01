@@ -315,7 +315,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.click(".tline:nth-child(3) .tw");
     await page.fill(".tline .tw .spkedit", "Marie Watmoo");
     await page.press(".tline .tw .spkedit", "Enter");
-    await page.waitForFunction(() => /Marie Watmoo/.test(document.querySelector(".sstatus")?.textContent ?? ""));
+    await page.waitForSelector(".sstatus:text-matches('Marie Watmoo')");
     await page.click(".spkpane > summary");
     await page.waitForSelector(".spkpane .chip.warn");
     assert.match(await page.textContent(".spkpane") ?? "", /Similar names: Marie Watmo, Marie Watmoo/);
@@ -323,7 +323,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     // Fix it from the pane: the same name merges the voices, and the lines follow.
     await page.fill(".spkpane input[aria-label='Name for Speaker 2']", "Marie Watmo");
     await page.press(".spkpane input[aria-label='Name for Speaker 2']", "Enter");
-    await page.waitForFunction(() => /Speaker 2 is now Marie Watmo /.test(document.querySelector(".sstatus")?.textContent ?? ""));
+    await page.waitForSelector(".sstatus:text-matches('Speaker 2 is now Marie Watmo ')");
     assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Marie Watmo", "Marie Watmo"]);
     assert.equal(await page.locator(".spkpane .chip.warn").count(), 0);
     assert.match(await page.textContent(".spkpane .chips") ?? "", /Marie Watmo \(2 voices merged\) · 3 lines/);
@@ -364,7 +364,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.deepEqual(await page.locator("datalist option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value)), ["Mayor Smith"]);
     await page.press(".tline .tw .spkedit", "Escape");
     await page.click(".spkpane button:has-text('Use Mayor Smith')");
-    await page.waitForFunction(() => /Speaker 1 is now Mayor Smith/.test(document.querySelector(".sstatus")?.textContent ?? ""));
+    await page.waitForSelector(".sstatus:text-matches('Speaker 1 is now Mayor Smith')");
     assert.equal(await page.inputValue(".spkpane input[aria-label='Name for Speaker 1']"), "Mayor Smith");
     // Teach the voice under another name: its one long turn becomes a sample, waiting for the transcriber.
     await page.fill(".spkpane input[aria-label='Name for Speaker 1']", "Councillor Lee");
