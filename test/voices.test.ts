@@ -26,8 +26,8 @@ describe("matching", () => {
     assert.deepEqual(m.candidates.map((c) => c.name), ["Lee"]);                    // Park is too far to list; a person with no ready sample never is
     assert.equal(matchVoice(C, people).suggested, null);                           // matches nobody: no suggestion
     assert.deepEqual(matchVoice(C, people).candidates, []);                       // too far from everyone to be worth listing
-    assert.equal(matchVoice([1, 0.5, 0, 0], people).candidates[0].name, "Lee");    // a middling match is listed (as "might be"), not suggested
-    assert.equal(matchVoice([1, 0.5, 0, 0], people).suggested, null);
+    assert.equal(matchVoice([0.6, 0, 1, 0], people).candidates[0].name, "Lee");    // a middling match is listed (as "might be"), not suggested
+    assert.equal(matchVoice([0.6, 0, 1, 0], people).suggested, null);
     // Two people who sound alike: no suggestion without a clear lead.
     assert.equal(matchVoice([1, 1, 0, 0], [{ id: "a", name: "X", embeddings: [[1, 0.9, 0, 0]] }, { id: "b", name: "Y", embeddings: [[0.9, 1, 0, 0]] }]).suggested, null);
     assert.equal(matchVoice(A, []).suggested, null);
