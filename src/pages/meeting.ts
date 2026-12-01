@@ -14,7 +14,7 @@
  *
  * Same String.raw rules as the other pages. __TZ__ is replaced at startup.
  */
-import { BASE_CSS, BASE_JS, PLAYER_JS, PUBLIC_CSS, PUBLIC_JS } from "./common.js";
+import { BASE_CSS, BASE_JS, PLAYER_JS, PUBLIC_CSS, PUBLIC_JS, SPEAKER_JS } from "./common.js";
 
 export const MEETING_PAGE = String.raw`<!doctype html>
 <html lang="en">
@@ -62,6 +62,7 @@ ${PUBLIC_CSS}
 var TZ = __TZ__;
 ${BASE_JS}
 ${PLAYER_JS}
+${SPEAKER_JS}
 ${PUBLIC_JS}
 var SLUG = decodeURIComponent(location.pathname.split("/")[2] || "");
 var M = null, stopLive = null, untilNode = null, startedNode = null, timer = null;
@@ -152,7 +153,7 @@ function renderEmbedded(m, box) {
         yt.links.appendChild(el("a", { href: mediaUrl("/media/", r.slug, f[x[0]]), download: f[x[0]], text: x[1], "data-k": x[0] }));
       }
     });
-    if (f.transcript) loadTranscript(mediaUrl("/media/", r.slug, f.transcript), yt.v, yt.panel);
+    if (f.transcript) loadTranscript(mediaUrl("/media/", r.slug, f.transcript), yt.v, yt.panel, r.slug);
     else fill(yt.panel, el("div", { "class": "hint", text: r ? (transcriptNote({ video: true, transcript: r.transcript }) || "No transcript.") : "A transcript appears here once the meeting has been transcribed." }));
   }
   box.hidden = false;

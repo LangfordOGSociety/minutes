@@ -167,6 +167,8 @@ describe("teaching through the admin API", () => {
     assert.equal((await admin.post(`${url}/teach`, { label: "Speaker 1", name: "X", scope: "elsewhere" })).status, 400);
     assert.equal(ed.voices.available, true);
     assert.equal(ed.labels[0].voices, null);                                                       // nobody taught yet
+    assert.equal(ed.lines, undefined);
+    assert.deepEqual((await admin.get(`${url}?lines=1`)).json.lines, ["Speaker 1", "Speaker 2", "Speaker 1"]);   // the transcriber's label of each segment, to rename a voice from any line
 
     assert.equal((await admin.post(`${url}/teach`, { label: "Speaker 9", name: "X" })).status, 400);
     assert.equal((await admin.post(`${url}/teach`, { label: "Speaker 2", name: "Mayor Smith" })).status, 409);   // 3 s: nothing to learn from

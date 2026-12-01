@@ -385,17 +385,17 @@ captures).
   `GET|PUT /api/admin/recordings/:slug/speakers` (labels in first-appearance
   order with time spoken and a first line; PUT replaces the whole set,
   validated against the transcript's own labels, no < > & or control
-  characters, audited) and a Speakers button per recording on /admin.
+  characters, audited) and the editing UI (admins only, `SPEAKER_JS` in pages/common.ts, only on the meeting page and /admin's replay, never an embed): a speaker's name in the transcript is click-to-rename (autocomplete from the taught people and the names already used; Enter saves, Escape cancels; a name belongs to a VOICE so every line of it follows, public page included), and a "Speakers in this meeting" pane under the transcript lists each voice (name box, time spoken, a line to hear it by, suggestion, Teach) with the names in use and a warning for near-identical ones (typos). The old Speakers section of the admin recordings list is gone (that list re-rendered on a timer and closed it); `GET .../speakers?lines=1` gives the label of every segment so any line can rename its voice.
   The player says some names were added by hand. Searching an apostrophe
   name: O'Brien is two tokens (o, brien), so search "o'brien".
 - `src/voices.ts` taught voices (migration 21 `voice_people`, `voice_samples`; `docs/voiceprints.md`): an admin teaches a person per
-  municipality (`scope` = the feed's slug prefix) from a voice in the Speakers panel ("Teach this voice": its longest turns,
+  municipality (`scope` = the feed's slug prefix) from a voice in the speakers pane ("Teach this voice": its longest turns,
   `bestTurns`) or from a time range; `POST /api/admin/recordings/:slug/speakers/teach`, `/api/admin/voices[/people|/samples]`.
   The server only writes requests (`<out>/.voices/todo/<id>.json`); the transcriber's `voice_step` cuts the clip, runs the
   pipeline on it as one speaker and answers in `.voices/done|failed/<id>.json`; `Voices.ingest()` (every 10 s, cheap when
   nothing is pending) stores the embedding. MATCHING is in Node (`matchVoice`, cosine against each person's average) on demand when
-  the Speakers panel loads: suggestions only (name + score, `VOICE_MATCH_MIN` 0.6 / `_MARGIN`; measured on one real meeting: same person 0.93-0.96, different people <= 0.47), never applied by themselves.
-  Needs the transcript's `<slug>.embeddings.json` (`moveEmbeddings` moved the old ones out of the public transcript file at startup, once). The municipality (`scope`) of a recording is its meeting's feed's slug prefix (`voiceScopes` in serve.ts; a hand-scheduled recording may not start with it), else the folder's prefix; the Speakers panel has a picker (`?scope=`). Embeddings are voice biometrics:
+  the speakers pane loads: suggestions only (name + score, `VOICE_MATCH_MIN` 0.6 / `_MARGIN`; measured on one real meeting: same person 0.93-0.96, different people <= 0.47), never applied by themselves.
+  Needs the transcript's `<slug>.embeddings.json` (`moveEmbeddings` moved the old ones out of the public transcript file at startup, once). The municipality (`scope`) of a recording is its meeting's feed's slug prefix (`voiceScopes` in serve.ts; a hand-scheduled recording may not start with it), else the folder's prefix; the pane has a picker (`?scope=`). Embeddings are voice biometrics:
   never in an API response, public file or admin media (`adminMediaOk` refuses `.embeddings.json`); a test greps for it.
   Not built: names from the agenda (roster, delegations), automatic naming. Python test: `transcriber/test_voices.py`.
 - Transcribe again: `POST /api/admin/recordings/:slug/retranscribe`

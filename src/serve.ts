@@ -1602,7 +1602,10 @@ export function createApp(o: ServeOpts, entry: string): App {
             // Taught voices (voices.ts): the nearest roster names for each voice, as suggestions only. Never an embedding.
             const scope = voiceScope(id, url.searchParams.get("scope"));
             const sug = scope ? voices.suggest(scope, dir, id) : { available: false, reason: "no municipality for this recording", byLabel: {} as Record<string, never> };
-            return send(res, 200, { labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, voices: sug.byLabel[l.label] ?? null })), names: before,
+            // ?lines=1: the transcriber's label of every segment, in order, so the page can rename a voice from any line (the served
+            // transcript already has the names put in, so it can't tell a voice's own label).
+            const lines = url.searchParams.get("lines") ? ((transcript as { segments?: { label?: string; zoom_speaker?: string }[] }).segments ?? []).map((s) => String(s.label || s.zoom_speaker || "")) : undefined;
+            return send(res, 200, { lines, labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, voices: sug.byLabel[l.label] ?? null })), names: before,
               scope, scopes: voiceScopes(id).all, voices: { available: sug.available, reason: sug.reason ?? null }, people: scope ? voices.list(scope).map((p) => ({ name: p.name, ready: p.ready })) : [] });
           }
           if (method === "PUT") {
