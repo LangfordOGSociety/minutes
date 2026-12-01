@@ -73,7 +73,7 @@
  *   POST   /api/admin/feeds/preview  {parser, config, feedId?}: fetch + parse (+ diff), nothing saved
  *   GET    /api/admin/feeds/:id/changes  what its runs changed
  *   GET    /api/admin/meetings?view=review|upcoming|recent
- *   POST   /api/admin/meetings/:id/approve | reject   the review queue
+ *   POST   /api/admin/meetings/:id/approve | reject | unreject   the review queue (unreject: back to waiting)
  *   POST   /api/admin/meetings/:id/merge {into} | split   dedup by hand
  *   GET|PATCH|DELETE /api/admin/meetings/:id   (id or slug) edit details {title, body, agendaUrl, pageUrl, streamUrl, startLocal}; delete
  *   POST   /api/admin/meetings/:id/hide | show        pull a meeting (and its files) from the public site
@@ -1675,7 +1675,7 @@ export function createApp(o: ServeOpts, entry: string): App {
             return send(res, 200, { ...adminMeeting(cur), edited: cur.edited ?? [] });
           }
           if (parts.length === 5 && sub === "changes" && read) return send(res, 200, sync.changes({ meetingId: m.id }));
-          if (parts.length === 5 && method === "POST" && ["approve", "reject", "merge", "split", "hide", "show"].includes(sub)) {
+          if (parts.length === 5 && method === "POST" && ["approve", "reject", "unreject", "merge", "split", "hide", "show"].includes(sub)) {
             const body = await jsonBody();
             if (!body) return;
             let r: { meeting: Meeting; effect: string };
@@ -1688,7 +1688,8 @@ export function createApp(o: ServeOpts, entry: string): App {
                 audit.record(actor, `meeting.${sub}`, { type: "meeting", id: m.id, label: m.slug }, { visibility: was }, { visibility: m.visibility });
                 return send(res, 200, { meeting: adminMeeting(m), effect: sub === "hide" ? "hidden from the public site" : "shown on the public site" });
               }
-              if (sub === "approve" || sub === "reject") r = sync.review(m.id, sub === "approve" ? "approved" : "rejected");
+              if (sub === "unreject" && m.review !== "rejected") return send(res, 409, { error: "this meeting wasn't rejected" });
+              if (sub === "approve" || sub === "reject" || sub === "unreject") r = sync.review(m.id, sub === "approve" ? "approved" : sub === "reject" ? "rejected" : "pending");
               else if (sub === "merge") r = sync.merge(m.id, String(body.into ?? ""));
               else r = sync.split(m.id, m.feedId ? feeds.get(m.feedId) : undefined);
             } catch (e) {
