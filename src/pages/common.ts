@@ -101,6 +101,30 @@ a { color: var(--accent); }
 .tline { display: grid; grid-template-columns: 4.2em minmax(0, 9em) 1fr; gap: 10px; width: 100%; text-align: left;
   border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 7px 10px; background: transparent; font-size: 14px; }
 .tline:last-child { border-bottom: 0; }
+.tline { cursor: pointer; }
+.tline button.tt { border: 0; background: transparent; padding: 0; margin: 0; font: inherit; text-align: left; cursor: pointer; }
+.tline .tw.editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
+.tline .tw.editing { overflow: visible; text-decoration: none; position: relative; z-index: 3; }
+.tline .tw .spkedit { width: 16em; max-width: 60vw; padding: 3px 6px; font: inherit; font-weight: 400; box-shadow: 0 2px 10px #0003; }
+.sstatus { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+.sstatus:empty { display: none; }
+.sstatus.ok { color: var(--ok, #1a7f37); }
+.sstatus.err { color: var(--bad, #b3261e); }
+.spkhost { margin-top: 10px; }
+.spkpane { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+.spkpane > summary { cursor: pointer; font-weight: 650; padding: 4px 0; }
+.spkbody { display: grid; gap: 10px; padding: 6px 0 10px; }
+.spkrows { display: grid; }
+.spkrow { display: grid; grid-template-columns: minmax(12em, 20em) 1fr; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); align-items: start; }
+@media (max-width: 700px) { .spkrow { grid-template-columns: 1fr; } }
+.spkrow input { width: 100%; }
+.spkrow .actions { margin-top: 4px; }
+.spkperson { padding: 6px 0; border-top: 1px solid var(--line); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+.chip.warn { border-color: var(--bad, #b3261e); }
+.spkrow .msg:empty { display: none; }
+.spksum { display: grid; gap: 8px; }
 .tline:hover { background: var(--bg); }
 .tline.now { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .tline .tt { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -232,12 +256,17 @@ function renderFooter() {
   document.body.appendChild(el("footer", { id: "sitefoot" },
     el("div", { "class": "foot" }, el("p", { text: "Public meetings of the municipalities listed here, recorded and transcribed automatically. Transcripts can contain mistakes: check the video before quoting." }), nav)));
 }
+// Who may edit speakers in place (set by renderMe once it knows who is signed in; the transcript waits for it, see speakerEditor).
+var EDIT = { ok: false, hooks: [] };
+function whenEditing(fn) { if (EDIT.ok) fn(); else EDIT.hooks.push(fn); }
+function allowEditing() { if (EDIT.ok) return; EDIT.ok = true; EDIT.hooks.splice(0).forEach(function (h) { h(); }); }
 function renderMe(box, admin) {
   siteNav(box);
   if (!admin) renderFooter();
   api("GET", "/api/me").then(function (d) {
     var u = d.user;
     var isAdmin = !!u && u.caps.indexOf("admin.view") >= 0;
+    if (u && u.caps.indexOf("admin.manage") >= 0) allowEditing();   // the speaker editing in the transcript: admins only
     if (isAdmin) siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]);
     if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname), text: "Sign in" })); return; }
     var menu = el("div", { "class": "usermenu", role: "menu" }, el("div", { "class": "who", text: u.email }));
@@ -410,12 +439,12 @@ function play(r, base, box, extraLinks, o) {
     v, qsel, showChapters ? chapters : null, o.transcript === false ? null : tpanel);
   box.hidden = false;
   if (o.transcript === false) return v;
-  if (f.transcript) loadTranscript(mediaUrl(base, r.slug, f.transcript), v, tpanel);
+  if (f.transcript) loadTranscript(mediaUrl(base, r.slug, f.transcript), v, tpanel, r.slug);
   else tpanel.appendChild(el("div", { "class": "hint", text: transcriptNote(r) || "No transcript." }));
   return v;
 }
 
-function loadTranscript(url, v, box) {
+function loadTranscript(url, v, box, slug) {
   fill(box, el("div", { "class": "hint", text: "Loading transcript..." }));
   api("GET", url).then(function (t) {
     var segs = (t && t.segments) || [];
@@ -430,15 +459,20 @@ function loadTranscript(url, v, box) {
       var w = who(sg);
       var same = prevWho !== null && w === prevWho && w !== "";
       prevWho = w;
-      var row = el("button", { "class": "tline" + (same ? " same" : ""), type: "button", on: { click: function () { v.currentTime = sg.start; v.play(); } } },
-        el("span", { "class": "tt", text: hms(sg.start) }),
+      var row = el("div", { "class": "tline" + (same ? " same" : ""), on: { click: function (ev) {
+        if (ev.target.closest && ev.target.closest(".tw.editable, .tw.editing")) return;   // renaming a voice doesn't seek
+        v.currentTime = sg.start; v.play();
+      } } },
+        el("button", { "class": "tt", type: "button", text: hms(sg.start), "aria-label": "Play from " + hms(sg.start) }),
         w ? el("span", { "class": "tw", text: w, style: "--h: " + hue(w) }) : null,
         el("span", { "class": "tx", text: (sg.text || "").trim() }));
+      row.querySelector(".tt").addEventListener("click", function (ev) { ev.stopPropagation(); v.currentTime = sg.start; v.play(); });
       row._seg = sg; list.appendChild(row); return row;
     });
     // Search: every match is highlighted in place, a count says how many, and Previous / Next (or Enter / Shift+Enter) step through
     // them. The transcript stays whole (rows are never hidden) so a match can be read in its context.
     var count = el("span", { "class": "scount", "aria-live": "polite" });
+    var sstatus = el("div", { "class": "sstatus", "aria-live": "polite" }), editHost = el("div", { "class": "spkhost" });
     var prevB = el("button", { type: "button", "class": "snav", text: "Previous", "aria-label": "Previous match", disabled: "disabled" });
     var nextB = el("button", { type: "button", "class": "snav", text: "Next", "aria-label": "Next match", disabled: "disabled" });
     var marks = [], at = -1, marked = [];
@@ -498,14 +532,17 @@ function loadTranscript(url, v, box) {
       }
     });
     fill(box,
-      el("div", { "class": "thead" }, el("h4", { text: "Transcript" }), search, el("div", { "class": "snavbar" }, count, prevB, nextB)),
+      el("div", { "class": "thead" }, el("h4", { text: "Transcript" }), search, el("div", { "class": "snavbar" }, count, prevB, nextB), sstatus),
       segs.length ? list : el("div", { "class": "hint", text: "No speech was found." }),
       el("div", { "class": "hint", text: "Made automatically: words and speaker labels can be wrong, so check the video before quoting. Times in " + TZNAME + "." +
         (t.names_applied ? " Some speaker names were added by hand." : "") }),
+      editHost,
       el("details", { "class": "techdetails" }, el("summary", { "class": "hint", text: "How it was made" }),
         el("div", { "class": "hint", text: "Whisper " + (t.model || "") + " transcript. " +
           (t.diarization ? t.diarization.speakers_found + " voices found (pyannote); a voice shows a Zoom name only when one participant matched one voice."
                          : "Names are Zoom's active-speaker label, not voice ID.") })));
+    // Admins only (the page checks who is signed in): rename a voice from its name in the transcript, and review every voice.
+    if (slug && segs.length && typeof speakerEditor === "function") whenEditing(function () { speakerEditor(slug, v, list, rows, who, hue, editHost, sstatus); });
   }, function (e) { fill(box, el("div", { "class": "hint", text: "Couldn't load the transcript: " + e.message })); });
 }
 
@@ -531,6 +568,243 @@ function followLive(url, box, note) {
   tick();
   var timer = setInterval(tick, 5000);
   return function () { clearInterval(timer); };
+}
+`;
+
+/**
+ * Renaming speakers in place and the pane that reviews them: only the meeting page and the admin page include this (never an
+ * embed or another public page: a test keeps /api/admin out of those). It does nothing unless renderMe found the signed-in
+ * person may manage (BASE_JS `allowEditing`).
+ */
+export const SPEAKER_JS = String.raw`
+// --- Speakers: renaming voices in place, and the pane that lists them all (admins only) ---
+// The transcript's speaker column is editable for someone who may manage (admin.manage); everyone else gets the plain transcript
+// and none of this is built. Names belong to a VOICE (the transcriber's "Speaker 4"), so a rename applies to every line of that voice
+// and is saved with PUT .../speakers, which also shows it on the public page. The pane lists the voices so a typo can be reviewed.
+function editKey(n) { return String(n).toLowerCase().replace(/[^a-z0-9]/g, ""); }
+function editDist(a, b) {
+  var prev = [], i, j;
+  for (j = 0; j <= b.length; j++) prev[j] = j;
+  for (i = 1; i <= a.length; i++) {
+    var cur = [i];
+    for (j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function speakerEditor(slug, v, list, rows, who, hue, host, status) {
+  var base = "/api/admin/recordings/" + encodeURIComponent(slug) + "/speakers";
+  var D = null, dl = el("datalist", { id: "spk-names-" + slug });
+  var pane = el("details", { "class": "spkpane", id: "speakers" }), body = el("div", { "class": "spkbody" });
+  var summaryFn = function () {};   // updates the pane in place (a full redraw would swallow a click on Teach right after typing a name)
+  var say = function (text, cls) { status.className = "sstatus" + (cls ? " " + cls : ""); status.textContent = text; };
+  function nameOf(orig) { return (D.names && D.names[orig]) || orig; }
+  function info(orig) { return D.labels.filter(function (l) { return l.label === orig; })[0]; }
+
+  function refreshRows() {
+    var prev = null;
+    rows.forEach(function (row) {
+      if (row._orig) {
+        var name = nameOf(row._orig), tw = row.querySelector(".tw");
+        row._seg.label = name;
+        if (tw && !tw.classList.contains("editing")) { tw.textContent = name; tw.style.setProperty("--h", hue(name)); }
+      }
+      var w = who(row._seg);
+      row.classList.toggle("same", prev !== null && w === prev && w !== "");
+      prev = w;
+    });
+  }
+  function options(orig) {
+    fill(dl);
+    var seen = {};
+    function add(n) { if (n && !seen[n]) { seen[n] = 1; dl.appendChild(el("option", { value: n })); } }
+    var l = info(orig);
+    if (l && l.voices) l.voices.candidates.forEach(function (c) { add(c.name); });
+    D.people.forEach(function (p) { add(p.name); });
+    Object.keys(D.names).forEach(function (k) { add(D.names[k]); });
+  }
+  function save(orig, val) {
+    var names = {};
+    Object.keys(D.names).forEach(function (k) { names[k] = D.names[k]; });
+    if (val) names[orig] = val; else delete names[orig];
+    say("Saving...");
+    return api("PUT", base, { names: names }).then(function (r) {
+      D.names = r.names;
+      var n = D.lines.filter(function (x) { return x === orig; }).length;
+      say((val ? orig + " is now " + val : "Removed the name of " + orig) + " (" + n + (n === 1 ? " line" : " lines") + "). Shown on the public page too.", "ok");
+      refreshRows(); summaryFn();
+    }, function (e) { say(e.message, "err"); refreshRows(); summaryFn(); });
+  }
+
+  // The speaker column: click a name to rename its voice.
+  function startEdit(row) {
+    var tw = row.querySelector(".tw");
+    if (!tw || tw.classList.contains("editing")) return;
+    var orig = row._orig;
+    options(orig);
+    var input = el("input", { type: "text", "class": "spkedit", maxlength: "60", value: D.names[orig] || "", placeholder: orig, list: dl.id, "aria-label": "Name for " + orig });
+    tw.classList.add("editing");
+    fill(tw, input);
+    input.focus(); input.select();
+    var done = false;
+    function finish(commit) {
+      if (done) return;
+      done = true;
+      tw.classList.remove("editing");
+      var val = input.value.replace(/\s+/g, " ").trim();
+      tw.textContent = nameOf(orig);
+      if (commit && val !== (D.names[orig] || "")) save(orig, val);
+    }
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener("blur", function () { finish(true); });
+  }
+  function makeEditable() {
+    rows.forEach(function (row, i) {
+      row._orig = D.lines[i] || "";
+      var tw = row.querySelector(".tw");
+      if (!row._orig || !tw || tw._editable) return;
+      tw._editable = true;
+      tw.classList.add("editable");
+      tw.setAttribute("tabindex", "0"); tw.setAttribute("role", "button"); tw.setAttribute("title", "Rename this voice (every line it speaks)");
+      tw.addEventListener("click", function (ev) { ev.stopPropagation(); startEdit(row); });
+      tw.addEventListener("keydown", function (ev) { if (ev.target === tw && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); startEdit(row); } });   // not the input's own keys
+    });
+  }
+
+  // The pane: every voice of the meeting, with its name, how much it speaks, a first line to hear it by, and what to review.
+  function similar(names) {
+    var out = {};
+    for (var i = 0; i < names.length; i++) for (var j = i + 1; j < names.length; j++) {
+      var a = names[i], b = names[j], ka = editKey(a), kb = editKey(b);
+      if (a === b || ka.length < 4 || kb.length < 4) continue;
+      if (ka === kb || editDist(ka, kb) <= (Math.min(ka.length, kb.length) >= 8 ? 2 : 1)) { (out[a] = out[a] || []).push(b); (out[b] = out[b] || []).push(a); }
+    }
+    return out;
+  }
+  function renderPane() {
+    var sumBox = el("div", { "class": "spksum" }), warnEls = {}, inputsBy = {};
+    function renderSummary() {
+      var used = {}, unnamed = 0;
+      D.labels.forEach(function (l) {
+        var n = nameOf(l.label);
+        if (!D.names[l.label]) unnamed++;
+        var u = used[n] = used[n] || { voices: 0, lines: 0 };
+        u.voices++; u.lines += l.segments;
+      });
+      var given = [];
+      Object.keys(D.names).forEach(function (k) { if (given.indexOf(D.names[k]) < 0) given.push(D.names[k]); });
+      var like = similar(given);
+      var chips = el("div", { "class": "chips" });
+      given.slice().sort().forEach(function (n) {
+        var u = used[n] || { voices: 0, lines: 0 };
+        chips.appendChild(el("span", { "class": "chip" + (like[n] ? " warn" : ""), title: like[n] ? "Looks like " + like[n].join(", ") + ": a typo, or two people?" : null,
+          text: n + (u.voices > 1 ? " (" + u.voices + " voices merged)" : "") + " · " + u.lines + (u.lines === 1 ? " line" : " lines") }));
+      });
+      fill(sumBox, el("div", { "class": "hint", text: "Naming a voice names every line it speaks, here and on the public page. You can also click a speaker's name in the transcript. " +
+        (unnamed ? unnamed + (unnamed === 1 ? " voice is" : " voices are") + " still unnamed." : "Every voice has a name.") }),
+        Object.keys(like).length ? el("div", { "class": "msg err", text: "Similar names: " + Object.keys(like).sort().join(", ") + ". Check for typos, or give both voices exactly the same name to merge them." }) : null,
+        chips.childNodes.length ? el("div", null, el("div", { "class": "hint", text: "Names in this meeting" }), chips) : null);
+      Object.keys(warnEls).forEach(function (orig) {
+        var n = nameOf(orig);
+        warnEls[orig].textContent = like[n] ? "Looks like " + like[n].join(", ") + ". Same person? Type exactly the same name." : "";
+      });
+      Object.keys(inputsBy).forEach(function (orig) { if (document.activeElement !== inputsBy[orig]) inputsBy[orig].value = D.names[orig] || ""; });
+    }
+    summaryFn = renderSummary;
+    var table = el("div", { "class": "spkrows" });
+    D.labels.slice().sort(function (a, b) { return b.seconds - a.seconds; }).forEach(function (l) {
+      var inp = el("input", { type: "text", maxlength: "60", value: D.names[l.label] || "", placeholder: l.label, list: dl.id, "aria-label": "Name for " + l.label });
+      var note = el("div", { "class": "msg" });
+      inp.addEventListener("focus", function () { options(l.label); });
+      inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } });
+      inp.addEventListener("change", function () {
+        var val = inp.value.replace(/\s+/g, " ").trim();
+        if (val !== (D.names[l.label] || "")) save(l.label, val);
+      });
+      var sug = null;
+      if (l.voices && l.voices.candidates.length) {
+        var c0 = l.voices.candidates[0];
+        sug = el("div", { "class": "sub" }, (l.voices.suggested ? "Sounds like " : "Might be ") + c0.name + " (" + Math.round(c0.score * 100) + "%) ",
+          el("button", { type: "button", text: "Use " + c0.name, on: { click: function () { inp.value = c0.name; save(l.label, c0.name); } } }));
+      }
+      var teach = el("button", { type: "button", text: "Teach this voice", title: "Remember how this voice sounds, as the name in the box, so later meetings suggest it", on: { click: function () {
+        var name = inp.value.trim();
+        if (!name) { note.className = "msg err"; note.textContent = "Type who this is first."; return; }
+        if (!confirm("Learn this voice as " + name + "? It uses this voice's longest turns in this meeting. If it is really two people, remove the samples afterwards.")) return;
+        note.className = "msg"; note.textContent = "Saving...";
+        api("POST", base + "/teach", { label: l.label, name: name, scope: D.scope }).then(function (x) {
+          note.className = "msg ok"; note.textContent = "Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next (a few minutes, longer while a transcript is being made).";
+          loadRoster();
+        }, function (e) { note.className = "msg err"; note.textContent = e.message; });
+      } } });
+      var play = el("button", { type: "button", "class": "spkplay", text: "Hear it", "aria-label": "Play " + l.label + " from " + hms(l.first.t), on: { click: function () { v.currentTime = l.first.t; v.play(); } } });
+      var warn = el("div", { "class": "msg err" });
+      warnEls[l.label] = warn; inputsBy[l.label] = inp;
+      table.appendChild(el("div", { "class": "spkrow" },
+        el("div", null, inp, warn, sug, el("div", { "class": "actions" }, teach), note),
+        el("div", { "class": "spkmeta" }, el("div", { "class": "title", text: l.label + " · " + hms(l.seconds) + " · " + l.segments + (l.segments === 1 ? " line" : " lines") }),
+          el("div", { "class": "hint", text: "\u201c" + l.first.text + "\u201d" }), play)));
+    });
+    // Municipality, the taught people, and a clip by its times.
+    var scopeSel = null;
+    if (D.scopes && D.scopes.length > 1) {
+      scopeSel = el("select", { "aria-label": "Municipality whose voices to use" });
+      D.scopes.forEach(function (sc) { scopeSel.appendChild(el("option", { value: sc, text: sc, selected: sc === D.scope ? "selected" : null })); });
+      scopeSel.addEventListener("change", function () { load(scopeSel.value); });
+    }
+    var roster = el("div", { "class": "spkroster" });
+    var tName = el("input", { type: "text", maxlength: "60", placeholder: "Who speaks?", list: dl.id, "aria-label": "Person to teach" });
+    var tStart = el("input", { type: "text", size: "8", placeholder: "12:30", "aria-label": "Clip starts at" });
+    var tEnd = el("input", { type: "text", size: "8", placeholder: "13:10", "aria-label": "Clip ends at" });
+    var tMsg = el("div", { "class": "msg" });
+    function loadRoster() {
+      if (!D.scope) return;
+      api("GET", "/api/admin/voices?scope=" + encodeURIComponent(D.scope)).then(function (r) {
+        var cards = r.people.map(function (p) {
+          var card = el("div", { "class": "spkperson" }, el("div", { "class": "title", text: p.name + " · " + p.ready + " of " + p.samples.length + " samples ready" }));
+          p.samples.forEach(function (sm) {
+            var tag = sm.status === "ready" ? (sm.similarity !== null ? "fits " + Math.round(sm.similarity * 100) + "%" : "ready") : sm.status === "failed" ? "failed: " + sm.error : "waiting for the transcriber";
+            card.appendChild(el("div", { "class": "sub" }, hms(sm.start) + " to " + hms(sm.end) + " of " + sm.slug + " · " + tag + " ",
+              el("button", { type: "button", text: "Remove", on: { click: function () { api("DELETE", "/api/admin/voices/samples/" + sm.id).then(loadRoster, function (e) { alert(e.message); }); } } })));
+          });
+          card.appendChild(el("button", { type: "button", "class": "danger", text: "Forget " + p.name, on: { click: function () {
+            if (confirm("Forget " + p.name + " and all of their voice samples?")) api("DELETE", "/api/admin/voices/people/" + p.id).then(loadRoster, function (e) { alert(e.message); });
+          } } }));
+          return card;
+        });
+        fill.apply(null, [roster].concat(cards.length ? cards : [el("div", { "class": "hint", text: "Nobody is taught for " + D.scope + " yet." })]));
+      }, function (e) { fill(roster, el("div", { "class": "msg err", text: e.message })); });
+    }
+    var tBtn = el("button", { type: "button", text: "Teach this stretch", on: { click: function () {
+      tMsg.className = "msg"; tMsg.textContent = "Saving...";
+      api("POST", "/api/admin/voices/samples", { scope: D.scope, name: tName.value, slug: slug, start: tStart.value, end: tEnd.value }).then(function () {
+        tMsg.className = "msg ok"; tMsg.textContent = "Saved. The transcriber learns it next.";
+        loadRoster();
+      }, function (e) { tMsg.className = "msg err"; tMsg.textContent = e.message; });
+    } } });
+    var taught = D.scope ? el("details", { "class": "spktaught" }, el("summary", { text: "Taught voices for " + D.scope }),
+      el("div", { "class": "hint", text: "Pick 5 to 90 seconds where only one person speaks, from the video's time. Several clips from different meetings work best; a clip that fits the others poorly is a bad one to remove." }),
+      el("div", { "class": "actions" }, tName, tStart, el("span", { text: "to" }), tEnd, tBtn), tMsg, roster) : null;
+    if (D.scope) loadRoster();
+    renderSummary();
+    fill.apply(null, [body, sumBox].concat([scopeSel ? el("div", { "class": "hint" }, "Voices of ", scopeSel) : null,
+      D.voices && D.voices.reason ? el("div", { "class": "hint", text: D.voices.reason }) : null, table, taught]));
+    pane.querySelector("summary").textContent = "Speakers in this meeting (" + D.labels.length + ")";
+  }
+
+  function load(scope) {
+    return api("GET", base + "?lines=1" + (scope ? "&scope=" + encodeURIComponent(scope) : "")).then(function (d) {
+      D = d;
+      makeEditable(); refreshRows(); renderPane();
+    }, function (e) { say("Can't load the speakers: " + e.message, "err"); });
+  }
+  fill(pane, el("summary", { text: "Speakers in this meeting" }), body);
+  fill(host, dl, pane);
+  load(null);
 }
 `;
 

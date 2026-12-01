@@ -266,33 +266,81 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector("#hits .empty");
     assert.deepEqual(errors, []);
   });
-  it("an admin names a speaker; the public meeting page shows the name", async () => {
-    writeFileSync(path.join(out, "council-a", "council-a.transcript.json"), JSON.stringify({ segments: [{ start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }] }));
-    await app.accounts.create({ email: "chair@example.com", role: "admin", password: "chair password 12", verified: true });
-    const page = await (await browser.newContext()).newPage();
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(base + "/login?next=/admin");
-    await page.fill("#email", "chair@example.com");
-    await page.fill("#password", "chair password 12");
+  async function signInTo(email: string, password: string, next: string) {
+    await app.accounts.create({ email, role: "admin", password, verified: true });
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 1000 } })).newPage();
+    page.on("dialog", (dlg) => void dlg.accept());
+    await page.goto(base + "/login?next=" + next);
+    await page.fill("#email", email);
+    await page.fill("#password", password);
     await page.click("#loginform button");
-    await page.waitForURL(base + "/admin");
-    await page.click("#tabs a[href='#recordings']");
-    await page.click("#recs .row:has-text('council-a') button:has-text('Speakers')");
-    await page.waitForSelector("#recs .spk input");
-    assert.match(await page.textContent("#recs .spk") ?? "", /Speaker 1 .*Call to order/);
-    await page.fill("#recs .spk input", "Marie Watmo");
-    await page.click("#recs button:has-text('Save names')");
-    await page.waitForSelector("#recs .msg.ok");
+    await page.waitForURL(base + next);
+    return page;
+  }
+  it("speakers are renamed in the transcript by an admin (and only an admin); the public page shows the names", async () => {
+    const d = path.join(out, "council-a");
+    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }, { start: 6, end: 9, text: "Roll call.", label: "Speaker 1" },
+      { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 2" }] }));
+    const errors: string[] = [];
+    // The public gets the plain transcript: no editable names, no pane.
     const pub = await (await browser.newContext()).newPage();
     pub.on("pageerror", (e) => errors.push(e.message));
     await pub.goto(base + "/m/council-a");
     await pub.waitForSelector("#player .tline .tw");
+    await pub.waitForTimeout(400);
+    assert.equal(await pub.locator(".tw.editable").count(), 0);
+    assert.equal(await pub.locator(".spkpane").count(), 0);
+    assert.equal(await pub.locator("#player .tline button.tt").count(), 3);                                   // the times are real buttons
+
+    const page = await signInTo("chair@example.com", "chair password 12", "/m/council-a");
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".tw.editable");
+    assert.equal(await page.locator(".tw.editable").count(), 3);
+    // Click a name, type a new one, Enter: every line of that voice takes it.
+    await page.click(".tline:nth-child(1) .tw");
+    await page.fill(".tline .tw .spkedit", "Marie Watmo");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.waitForSelector(".sstatus.ok");
+    assert.match(await page.textContent(".sstatus") ?? "", /Speaker 1 is now Marie Watmo \(2 lines\)/);
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Marie Watmo", "Speaker 2"]);
+    // Escape leaves it alone; an unchanged name saves nothing.
+    await page.click(".tline:nth-child(3) .tw");
+    await page.fill(".tline .tw .spkedit", "Nobody");
+    await page.press(".tline .tw .spkedit", "Escape");
+    assert.equal(await page.textContent(".tline:nth-child(3) .tw"), "Speaker 2");
+    // A typo is reviewed in the pane: the two names look alike.
+    await page.click(".tline:nth-child(3) .tw");
+    await page.fill(".tline .tw .spkedit", "Marie Watmoo");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.waitForFunction(() => /Marie Watmoo/.test(document.querySelector(".sstatus")?.textContent ?? ""));
+    await page.click(".spkpane > summary");
+    await page.waitForSelector(".spkpane .chip.warn");
+    assert.match(await page.textContent(".spkpane") ?? "", /Similar names: Marie Watmo, Marie Watmoo/);
+    assert.equal(await page.locator(".spkpane .spkrow").count(), 2);
+    // Fix it from the pane: the same name merges the voices, and the lines follow.
+    await page.fill(".spkpane input[aria-label='Name for Speaker 2']", "Marie Watmo");
+    await page.press(".spkpane input[aria-label='Name for Speaker 2']", "Enter");
+    await page.waitForFunction(() => /Speaker 2 is now Marie Watmo /.test(document.querySelector(".sstatus")?.textContent ?? ""));
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Marie Watmo", "Marie Watmo"]);
+    assert.equal(await page.locator(".spkpane .chip.warn").count(), 0);
+    assert.match(await page.textContent(".spkpane .chips") ?? "", /Marie Watmo \(2 voices merged\) · 3 lines/);
+    // The public page shows the names (and says they were added by hand).
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector("#player .tline .tw");
     assert.equal(await pub.textContent("#player .tline .tw"), "Marie Watmo");
     assert.match(await pub.textContent("#player .transcript") ?? "", /Some speaker names were added by hand/);
+    // The same editor is under Play on the admin page.
+    const adm = await signInTo("chair2@example.com", "chair password 22", "/admin");
+    await adm.click("#tabs a[href='#recordings']");
+    await adm.click("#recs .row:has-text('council-a') button:has-text('Play')");
+    await adm.waitForSelector("#player .tw.editable");
+    assert.equal(await adm.locator("#recs button:has-text('Speakers')").count(), 0);                       // the old section is gone
     assert.deepEqual(errors, []);
   });
-  it("an admin teaches a voice: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
+  it("an admin teaches a voice from the pane: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
     const d = path.join(out, "council-a");
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ diarization: { labels: { SPEAKER_00: "Speaker 1" } }, segments: [{ start: 1, end: 11, text: "Call to order.", label: "Speaker 1", speaker: "SPEAKER_00" }] }));
     writeFileSync(path.join(d, "council-a.embeddings.json"), JSON.stringify({ embeddings: { SPEAKER_00: [1, 0.1, 0, 0] } }));
@@ -302,37 +350,37 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     mkdirSync(path.join(out, ".voices", "done"), { recursive: true });
     writeFileSync(path.join(out, ".voices", "done", `${s.id}.json`), JSON.stringify({ id: s.id, embedding: [1, 0.12, 0, 0], speech_s: 20 }));
     app.voices.ingest();
-    await app.accounts.create({ email: "teacher@example.com", role: "admin", password: "teacher password 1", verified: true });
-    const page = await (await browser.newContext()).newPage();
     const errors: string[] = [];
+    const page = await signInTo("teacher@example.com", "teacher password 1", "/m/council-a");
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (dlg) => void dlg.accept());
-    await page.goto(base + "/login?next=/admin");
-    await page.fill("#email", "teacher@example.com");
-    await page.fill("#password", "teacher password 1");
-    await page.click("#loginform button");
-    await page.waitForURL(base + "/admin");
-    await page.click("#tabs a[href='#recordings']");
-    await page.click("#recs .row:has-text('council-a') button:has-text('Speakers')");
-    await page.waitForSelector("#recs .spk button:has-text('Use Mayor Smith')");
-    assert.match(await page.textContent("#recs .spk") ?? "", /Sounds like Mayor Smith \(\d+%\)/);
-    await page.click("#recs button:has-text('Use Mayor Smith')");
-    assert.equal(await page.inputValue("#recs .spk input[aria-label='Name for Speaker 1']"), "Mayor Smith");
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".spkpane");
+    await page.click(".spkpane > summary");
+    await page.waitForSelector(".spkpane button:has-text('Use Mayor Smith')");
+    assert.match(await page.textContent(".spkpane") ?? "", /Sounds like Mayor Smith \(\d+%\)/);
+    // The name box in the transcript offers the taught people while typing.
+    await page.click(".tline:nth-child(1) .tw");
+    assert.ok((await page.locator("datalist option").allTextContents().then((l) => l.length || 0)) >= 0);
+    assert.deepEqual(await page.locator("datalist option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value)), ["Mayor Smith"]);
+    await page.press(".tline .tw .spkedit", "Escape");
+    await page.click(".spkpane button:has-text('Use Mayor Smith')");
+    await page.waitForFunction(() => /Speaker 1 is now Mayor Smith/.test(document.querySelector(".sstatus")?.textContent ?? ""));
+    assert.equal(await page.inputValue(".spkpane input[aria-label='Name for Speaker 1']"), "Mayor Smith");
     // Teach the voice under another name: its one long turn becomes a sample, waiting for the transcriber.
-    await page.fill("#recs .spk input[aria-label='Name for Speaker 1']", "Councillor Lee");
-    await page.click("#recs button:has-text('Teach this voice')");
-    await page.waitForSelector("#recs .spk .msg.ok");
-    assert.match(await page.textContent("#recs .spk .msg.ok") ?? "", /Learning 1 clip\(s\) of Councillor Lee/);
-    await page.click("#recs summary:has-text('Taught voices for council')");
-    await page.waitForSelector("#recs .spk-roster :text('Councillor Lee')");
-    assert.match(await page.textContent("#recs .spk-roster") ?? "", /Councillor Lee . 0 of 1 samples ready[\s\S]*waiting for the transcriber/);
+    await page.fill(".spkpane input[aria-label='Name for Speaker 1']", "Councillor Lee");
+    await page.click(".spkpane button:has-text('Teach this voice')");
+    await page.waitForSelector(".spkrow .msg.ok");
+    assert.match(await page.textContent(".spkrow .msg.ok") ?? "", /Learning 1 clip\(s\) of Councillor Lee/);
+    await page.click(".spkpane summary:has-text('Taught voices for council')");
+    await page.waitForSelector(".spkroster :text('Councillor Lee')");
+    assert.match(await page.textContent(".spkroster") ?? "", /Councillor Lee . 0 of 1 samples ready[\s\S]*waiting for the transcriber/);
     // A clip by its times, for a voice the transcriber got wrong.
-    await page.fill("#recs input[aria-label='Person to teach']", "Mayor Smith");
-    await page.fill("#recs input[aria-label='Clip starts at']", "1:00");
-    await page.fill("#recs input[aria-label='Clip ends at']", "1:20");
-    await page.click("#recs button:has-text('Teach this stretch')");
-    await page.waitForSelector("#recs .spk .msg.ok:has-text('Saved. The transcriber learns it next.')");
-    assert.match(await page.textContent("#recs .spk-roster") ?? "", /Mayor Smith . 1 of 2 samples ready/);
+    await page.fill(".spkpane input[aria-label='Person to teach']", "Mayor Smith");
+    await page.fill(".spkpane input[aria-label='Clip starts at']", "1:00");
+    await page.fill(".spkpane input[aria-label='Clip ends at']", "1:20");
+    await page.click(".spkpane button:has-text('Teach this stretch')");
+    await page.waitForSelector(".spkpane .msg.ok:has-text('Saved. The transcriber learns it next.')");
+    assert.match(await page.textContent(".spkroster") ?? "", /Mayor Smith . 1 of 2 samples ready/);
     assert.deepEqual(errors, []);
   });
 });

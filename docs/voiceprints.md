@@ -5,11 +5,11 @@ Goal: the people who speak at every meeting (mayor, councillors, staff) are name
 
 ## What exists (built)
 
-**Teach voice** (`src/voices.ts`, `transcriber/transcribe.py` `voice_step`, the Speakers panel on `/admin`):
+**Teach voice** (`src/voices.ts`, `transcriber/transcribe.py` `voice_step`, the speakers pane on `/admin`):
 
 1. A roster per municipality (`scope` = a feed's slug prefix, "saanich"): people and their samples.
 2. A sample is a stretch of a past recording where one person speaks. An admin gives it one of two ways:
-   - **Teach this voice**: on a voice in the Speakers panel, type the name and press the button. The voice's longest
+   - **Teach this voice**: on a voice in the speakers pane, type the name and press the button. The voice's longest
      uninterrupted turns (up to three, 6 to 40 s each, `bestTurns`) become samples.
    - **A time range** ("12:30" to "13:10", or seconds), for a voice the transcriber merged with another or split.
 3. The server writes `<recordings>/.voices/todo/<id>.json`. The transcriber (it has pyannote and the GPU) cuts the clip,
@@ -18,7 +18,7 @@ Goal: the people who speak at every meeting (mayor, councillors, staff) are name
    `.voices/failed/<id>.json` (why: "only 1.0 s of speech"). Requests wait while a transcript is being made.
 4. The server stores the embedding (`voice_samples`, migration 21) and matches on demand: each voice in a transcript's
    `<slug>.embeddings.json` is compared (cosine) with the average of every taught person of that recording's scope.
-5. The Speakers panel shows "Sounds like Mayor Smith (72%)" or "Might be ..." with a Use button. **A suggestion is never applied
+5. The speakers pane shows "Sounds like Mayor Smith (72%)" or "Might be ..." with a Use button. **A suggestion is never applied
    by itself**: names go on public transcripts only when an admin saves them, as before (`speaker-names.json`).
 6. The roster lists each person's samples with how well each fits the others ("fits 91%"): a low one is a bad clip, remove it.
 
@@ -47,7 +47,7 @@ for voices. Neither of these is built; both would only SUGGEST, like a voice mat
 1. **Roster from agendas and minutes.** Titled names ("Mayor Dean Murdock", "Councillor Zac de Vries", "Moved by Councillor
    X, seconded by Councillor Y", an attendance list) are found by pattern in the agenda text the server already fetches.
    Counted over a municipality's recent meetings, the names that recur are the council. Shown as candidates under "Taught
-   voices" (an "Add" button each) and in the Speakers panel's name list, so a name is picked, not typed.
+   voices" (an "Add" button each) and in the speakers pane's name list, so a name is picked, not typed.
 2. **Delegations.** An agenda lists delegations in order ("Delegation: Jane Smith, re Quadra Street"). A delegation's voice is
    one that speaks for a few minutes shortly after that item opens and is not in the roster. With item times (the
    transcript's chapter or a motion "that we hear the delegation" in the text) the first unknown voice after the item is
@@ -63,4 +63,4 @@ meetings, an auto-accept above a high score (with a "named automatically" flag) 
 - The agenda suggestions above.
 - Re-running names for a whole archive in one go (matching is on demand per recording, so opening a recording's Speakers
   panel is already the "re-run").
-- Teaching from the transcript lines of the replay (click a line, pick a name); the Speakers panel does it per voice.
+- Teaching from the transcript lines of the replay (click a line, pick a name); the speakers pane does it per voice.
