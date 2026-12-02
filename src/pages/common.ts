@@ -103,6 +103,11 @@ a { color: var(--accent); }
 .tline:last-child { border-bottom: 0; }
 .tline { cursor: pointer; position: relative; }
 .tline.flaggable .tx { padding-right: 4.5em; }
+.tline.suggestible .tx { padding-right: 11em; }
+.suggestbtn { position: absolute; right: 70px; top: 5px; padding: 1px 8px; font-size: 12px; border-radius: 999px; background: var(--panel); color: var(--muted); border: 1px solid var(--line); opacity: 0; }
+.tline:hover .suggestbtn, .tline:focus-within .suggestbtn, .suggestbtn[aria-expanded="true"], .suggestbtn:disabled { opacity: 1; }
+@media (hover: none) { .suggestbtn { opacity: 1; } }
+.suggestbtn:disabled { cursor: default; }
 .flagbtn { position: absolute; right: 8px; top: 5px; padding: 1px 8px; font-size: 12px; border-radius: 999px; background: var(--panel); color: var(--muted); border: 1px solid var(--line); opacity: 0; }
 .tline:hover .flagbtn, .tline:focus-within .flagbtn, .flagbtn[aria-expanded="true"], .flagbtn:disabled { opacity: 1; }
 @media (hover: none) { .flagbtn { opacity: 1; } }
@@ -492,6 +497,47 @@ function addFlag(row, index, sg, meetingId) {
   });
 }
 
+// Suggesting who a voice is (the public can): a voice still called "Speaker N" gets a small "Who is this?" button on its lines; the
+// name goes to the admins, who decide, and nothing shows to other readers until they accept it.
+var suggestedFor = {};
+function addSuggest(row, sg, label, meetingId) {
+  row.classList.add("suggestible");
+  var btn = el("button", { type: "button", "class": "suggestbtn", text: suggestedFor[label] ? "Suggested" : "Who is this?", title: "Suggest who this voice is",
+    "aria-label": "Suggest who " + label + " is" });
+  if (suggestedFor[label]) btn.disabled = true;
+  row.appendChild(btn);
+  var form = null;
+  btn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (form) { form.remove(); form = null; btn.setAttribute("aria-expanded", "false"); return; }
+    var name = el("input", { type: "text", maxlength: "60", placeholder: "Their name, as you know it", "aria-label": "Their name", autocomplete: "off" });
+    var note = el("input", { type: "text", maxlength: "300", placeholder: "How do you know? (optional)", "aria-label": "How do you know?" });
+    var trap = el("input", { type: "text", name: "website", tabindex: "-1", autocomplete: "off", "aria-hidden": "true", "class": "flagtrap" });
+    var msg = el("div", { "class": "msg", role: "status" });
+    var send = el("button", { type: "submit", "class": "primary", text: "Send suggestion" });
+    var cancel = el("button", { type: "button", text: "Cancel" });
+    form = el("form", { "class": "flagform" }, el("div", { "class": "hint", text: "Who do you think " + label + " is? An administrator checks suggestions before a name appears." }), name, note, trap,
+      el("div", { "class": "actions" }, send, cancel), msg);
+    form.addEventListener("click", function (e) { e.stopPropagation(); });
+    cancel.addEventListener("click", function () { form.remove(); form = null; btn.setAttribute("aria-expanded", "false"); });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!name.value.trim()) { msg.className = "msg err"; msg.textContent = "Please type a name."; return; }
+      send.disabled = true; msg.className = "msg"; msg.textContent = "Sending...";
+      api("POST", "/api/meetings/" + encodeURIComponent(meetingId) + "/speakers", { label: label, name: name.value, note: note.value, website: trap.value }).then(function () {
+        suggestedFor[label] = true;
+        fill(form, el("div", { "class": "msg ok", text: "Thank you. An administrator will look at your suggestion." }));
+        [].forEach.call(document.querySelectorAll(".suggestbtn"), function (b) { if (b.getAttribute("data-label") === label) { b.textContent = "Suggested"; b.disabled = true; } });
+        var f = form; setTimeout(function () { f.remove(); }, 4000);
+      }, function (er) { send.disabled = false; msg.className = "msg err"; msg.textContent = er.message; });
+    });
+    row.appendChild(form);
+    btn.setAttribute("aria-expanded", "true");
+    name.focus();
+  });
+  btn.setAttribute("data-label", label);
+}
+
 function loadTranscript(url, v, box, slug, flagId) {
   fill(box, el("div", { "class": "hint", text: "Loading transcript..." }));
   api("GET", url).then(function (t) {
@@ -515,7 +561,7 @@ function loadTranscript(url, v, box, slug, flagId) {
         w ? el("span", { "class": "tw", text: w, style: "--h: " + hue(w) }) : null,
         el("span", { "class": "tx", text: (sg.text || "").trim() }));
       row.querySelector(".tt").addEventListener("click", function (ev) { ev.stopPropagation(); v.currentTime = sg.start; v.play(); });
-      if (flagId) addFlag(row, si, sg, flagId);
+      if (flagId) { addFlag(row, si, sg, flagId); if (/^Speaker \d{1,3}$/.test(w)) addSuggest(row, sg, w, flagId); }
       row._seg = sg; list.appendChild(row); return row;
     });
     // Search: every match is highlighted in place, a count says how many, and Previous / Next (or Enter / Shift+Enter) step through
@@ -715,6 +761,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     rows.forEach(function (row, i) {
       row._orig = D.lines[i] || "";
       var tw = row.querySelector(".tw");
+      var sb = row.querySelector(".suggestbtn"); if (sb) sb.remove();   // admins name voices directly
       if (!row._orig || !tw || tw._editable) return;
       tw._editable = true;
       tw.classList.add("editable");

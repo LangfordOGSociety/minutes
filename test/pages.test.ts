@@ -417,6 +417,47 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.doesNotMatch(await pub.content(), /it should be roll/);
     assert.deepEqual(errors, []);
   });
+  it("a reader suggests a name for an unnamed voice; an admin accepts it and the name shows on the page", async () => {
+    const d = path.join(out, "council-a");
+    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    rmSync(path.join(d, "transcript-edits.json"), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 4, text: "Call to order.", label: "Speaker 1" }, { start: 5, end: 8, text: "Thank you, Mayor.", label: "Councillor Reid" }, { start: 9, end: 12, text: "Quorum is present.", label: "Speaker 2" }] }));
+    const errors: string[] = [];
+    const pub = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    pub.on("pageerror", (e) => errors.push(e.message));
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector(".tline .suggestbtn");
+    assert.equal(await pub.locator(".suggestbtn").count(), 2);                                      // the two "Speaker N" lines; a named voice has none
+    assert.equal(await pub.locator(".tline:nth-child(2) .suggestbtn").count(), 0);
+    await pub.hover(".tline:nth-child(3)");
+    await pub.click(".tline:nth-child(3) .suggestbtn");
+    await pub.click(".flagform button:has-text('Send suggestion')");
+    assert.match(await pub.textContent(".flagform .msg") ?? "", /Please type a name/);
+    await pub.fill(".flagform input[aria-label='Their name']", "Marie Watmo");
+    await pub.fill(".flagform input[aria-label='How do you know?']", "She chairs the committee.");
+    await pub.click(".flagform button:has-text('Send suggestion')");
+    await pub.waitForSelector(".flagform .msg.ok");
+    assert.match(await pub.textContent(".flagform") ?? "", /Thank you/);
+    assert.equal(await pub.textContent(".tline:nth-child(3) .suggestbtn"), "Suggested");
+    assert.doesNotMatch(await pub.textContent(".tline:nth-child(3) .tw") ?? "", /Marie/);       // not shown until an admin accepts it
+
+    const adm = await signInTo("namer@example.com", "namer password 12", "/admin/flags");
+    adm.on("pageerror", (e) => errors.push(e.message));
+    await adm.waitForSelector("#sugsec .card");
+    assert.match(await adm.textContent("#sugsec .card") ?? "", /Speaker 2/);
+    assert.match(await adm.textContent("#sugsec .card") ?? "", /Quorum is present/);
+    assert.match(await adm.textContent("#sugsec .card") ?? "", /1 reader says/);
+    assert.match(await adm.textContent("#sugsec .card") ?? "", /She chairs the committee/);
+    assert.equal((await adm.textContent("#b-flags"))?.trim(), "1");
+    await adm.fill("#sugsec .card input[aria-label='Name to use']", "Marie Watmo-Lee");
+    await adm.click("#sugsec .card button:has-text('Accept this name')");
+    await adm.waitForSelector("#sugsec", { state: "hidden" });
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector(".tline");
+    assert.deepEqual(await pub.locator(".tline .tw").allTextContents().then((l) => l.map((x) => x.replace(/Who is this\?|Suggested|Report/g, "").trim())), ["Speaker 1", "Councillor Reid", "Marie Watmo-Lee"]);
+    assert.deepEqual(errors, []);
+  });
   it("an admin teaches a voice from the pane: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
     const d = path.join(out, "council-a");
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ diarization: { labels: { SPEAKER_00: "Speaker 1" } }, segments: [{ start: 1, end: 11, text: "Call to order.", label: "Speaker 1", speaker: "SPEAKER_00" }] }));

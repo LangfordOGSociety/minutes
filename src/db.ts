@@ -395,6 +395,24 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX transcript_flags_status ON transcript_flags (status, created_at);
    CREATE INDEX transcript_flags_line ON transcript_flags (rec_slug, seg_start);`,
+  // 23: names readers suggest for voices nobody has named yet (src/suggestions.ts). An admin accepts one (it becomes the voice's name, as
+  // speakers.ts) or rejects it. The meeting's title is copied so a suggestion still reads right later.
+  `CREATE TABLE speaker_suggestions (
+     id            TEXT PRIMARY KEY,
+     rec_slug      TEXT NOT NULL,
+     meeting_slug  TEXT NOT NULL,
+     meeting_title TEXT NOT NULL,
+     label         TEXT NOT NULL,
+     name          TEXT NOT NULL,
+     note          TEXT NOT NULL DEFAULT '',
+     user_id       TEXT,
+     status        TEXT NOT NULL DEFAULT 'open',
+     resolved_by   TEXT,
+     resolved_at   TEXT,
+     created_at    TEXT NOT NULL
+   );
+   CREATE INDEX speaker_suggestions_voice ON speaker_suggestions (rec_slug, label, status);
+   CREATE INDEX speaker_suggestions_status ON speaker_suggestions (status, created_at);`,
 ];
 
 export function openDb(file: string): DB {

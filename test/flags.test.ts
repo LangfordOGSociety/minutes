@@ -123,7 +123,7 @@ describe("reporting a line through the server", () => {
     assert.equal((await reader.get("/api/admin/flags")).status, 403);
     assert.equal((await reader.post("/api/admin/flags/x/resolve", { action: "dismissed" })).status, 403);
     const list = (await admin.get("/api/admin/flags")).json;
-    assert.deepEqual(list.counts, { open: 3, resolved: 0, dismissed: 0, private: 0 });   // the hidden-field one was not saved
+    assert.deepEqual(list.counts, { open: 3, resolved: 0, dismissed: 0, private: 0, suggestions: 0 });   // the hidden-field one was not saved
     assert.equal(list.flags.length, 3);
     const roll = list.flags.find((f: { comment: string }) => f.comment.includes("role"));
     assert.deepEqual([roll.text, roll.speaker, roll.start, roll.reasonLabel, roll.meetingTitle], ["Roll call.", "Speaker 1", 5, "Incorrect transcription", "council-a"].map((x, i) => (i === 4 ? roll.meetingTitle : x)));
@@ -143,7 +143,7 @@ describe("reporting a line through the server", () => {
     app.syncSearch(true);
     assert.equal((await pub.get("/api/search?q=please")).json.total, 1);
     assert.equal((await pub.get("/api/search?q=roll")).json.total, 1);
-    assert.deepEqual((await admin.get("/api/admin/flags")).json.counts, { open: 1, resolved: 2, dismissed: 0, private: 0 });
+    assert.deepEqual((await admin.get("/api/admin/flags")).json.counts, { open: 1, resolved: 2, dismissed: 0, private: 0, suggestions: 0 });
     assert.equal((await admin.post(`/api/admin/flags/${roll.id}/resolve`, { action: "dismissed" })).status, 409);              // already dealt with
     assert.equal((await admin.post(`/api/admin/flags/${list.flags[0].id}/resolve`, { action: "corrected", text: "" })).status, 400);
     assert.equal((await admin.post(`/api/admin/flags/${list.flags[0].id}/resolve`, { action: "bad" })).status, 400);
@@ -164,5 +164,57 @@ describe("reporting a line through the server", () => {
     const r = await pub.post("/api/meetings/council-a/flags", { index: 1, start: 5, reason: "timing" });
     assert.equal(r.status, 429);
     assert.ok(Number(r.headers.get("retry-after")) > 0);
+  });
+});
+
+describe("suggesting names for unnamed voices", () => {
+  it("anyone suggests; only for a voice still called Speaker N; an admin accepts one name or rejects it", async (t) => {
+    const { app, d, admin, reader, pub } = await setup(t);
+    const url = "/api/meetings/council-a/speakers";
+    // Speaker 2 is unnamed. Speaker 1 gets a name from an admin first (also checked: a named voice takes no suggestion).
+    assert.equal((await pub.post(url, { label: "Speaker 2", name: "Marie Watmo", note: "She chairs the committee." })).status, 201);
+    assert.equal((await pub.post(url, { label: "Speaker 2", name: "marie  watmo" })).status, 201);                          // the same name, counted together
+    assert.equal((await reader.post(url, { label: "Speaker 2", name: "Mary Watmo" })).status, 201);
+    assert.equal((await reader.post(url, { label: "Speaker 2", name: "Mary Watmo" })).json.duplicate, true);                  // the same signed-in reader, the same name
+    for (const [body, status] of [[{ label: "Speaker 9", name: "X Y" }, 400], [{ label: "Council", name: "X Y" }, 400], [{ label: "Speaker 2", name: "" }, 400],
+      [{ label: "Speaker 2", name: "A" }, 400], [{ label: "Speaker 2", name: "<b>Bob</b>" }, 400], [{ label: "Speaker 2", name: "Speaker 3" }, 400], [{ label: "Speaker 2", name: "x".repeat(61) }, 400],
+      [{ label: "Speaker 2", name: "Ok Name", note: "n".repeat(301) }, 400]] as const) assert.equal((await pub.post(url, body)).status, status, JSON.stringify(body));
+    assert.equal((await pub.post("/api/meetings/nobody/speakers", { label: "Speaker 2", name: "A B" })).status, 404);
+    assert.equal((await pub.post(url, { label: "Speaker 2", name: "Spam Bot", website: "x" })).status, 201);                 // the hidden field: saves nothing
+    assert.equal((await pub.get(url)).status, 404);
+
+    assert.equal((await pub.get("/api/admin/speaker-suggestions")).status, 401);
+    assert.equal((await reader.get("/api/admin/speaker-suggestions")).status, 403);
+    const list = (await admin.get("/api/admin/speaker-suggestions")).json.voices;
+    assert.equal(list.length, 1);
+    assert.deepEqual([list[0].label, list[0].first.text, list[0].names.map((n: { name: string; count: number }) => [n.name, n.count])], ["Speaker 2", "Quorum is present.", [["Marie Watmo", 2], ["Mary Watmo", 1]]]);
+    assert.deepEqual(list[0].names[0].notes, ["She chairs the committee."]);
+    assert.equal((await admin.get("/api/admin/flags")).json.counts.suggestions, 3);
+    // Nothing a reader suggested is public until accepted.
+    for (const route of ["/api/meetings/council-a", "/media/council-a/council-a.transcript.json", "/api/search?q=quorum"]) assert.doesNotMatch((await pub.get(route)).text, /Watmo/, route);
+
+    // Accept one (fixing the spelling): it is the voice's name; the others are closed.
+    const acc = await admin.post(`/api/admin/speaker-suggestions/${list[0].names[0].id}/accept`, { name: "Marie Watmo-Lee" });
+    assert.equal(acc.status, 200, acc.text);
+    assert.deepEqual([acc.json.accepted, acc.json.rejected], [2, 1]);
+    assert.equal(JSON.parse(readFileSync(path.join(d, "speaker-names.json"), "utf8"))["Speaker 2"], "Marie Watmo-Lee");
+    assert.equal(JSON.parse((await pub.get("/media/council-a/council-a.transcript.json")).text).segments[2].label, "Marie Watmo-Lee");
+    assert.equal((await admin.get("/api/admin/speaker-suggestions")).json.voices.length, 0);
+    assert.equal((await admin.post(`/api/admin/speaker-suggestions/${list[0].names[0].id}/accept`, {})).status, 409);          // dealt with already
+    // A named voice takes no more suggestions.
+    assert.equal((await pub.post(url, { label: "Speaker 2", name: "Someone Else" })).status, 409);
+    assert.match((await admin.get("/api/admin/audit?limit=10")).text, /speakers\.update/);
+
+    // Reject: Speaker 1 gets a wrong suggestion, which an admin rejects.
+    assert.equal((await pub.post(url, { label: "Speaker 1", name: "Wrong Person" })).status, 201);
+    const one = (await admin.get("/api/admin/speaker-suggestions")).json.voices[0];
+    assert.equal((await admin.post(`/api/admin/speaker-suggestions/${one.names[0].id}/reject`, {})).json.count, 1);
+    assert.equal((await admin.get("/api/admin/speaker-suggestions")).json.voices.length, 0);
+    assert.equal(app.suggestions.countOpen(), 0);
+  });
+  it("limits how often one client can suggest", async (t) => {
+    const { pub } = await setup(t);
+    for (let i = 0; i < 10; i++) assert.equal((await pub.post("/api/meetings/council-a/speakers", { label: "Speaker 2", name: `Person Number${"x".repeat(i)}` })).status, 201);
+    assert.equal((await pub.post("/api/meetings/council-a/speakers", { label: "Speaker 2", name: "One More" })).status, 429);
   });
 });

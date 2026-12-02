@@ -831,7 +831,8 @@ function renderOverview() {
 function loadFlagBadge() {
   aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) {
     var b = document.getElementById("b-flags");
-    b.hidden = !d.counts.open; b.textContent = String(d.counts.open);
+    var n = d.counts.open + (d.counts.suggestions || 0);
+    b.hidden = !n; b.textContent = String(n);
     b.className = "badge" + (d.counts.private ? "" : " n");
   }, function () {});
 }

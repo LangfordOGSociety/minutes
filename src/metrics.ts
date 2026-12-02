@@ -97,7 +97,7 @@ export function routeOf(pathname: string): { route: string; audience: Audience; 
     case "admin": return adm(s[1] === "media" ? "/admin/media/:slug/:file" : s[1] === "feeds" ? "/admin/feeds" : s[1] === "flags" ? "/admin/flags" : "/admin");
     case "api": {
       switch (s[1]) {
-        case "meetings": return pub(s.length === 2 ? "/api/meetings" : s[3] === "status" ? "/api/meetings/:id/status" : s[3] === "flags" ? "/api/meetings/:id/flags" : "/api/meetings/:id");
+        case "meetings": return pub(s.length === 2 ? "/api/meetings" : s[3] === "status" ? "/api/meetings/:id/status" : s[3] === "flags" ? "/api/meetings/:id/flags" : s[3] === "speakers" ? "/api/meetings/:id/speakers" : "/api/meetings/:id");
         case "changes": case "search": case "recordings": case "docs": case "status": return pub("/api/" + s[1]);
         case "v1": {
           const r = s.slice(2);
