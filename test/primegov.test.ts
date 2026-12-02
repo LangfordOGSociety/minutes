@@ -51,7 +51,7 @@ describe("primegov", () => {
     ]);
     const cotw = ms.find((m) => m.externalId === "905")!;
     assert.equal(cotw.end, undefined);   // endDateTime 08:08 is before the 18:30 start
-    assert.equal(ms.find((m) => m.externalId === "405")!.end?.toISOString(), "2026-12-03T07:00:00.000Z");
+    assert.equal(ms.find((m) => m.externalId === "405")!.end, undefined);   // the portal's midnight end for a 1 pm panel (11 h) is not believed: it kept the meeting "upcoming" all day
     assert.deepEqual(cotw.documents, [
       { title: "HTML Agenda", type: "HTML Agenda", url: SAANICH + "Portal/Meeting?meetingTemplateId=4481" },
       { title: "Agenda (PDF)", type: "Agenda", url: SAANICH + "Public/CompiledDocument?meetingTemplateId=4481&compileOutputType=1" },
