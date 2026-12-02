@@ -91,6 +91,7 @@ label.check[hidden] { display: none; }
   <a href="#webhooks">Webhooks</a>
   <a href="#audit">Audit log</a>
   <a href="/admin/feeds">Feeds<span class="badge n" id="b-review" hidden></span></a>
+  <a href="/admin/flags">Reports<span class="badge n" id="b-flags" hidden></span></a>
 </nav>
 <div id="login" role="status"></div>
 
@@ -827,7 +828,15 @@ function renderOverview() {
   var br = document.getElementById("b-review");
   br.hidden = !reviewCount; br.textContent = String(reviewCount);
 }
+function loadFlagBadge() {
+  aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) {
+    var b = document.getElementById("b-flags");
+    b.hidden = !d.counts.open; b.textContent = String(d.counts.open);
+    b.className = "badge" + (d.counts.private ? "" : " n");
+  }, function () {});
+}
 function loadOverviewExtra() {
+  loadFlagBadge();
   aapi("GET", "/api/admin/feeds").then(function (d) { feedsNow = Array.isArray(d) ? d : (d.feeds || []); renderOverview(); }, function () {});
   aapi("GET", "/api/admin/backlog").then(function (b) {
     var parts = [];

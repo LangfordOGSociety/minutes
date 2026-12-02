@@ -17,6 +17,7 @@
  */
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { applyEdits, readEdits, EDITS_FILE } from "./edits.js";
 
 export const NAMES_FILE = "speaker-names.json";
 export type Names = Record<string, string>;
@@ -110,18 +111,18 @@ export function nameSegments<T extends Seg>(segs: T[], names: Names): T[] {
   return segs.map((s) => { const n = names[labelOf(s)]; return n ? { ...s, label: n } : s; });
 }
 
-/** Read and apply for one file; null if there's nothing to apply (serve the file itself). */
+/** Read and apply for one file (speaker names, then corrected words); null if there's nothing to apply (serve the file itself). */
 export function namedFile(dir: string, slug: string, file: string, cache: Map<string, string>): string | null {
   const kind = kindOf(slug, file);
   if (!kind) return null;
-  const names = readNames(dir);
-  if (!Object.keys(names).length) return null;
-  const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE);
+  const names = readNames(dir), edits = readEdits(dir);
+  if (!Object.keys(names).length && !edits.length) return null;
+  const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE), ef = path.join(dir, EDITS_FILE);
   if (!existsSync(full)) return null;
-  const key = `${full}|${statKey(full)}|${statKey(nf)}`;
+  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}`;
   let out = cache.get(key);
   if (out === undefined) {
-    try { out = applyNames(kind, readFileSync(full, "utf8"), names); } catch { return null; }
+    try { out = applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names), edits); } catch { return null; }
     if (cache.size > 24) cache.delete(cache.keys().next().value as string);
     cache.set(key, out);
   }

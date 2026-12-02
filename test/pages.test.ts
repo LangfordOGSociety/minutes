@@ -356,6 +356,67 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.locator(".sstatus.err").count(), 0);
     assert.equal(await page.textContent(".sstatus"), "");
   });
+  it("a reader reports a transcript line; an admin corrects it on the reports page and the page shows the new words", async () => {
+    const d = path.join(out, "council-a");
+    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    rmSync(path.join(d, "transcript-edits.json"), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 4, text: "Call to order.", label: "Speaker 1" }, { start: 5, end: 8, text: "Role call.", label: "Speaker 1" }, { start: 9, end: 12, text: "Quorum is present.", label: "Speaker 2" }] }));
+    const errors: string[] = [];
+    const pub = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    pub.on("pageerror", (e) => errors.push(e.message));
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector(".tline .flagbtn");
+    assert.equal(await pub.locator(".flagbtn").count(), 3);
+    await pub.hover(".tline:nth-child(2)");
+    await pub.click(".tline:nth-child(2) .flagbtn");
+    await pub.waitForSelector(".flagform select");
+    assert.equal(await pub.locator(".flagform").count(), 1);
+    // A reason is needed, and "something else" needs words.
+    await pub.click(".flagform button:has-text('Send report')");
+    assert.match(await pub.textContent(".flagform .msg") ?? "", /Choose what is wrong/);
+    await pub.selectOption(".flagform select", "other");
+    await pub.click(".flagform button:has-text('Send report')");
+    assert.match(await pub.textContent(".flagform .msg") ?? "", /Please say what is wrong/);
+    assert.deepEqual(await pub.locator(".flagform select option").allTextContents(),
+      ["What is wrong with this line?", "Incorrect speaker", "Incorrect transcription", "Out of sync with the video", "Private or sensitive information", "Offensive or inappropriate", "Something else"]);
+    await pub.selectOption(".flagform select", "transcription");
+    await pub.fill(".flagform textarea", "It says role, it should be roll.");
+    await pub.click(".flagform button:has-text('Send report')");
+    await pub.waitForSelector(".flagform .msg.ok");
+    assert.match(await pub.textContent(".flagform") ?? "", /Thank you/);
+    assert.equal(await pub.textContent(".tline:nth-child(2) .flagbtn"), "Reported");
+    assert.equal(await pub.isDisabled(".tline:nth-child(2) .flagbtn"), true);
+    // Searching the transcript still marks the words with the report buttons in the lines.
+    await pub.fill(".thead input", "quorum");
+    assert.equal((await pub.textContent(".scount"))?.trim(), "1 of 1 match");
+    assert.equal(await pub.locator(".tline .flagbtn").count(), 3);
+    // An embed has no report buttons.
+    await pub.goto(base + "/embed/council-a?transcript=1");
+    await pub.waitForSelector(".tline");
+    assert.equal(await pub.locator(".flagbtn").count(), 0);
+
+    // The admin sees it on the reports page (the tab has a count), and corrects the words.
+    const adm = await signInTo("reviewer@example.com", "reviewer password 1", "/admin/flags");
+    adm.on("pageerror", (e) => errors.push(e.message));
+    await adm.waitForSelector(".card");
+    assert.match(await adm.textContent(".card") ?? "", /Role call\./);
+    assert.match(await adm.textContent(".card") ?? "", /Incorrect transcription/);
+    assert.match(await adm.textContent(".card") ?? "", /it should be roll/);
+    assert.equal((await adm.textContent("#b-flags"))?.trim(), "1");
+    await adm.click(".card button:has-text('Correct the words')");
+    await adm.fill(".card textarea", "Roll call.");
+    await adm.click(".card button:has-text('Save the correction')");
+    await adm.waitForSelector(".empty:has-text('Nothing to review')");
+    await adm.selectOption("#f-status", "resolved");
+    await adm.waitForSelector(".card .done:has-text('Corrected')");
+    // The reader's page shows the corrected words (and no word of the report).
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector(".tline");
+    assert.equal(await pub.textContent(".tline:nth-child(2) .tx"), "Roll call.");
+    assert.doesNotMatch(await pub.content(), /it should be roll/);
+    assert.deepEqual(errors, []);
+  });
   it("an admin teaches a voice from the pane: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
     const d = path.join(out, "council-a");
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ diarization: { labels: { SPEAKER_00: "Speaker 1" } }, segments: [{ start: 1, end: 11, text: "Call to order.", label: "Speaker 1", speaker: "SPEAKER_00" }] }));
@@ -947,7 +1008,8 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const page = await signIn("tidy@example.com", "tidy password 1", "/admin/feeds");
     // Feeds sits in the same tab bar as the other admin pages, current there, with the add form closed.
     await page.waitForSelector("#tabs a[aria-current='page']:has-text('Feeds')");
-    assert.equal(await page.locator("#tabs a").count(), 6);
+    assert.equal(await page.locator("#tabs a").count(), 7);                                               // Reports is the seventh
+    assert.equal(await page.getAttribute("#tabs a:has-text('Reports')", "href"), "/admin/flags");
     assert.equal(await page.isHidden("#formbox"), true);
     await page.click("#addbtn");
     await page.waitForSelector("#formbox:not([hidden])");

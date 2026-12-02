@@ -398,6 +398,19 @@ captures).
   Needs the transcript's `<slug>.embeddings.json` (`moveEmbeddings` moved the old ones out of the public transcript file at startup, once). The municipality (`scope`) of a recording is its meeting's feed's slug prefix (`voiceScopes` in serve.ts; a hand-scheduled recording may not start with it), else the folder's prefix; the pane has a picker (`?scope=`). Embeddings are voice biometrics:
   never in an API response, public file or admin media (`adminMediaOk` refuses `.embeddings.json`); a test greps for it.
   Not built: names from the agenda (roster, delegations), automatic naming. Python test: `transcriber/test_voices.py`.
+- `src/flags.ts` + `src/edits.ts` + `src/pages/flags.ts` reports on transcript lines (migration 22 `transcript_flags`). ANYONE (no account) reports a
+  line from the meeting page (not an embed; `o.flag` -> `addFlag` in common.ts): a reason (Incorrect speaker / Incorrect transcription /
+  Out of sync with the video / Private or sensitive information / Offensive or inappropriate / Something else, which needs words) and a
+  comment up to 1000 chars; `POST /api/meetings/:id/flags {index, start, reason, comment}` (10 an hour per client address, `flagsByIp`, a
+  hidden `website` field that only a bot fills looks like success and saves nothing, 25 open per line, 500 per recording). The SERVER finds the
+  line by its start time in the transcript on disk (the index is a hint) and copies its words and speaker (as shown), so a report still reads
+  right after a re-run. Reports are private to admins: no public page or API carries them (a test greps). `/admin/flags` (tab "Reports" with an
+  open count, red when someone reported private information): a card per line with its reports; "Correct the words" writes
+  `<slug>/transcript-edits.json` (`[{start, was, text}]`, APPLIED WHEN SERVING like speaker names: the transcript JSON, search, MCP and the text
+  file take it; VTT/SRT only where the words sit unbroken in one cue; an edit whose `was` no longer matches is ignored so it never lands on
+  different words) and resolves; "Mark fixed" (e.g. a voice renamed: the card links to the transcript's speakers pane) and "Dismiss" resolve
+  without editing; acting on one report acts on every open report of its line; "Reopen". Search re-indexes when the edits file changes.
+  Not built: a per-line speaker override (a wrong speaker is fixed by renaming the voice), notifying the operator of new reports.
 - Transcribe again: `POST /api/admin/recordings/:slug/retranscribe`
   (admin) deletes `transcript.status.json`; the transcriber's `pending()`
   picks up any recording with a video and no up-to-date status, so that
