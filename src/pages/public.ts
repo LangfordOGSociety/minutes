@@ -67,6 +67,7 @@ details.filt summary { cursor: pointer; color: var(--muted); font-size: 13px; ma
     <section>
       <h2>Upcoming</h2>
       <div class="list" id="upcoming"><div class="empty">Loading...</div></div>
+      <div class="pager" id="upager" hidden></div>
     </section>
     <section>
       <h2>Recent meetings</h2>
@@ -80,8 +81,7 @@ details.filt summary { cursor: pointer; color: var(--muted); font-size: 13px; ma
         </div>
       </details>
       <div class="list" id="past"><div class="empty">Loading...</div></div>
-      <div class="hint" id="pastcount"></div>
-      <button class="more" id="more" hidden>Show more</button>
+      <div class="pager" id="ppager" hidden></div>
     </section>
   </div>
   <aside class="side">
@@ -109,7 +109,7 @@ function setMuni(v) {
   muni = v;
   history.replaceState(null, "", v ? "/?m=" + encodeURIComponent(v) : "/");
   drawChips();
-  loadUpcoming(); loadPast(false); loadUpdates();
+  loadUpcoming(); loadPast(0); loadUpdates();
 }
 var sourceList = [], sourceColors = {};
 function drawChips() {
@@ -125,6 +125,27 @@ function drawChips() {
   });
   fill.apply(null, [box].concat(kids));
 }
+var PAGE = 5, upPage = 0, upList = [], pastOffset = 0, pastTotal = 0;
+// Previous / "1 to 5 of 12" / Next under a list. go(-1) and go(1) move a page.
+function drawPager(id, from, count, total, go) {
+  var box = document.getElementById(id);
+  if (total <= PAGE) { box.hidden = true; return; }
+  box.hidden = false;
+  var prev = el("button", { type: "button", text: "Previous", on: { click: function () { go(-1); } } });
+  var next = el("button", { type: "button", text: "Next", on: { click: function () { go(1); } } });
+  prev.disabled = from <= 0;
+  next.disabled = from + count >= total;
+  fill(box, prev, el("span", { "class": "pos", text: (from + 1) + " to " + (from + count) + " of " + total }), next);
+}
+function drawUpcoming() {
+  var box = document.getElementById("upcoming");
+  if (!upList.length) { fill(box, el("div", { "class": "empty", text: muni ? "No upcoming " + muni + " meetings listed." : "No upcoming meetings listed." })); document.getElementById("upager").hidden = true; return; }
+  var last = Math.max(0, Math.ceil(upList.length / PAGE) - 1);
+  if (upPage > last) upPage = last;
+  var slice = upList.slice(upPage * PAGE, upPage * PAGE + PAGE);
+  fill.apply(null, [box].concat(slice.map(meetingCard)));
+  drawPager("upager", upPage * PAGE, slice.length, upList.length, function (d) { upPage += d; drawUpcoming(); });
+}
 function loadUpcoming() {
   var box = document.getElementById("upcoming"), live = document.getElementById("live");
   return api("GET", "/api/meetings?scope=upcoming&limit=50" + (muni ? "&source=" + encodeURIComponent(muni) : "")).then(function (d) {
@@ -132,14 +153,14 @@ function loadUpcoming() {
     var next = d.meetings.filter(function (m) { return m.stage !== "live"; });
     document.getElementById("livenow").hidden = !now.length;
     fill.apply(null, [live].concat(now.map(meetingCard)));
-    if (!next.length) { fill(box, el("div", { "class": "empty", text: muni ? "No upcoming " + muni + " meetings listed." : "No upcoming meetings listed." })); return; }
-    fill.apply(null, [box].concat(next.map(meetingCard)));
+    upList = next;
+    drawUpcoming();
   }, function (e) { offline(box, e); });
 }
 
-var shown = 0, haveBodies = false, haveSources = false;
+var haveBodies = false, haveSources = false;
 function pastQuery(offset) {
-  var q = "scope=past&limit=25&offset=" + offset;
+  var q = "scope=past&limit=" + PAGE + "&offset=" + offset;
   if (muni) q += "&source=" + encodeURIComponent(muni);
   [["body", "f-body"], ["from", "f-from"], ["to", "f-to"], ["q", "f-q"]].forEach(function (p) {
     var v = document.getElementById(p[1]).value.trim();
@@ -147,9 +168,9 @@ function pastQuery(offset) {
   });
   return q;
 }
-function loadPast(more) {
-  var box = document.getElementById("past"), btn = document.getElementById("more");
-  var offset = more ? shown : 0;
+function loadPast(offset) {
+  var box = document.getElementById("past");
+  offset = offset || 0;
   return api("GET", "/api/meetings?" + pastQuery(offset)).then(function (d) {
     if (!haveSources && d.sources) { haveSources = true; sourceList = d.sources; sourceColors = d.sourceColors || {}; drawChips(); }
     if (!haveBodies && d.bodies.length) {
@@ -157,12 +178,11 @@ function loadPast(more) {
       var sel = document.getElementById("f-body");
       d.bodies.forEach(function (b) { sel.appendChild(el("option", { value: b, text: b })); });
     }
-    if (!more) fill(box);
-    if (!more && !d.meetings.length) box.appendChild(el("div", { "class": "empty", text: "No past meetings match." }));
+    fill(box);
+    if (!d.meetings.length) box.appendChild(el("div", { "class": "empty", text: "No past meetings match." }));
     d.meetings.forEach(function (m) { box.appendChild(meetingCard(m)); });
-    shown = offset + d.meetings.length;
-    document.getElementById("pastcount").textContent = d.total ? "Showing " + shown + " of " + d.total : "";
-    btn.hidden = shown >= d.total;
+    pastOffset = offset; pastTotal = d.total;
+    drawPager("ppager", offset, d.meetings.length, d.total, function (dir) { loadPast(Math.max(0, offset + dir * PAGE)); });
   }, function (e) { offline(box, e); });
 }
 
@@ -206,15 +226,14 @@ function loadUpdates() {
 }
 
 var timer = null;
-function onFilter() { clearTimeout(timer); timer = setTimeout(function () { loadPast(false); }, 250); }
-["f-body", "f-from", "f-to"].forEach(function (id) { document.getElementById(id).addEventListener("change", function () { loadPast(false); }); });
+function onFilter() { clearTimeout(timer); timer = setTimeout(function () { loadPast(0); }, 250); }
+["f-body", "f-from", "f-to"].forEach(function (id) { document.getElementById(id).addEventListener("change", function () { loadPast(0); }); });
 document.getElementById("f-q").addEventListener("input", onFilter);
-document.getElementById("more").addEventListener("click", function () { loadPast(true); });
 
 // On a phone the updates start closed: the meetings come first.
 if (window.matchMedia && window.matchMedia("(max-width: 900px)").matches) document.getElementById("updbox").open = false;
 renderMe(document.getElementById("me"), false);
-loadUpcoming(); loadPast(false); loadUpdates();
+loadUpcoming(); loadPast(0); loadUpdates();
 setInterval(function () { if (!document.hidden) { loadUpcoming(); loadUpdates(); } }, 30000);
 </script>
 </body>

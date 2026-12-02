@@ -1003,6 +1003,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 12px 24px 40px; }
 .filters { display: grid; grid-template-columns: 1fr 1fr 1fr 2fr; gap: 8px; margin-bottom: 12px; }
 @media (max-width: 700px) { .filters { grid-template-columns: 1fr 1fr; } .filters .q { grid-column: 1 / -1; } }
 .more { margin-top: 10px; width: 100%; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; color: var(--muted); font-size: 13px; }
 .upd { display: grid; grid-template-columns: 9.5em 1fr; gap: 4px 12px; padding: 7px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .upd:last-child { border-bottom: 0; }
 .upd .w { color: var(--muted); font-variant-numeric: tabular-nums; }
