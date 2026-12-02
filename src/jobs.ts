@@ -75,6 +75,8 @@ export interface SchedulerOpts {
   out: string;
   entry: string;          // absolute path to dist/index.js
   auth: string | null;
+  /** The saved sign-in file for a platform id ("teams"), when it isn't `auth` (Zoom's). Default: `auth` for every platform. */
+  authFor?: (platformId: string) => string | null;
   defaultName: string;
   leadMs: number;         // child joins this early (passed as --lead-min)
   noShowMs: number;       // reject starts further in the past than this
@@ -597,12 +599,14 @@ export class Scheduler {
       return;
     }
 
+    const platformId = platformFor(j.link)?.id ?? "zoom";
+    const auth = this.o.authFor ? this.o.authFor(platformId) : this.o.auth;
     const args = [
       this.o.entry,
       "--start", j.start, "--slug", j.slug, "--name", j.name,
       "--out", this.o.out, "--lead-min", String(this.o.leadMs / 60_000), "--method", method,
       ...(isArchive(j.link) ? ["--archive"] : []),
-      ...(this.o.auth ? ["--auth", this.o.auth] : []),
+      ...(auth ? ["--auth", auth] : []),
     ];
     const proc = spawn(process.execPath, args, {
       // The link stays out of argv (ps). The child reads CAPTURE_LINK. capture.log is redacted below.

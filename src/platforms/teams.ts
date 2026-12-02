@@ -6,14 +6,15 @@
  * the first init script, no camera permission, the default PulseAudio source is silent) and the
  * runner records the display.
  *
- * NOTHING HERE HAS BEEN SEEN LIVE. Every entry in MARKERS is a best guess from how Teams' web client
+ * Only the guest prejoin page and the lobby wording have been seen live (2026-12-02, a Saanich meeting, from a Mac). Every other entry in MARKERS is a best guess from how Teams' web client
  * is built (data-tid attributes, lobby wording); the first real meeting is the test. Run it on one
  * you can lose with CAPTURE_DEBUG=1, then turn each guess into a verified marker (and a classifier
  * case in test/teams.test.ts from the saved HTML).
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
+import { saveStorageState } from "../login.js";
 import { TIMEOUT, logger, withTimeout } from "../util.js";
 import { mediaGuard } from "./guard.js";
 import { State, type CaptureSession, type Platform, type SessionOpts } from "./types.js";
@@ -29,8 +30,8 @@ const PRIORITY: Record<string, number> = {
 export const MARKERS = {
   // "You've left the meeting", "The meeting has ended", "You were removed from the meeting".
   ended: String.raw`meeting (has )?ended|(you.ve|you have) left the meeting|(you were|you.ve been) removed from the meeting|the organizer ended`,
-  // The lobby: "Someone in the meeting should let you in soon." / "We've let people in the meeting know you're waiting".
-  waiting: String.raw`should let you in soon|let (the )?people in the meeting know|waiting for (someone|the organi[sz]er)|when the meeting starts, we.ll let you in|meeting hasn.t started`,
+  // The lobby, seen live 2026-12-02 (Saanich ADP, guest join): "Hi, Recorder test. Someone will let you in shortly." Others are guesses.
+  waiting: String.raw`will let you in shortly|should let you in soon|let (the )?people in the meeting know|waiting for (someone|the organi[sz]er)|when the meeting starts, we.ll let you in|meeting hasn.t started`,
   reconnect: String.raw`reconnecting|trying to reconnect|you.re offline|connection (lost|was lost)|having trouble connecting`,
   // An org that doesn't allow guests: "Sign in to join", "Anonymous users can't join this meeting".
   blocked: String.raw`anonymous users can.t join|can.t join (this meeting )?anonymously|sign in to join|only people (in|with) .{0,40}can join|not allowed to join`,
@@ -45,6 +46,9 @@ export const MARKERS = {
   recordingNotice: String.raw`recording has started|this meeting is being recorded`,
   recordingNoticeOk: String.raw`^\s*(got it|ok|okay|dismiss|close)\s*$`,
   recordingNoticeNever: String.raw`leave|end|decline`,
+  // Seen live 2026-12-02: the guest prejoin page (title "Microsoft Teams meeting", or the meeting's name) has
+  // [data-tid=prejoin-display-name-input] and [data-tid=prejoin-join-button] ("Join now", disabled until the name is valid).
+  // Teams refuses ( ) and other symbols in the name: see teamsName().
   name: ["[data-tid='prejoin-display-name-input']", "input[placeholder*='name' i]"],
   email: [] as string[],
   passcode: [] as string[],
@@ -83,10 +87,17 @@ export function webClientUrl(link: string): string {
   return `https://${p.host}/v2/?meetingjoin=true#/meet/${p.id}` + (p.pass ? `?p=${encodeURIComponent(p.pass)}&anon=true` : "?anon=true");
 }
 
+/** Teams accepts guest names of letters, numbers, spaces and - ' . _ @ only ("Recorder (Eric)" keeps Join disabled; seen live 2026-12-02). */
+export function teamsName(name: string): string {
+  const n = name.replace(/[^\p{L}\p{N} '._@-]+/gu, " ").replace(/\s+/g, " ").trim();
+  return n || "Recorder";
+}
+
 export class TeamsSession implements CaptureSession {
   readonly url: string;
   private browser?: Browser;
   private page?: Page;
+  private ctx?: BrowserContext;
   private dead = false;
   private lastClick = 0;
   needsEmail = false;
@@ -95,7 +106,10 @@ export class TeamsSession implements CaptureSession {
   onSpeaker: (name: string) => void = () => {};
   onCaption: (text: string) => void = () => {};
 
-  constructor(link: string, private displayName: string, private width: number, private height: number) {
+  private displayName: string;
+  private joined = false;
+  constructor(link: string, displayName: string, private width: number, private height: number, private authFile: string | null = null) {
+    this.displayName = teamsName(displayName);
     this.url = webClientUrl(link);
   }
 
@@ -114,7 +128,11 @@ export class TeamsSession implements CaptureSession {
         "--disable-dev-shm-usage", "--no-first-run", "--disable-infobars"],
     });
     this.browser.on("disconnected", () => this.markDead("disconnected"));
-    const ctx: BrowserContext = await this.browser.newContext({ viewport: null });
+    // A saved sign-in (logins.ts, optional) joins as that account; without one, as a guest.
+    const signedIn = !!this.authFile && existsSync(this.authFile);
+    const ctx: BrowserContext = await this.browser.newContext({ viewport: null, ...(signedIn ? { storageState: this.authFile! } : {}) });
+    this.ctx = ctx;
+    if (signedIn) log.info(`using the saved sign-in from ${this.authFile}`);
     // Microphone only (the container's default source is silent and mediaGuard disables every track); never the camera.
     for (const origin of ["https://teams.microsoft.com", "https://teams.live.com"]) {
       await ctx.grantPermissions(["microphone"], { origin }).catch(() => undefined);
@@ -133,6 +151,13 @@ export class TeamsSession implements CaptureSession {
   }
 
   async close(): Promise<void> {
+    // Microsoft rotates its cookies: after a meeting we got into, keep the refreshed ones so the sign-in stays good.
+    if (this.authFile && existsSync(this.authFile) && this.ctx && this.joined && !this.dead) {
+      try {
+        const st = await withTimeout(this.ctx.storageState(), 5_000);
+        if (st !== TIMEOUT) saveStorageState(this.authFile, st);
+      } catch (e) { log.warn("couldn't refresh the saved sign-in", e); }
+    }
     try { await withTimeout(this.browser?.close() ?? Promise.resolve(), 15_000); } catch { /* already gone */ }
   }
 
@@ -179,6 +204,7 @@ export class TeamsSession implements CaptureSession {
     let best = "loading";
     for (const a of answers as string[]) if ((PRIORITY[a] ?? 0) > (PRIORITY[best] ?? 0)) best = a;
     // The "continue on this browser" launcher has no name box yet: it reads as loading, advance() clicks through it.
+    if (best === State.IN_MEETING) this.joined = true;
     return best as State;
   }
 
@@ -234,6 +260,7 @@ export const teams: Platform = {
   label: "Microsoft Teams",
   methods: ["screen"],
   savedLogin: false,
+  loginId: "teams",
 
   match: (link) => parse(link) !== null,
 
@@ -264,6 +291,6 @@ export const teams: Platform = {
   publicUrl(link) { return parse(link) ? link.trim() : undefined; },
 
   create(link, o: SessionOpts) {
-    return new TeamsSession(link, o.displayName, o.width, o.height);
+    return new TeamsSession(link, o.displayName, o.width, o.height, o.auth);
   },
 };

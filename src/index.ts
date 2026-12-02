@@ -15,8 +15,9 @@ import { platformFor } from "./platforms/registry.js";
 import type { CaptureMethod } from "./platforms/types.js";
 
 const USAGE = `usage: minutes --link <zoom link or id> --start <ISO datetime> [options]
-       minutes login --auth <file>   sign in once in a browser window, save the session
-       minutes check-login [--auth <file>]   is the saved session still signed in? (refreshes it)
+       minutes login [--platform zoom|teams] [--auth <file>]   sign in once in a browser window, save the session
+                                          (Teams is optional: without it the recorder joins as a guest)
+       minutes check-login [--platform zoom|teams] [--auth <file>]   is the saved session still signed in? (refreshes it)
        minutes serve [--port 8080] [--auth <file>] [--max-jobs 2]
                                           web interface: schedule meetings, replay recordings
                                           (sign in with an account, see "user"; BACKUP_DIR
@@ -44,7 +45,7 @@ const USAGE = `usage: minutes --link <zoom link or id> --start <ISO datetime> [o
   --method <screen|stream> how to capture, default: the platform's first
   --lead-min <n>           join this early, default 15
   --no-show-min <n>        give up if not started by start+n, default 120
-  --rejoin-wait-min <n>    after a drop, waiting room this long = ended, default 10
+  --rejoin-wait-min <n>    after a drop, waiting room (or lobby) this long = ended, default 30
   --reconnect-grace-s <n>  ride out Zoom's own reconnect, default 45
   --max-hours <n>          hard cap, default 6
   --archive                the link is a finished video to import (Granicus clip): no start to wait for
@@ -69,7 +70,7 @@ function parse(): Config {
       method: { type: "string" },
       "lead-min": { type: "string", default: "15" },
       "no-show-min": { type: "string", default: "120" },
-      "rejoin-wait-min": { type: "string", default: "10" },
+      "rejoin-wait-min": { type: "string", default: "30" },
       "reconnect-grace-s": { type: "string", default: "45" },
       "max-hours": { type: "string", default: "6" },
       archive: { type: "boolean", default: false },
@@ -142,23 +143,20 @@ function parse(): Config {
   };
 }
 
-if (process.argv[2] === "login") {
+if (process.argv[2] === "login" || process.argv[2] === "check-login") {
   const { values } = parseArgs({
     args: process.argv.slice(3),
-    options: { auth: { type: "string", default: process.env.CAPTURE_AUTH ?? "auth/zoom-auth.json" } },
+    options: { auth: { type: "string" }, platform: { type: "string", default: "zoom" } },
     strict: true,
   });
-  process.exit(await login(values.auth!));
-}
-
-if (process.argv[2] === "check-login") {
-  const { values } = parseArgs({
-    args: process.argv.slice(3),
-    options: { auth: { type: "string", default: process.env.CAPTURE_AUTH ?? "auth/zoom-auth.json" } },
-    strict: true,
-  });
+  const { loginKind } = await import("./logins.js");
+  const kind = loginKind(values.platform!);
+  if (!kind) fail(`--platform must be zoom or teams`);
+  // Zoom's file is CAPTURE_AUTH (as ever); Teams' is TEAMS_AUTH, next to it by default.
+  const file = values.auth ?? (kind!.id === "teams" ? process.env.TEAMS_AUTH ?? "auth/teams-auth.json" : process.env.CAPTURE_AUTH ?? "auth/zoom-auth.json");
+  if (process.argv[2] === "login") process.exit(await login(file, kind));
   const { checkLogin } = await import("./session.js");
-  const r = await checkLogin(values.auth!);
+  const r = await checkLogin(file, kind);
   console.log(`${r.state}: ${r.detail}`);
   process.exit(r.state === "ok" ? 0 : 1);
 }
@@ -354,7 +352,7 @@ if (process.argv[2] === "serve") {
     logUserAgent: env.LOG_USER_AGENT === "1",
     metricsPort: env.METRICS_PORT ? n("METRICS_PORT", env.METRICS_PORT, 1) : undefined,
     keepAudioDays: keepAudioEnv(env.KEEP_AUDIO_DAYS),
-    out: v.out!, auth: v.auth ?? null, defaultName: v.name!,
+    out: v.out!, auth: v.auth ?? null, teamsAuth: env.TEAMS_AUTH || undefined, defaultName: v.name!,
     leadMs: n("lead-min", v["lead-min"]) * 60_000, noShowMs: n("no-show-min", v["no-show-min"]) * 60_000,
     maxConcurrent: n("max-jobs", v["max-jobs"], 1),
     width: n("width", env.CAPTURE_WIDTH ?? "1920", 1), height: n("height", env.CAPTURE_HEIGHT ?? "1080", 1),

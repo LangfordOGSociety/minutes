@@ -89,6 +89,20 @@ captures).
   from the homelab IP, no active-speaker or caption markers yet (transcript is by voice), a measured audio peak of 0. Run the first one on a meeting you
   can lose with `CAPTURE_DEBUG=1` and turn the dumps into classifier cases. The PrimeGov parser's Teams link (the "Meeting Links" page) is now ALSO
   the meeting's `link` while it can still be joined (start + 8 h), so a feed set to `auto` records it; Saanich is `list_only` until an admin decides.
+- `src/logins.ts` saved sign-ins (Zoom needed, Teams optional): a `LoginKind` each (sign-in page, a page only a signed-in browser reaches, which
+  hosts' cookies belong to it) and `sanitizeState` / `describeState` for the file (a Playwright storage state = live credentials: written 0600, never
+  returned or audited beyond counts, an upload is cut down to the platform's own hosts). `minutes login|check-login [--platform zoom|teams]`
+  (Teams file: `TEAMS_AUTH`, default `<out>/.auth/teams-auth.json` on the server); a human signs in, no password is ever typed by the app.
+  `SessionKeeper` takes a `kind` (state in `session.json` / `session-teams.json`; an optional sign-in that is missing alerts nobody). Each capture
+  gets its own platform's file (`Scheduler` `authFor`; Teams only when the file exists, else it joins as a guest; Teams writes refreshed cookies
+  back after a meeting it got into). Admin `/admin#signins` (`/api/admin/sessions`, `GET` list with state + file counts/dates, `POST :id/check`,
+  `POST :id/upload {state}`, `DELETE :id`; audited login.check/upload/remove): a page can't read microsoft.com or zoom.us cookies, so the only
+  way into the app is the file `minutes login` saved, uploaded by an admin. Teams' signed-in check and the sign-in page URL are NOT verified live.
+- The way into a meeting is noted as it happens (runner events `join_attempt`, `join_waiting`, `join_admitted` with `waitedMs`,
+  `join_not_admitted` after the wait ran out or when the platform refused): in the manifest and log, then in the meeting's history
+  (`join_started|join_waiting|join_admitted|join_not_admitted`, pipeline kinds like `recording_*`: public, on the meeting page, not in the site news,
+  `Recording.timeline.access`, `background.ts`). `--rejoin-wait-min` (a waiting room / lobby after a drop) is now 30 minutes; a first join waits
+  until start + `--no-show-min` (120).
 - `src/platforms/zoom.ts` Playwright session + the `zoom` Platform. **All Zoom-specific markers live in `MARKERS`.**
   `pageAgent()` is injected into every frame with `addInitScript`; it must stay
   self-contained (it's serialized, so no references outside the function).

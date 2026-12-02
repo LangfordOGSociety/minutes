@@ -66,6 +66,7 @@ table.list th { color: var(--muted); font-weight: 600; }
   <a href="/admin#captures">Captures</a>
   <a href="/admin#recordings">Recordings</a>
   <a href="/admin#people">People &amp; access</a>
+  <a href="/admin#signins">Sign-ins</a>
   <a href="/admin#audit">Audit log</a>
   <a href="/admin/feeds" aria-current="page">Feeds<span class="badge" id="b-review" hidden></span></a>
   <a href="/admin/flags">Reports<span class="badge" id="b-flags" hidden></span></a>

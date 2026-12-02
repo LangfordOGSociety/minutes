@@ -64,17 +64,17 @@ export interface PublicMeeting {
 }
 
 export type PublicChangeKind = "added" | "date_changed" | "time_changed" | "cancelled" | "reinstated" |
-  "document_added" | "document_changed" | "document_removed" | "recording_started" | "recording_ended" | "stitch_started" | "stitch_ended" |
+  "document_added" | "document_changed" | "document_removed" | "join_started" | "join_waiting" | "join_admitted" | "join_not_admitted" | "recording_started" | "recording_ended" | "stitch_started" | "stitch_ended" |
   "encoding_started" | "encoding_ended" | "transcript_started" | "transcript_done" | "transcript_failed";
 
 /** The kinds of change the public sees. Not link changes, review decisions, merges, feed removals. */
 export const PUBLIC_KINDS: ChangeKind[] = ["added", "date_changed", "time_changed", "cancelled", "reinstated",
-  "document_added", "document_changed", "document_removed", "recording_started", "recording_ended", "stitch_started", "stitch_ended",
+  "document_added", "document_changed", "document_removed", "join_started", "join_waiting", "join_admitted", "join_not_admitted", "recording_started", "recording_ended", "stitch_started", "stitch_ended",
   "encoding_started", "encoding_ended", "transcript_started", "transcript_done", "transcript_failed"];
 
 /** The kinds that are the meeting's own story, and the ones that are the pipeline's bookkeeping: a meeting's history shows both, but the site-wide
  *  "recent updates" and /api/changes carry only the first. */
-export const PIPELINE_KINDS: ChangeKind[] = ["recording_started", "recording_ended", "stitch_started", "stitch_ended", "encoding_started", "encoding_ended", "transcript_started"];
+export const PIPELINE_KINDS: ChangeKind[] = ["join_started", "join_waiting", "join_admitted", "join_not_admitted", "recording_started", "recording_ended", "stitch_started", "stitch_ended", "encoding_started", "encoding_ended", "transcript_started"];
 export const NEWS_KINDS: ChangeKind[] = PUBLIC_KINDS.filter((k) => !PIPELINE_KINDS.includes(k));
 
 export interface PublicChange {

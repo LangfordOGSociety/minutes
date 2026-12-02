@@ -1123,12 +1123,31 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.isHidden("#tryrow"), true);
   });
 
+  it("admin: the Sign-ins tab shows Zoom and Teams, how to sign in again, and an upload that takes only a file", async () => {
+    await app.accounts.create({ email: "signer@example.com", role: "admin", password: "signer password 1", verified: true });
+    const page = await signIn("signer@example.com", "signer password 1", "/admin#signins");
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.waitForSelector("#signlist .signcard:has-text('Microsoft Teams')");
+    assert.equal(await page.locator("#signlist .signcard").count(), 2);
+    const teams = page.locator("#signlist .signcard", { hasText: "Microsoft Teams" });
+    assert.match(await teams.textContent() ?? "", /Optional.*guest/);
+    await teams.locator("summary").click();
+    assert.match(await teams.locator("code").textContent() ?? "", /^minutes login --platform teams/);
+    assert.equal(await teams.locator("input[type=file]").count(), 1);
+    assert.equal(await teams.locator("button:has-text('Use this file')").isDisabled(), true, "nothing chosen yet");
+    // The tab bar is the same everywhere.
+    await page.goto(base + "/admin/flags");
+    assert.equal(await page.getAttribute("#tabs a:has-text('Sign-ins')", "href"), "/admin#signins");
+    assert.deepEqual(errors, []);
+  });
+
   it("admin: Feeds in the tab shell with the form folded away, readable audit sentences, a tidier overview and people page", async () => {
     const u = await app.accounts.create({ email: "tidy@example.com", role: "admin", password: "tidy password 1", verified: true });
     const page = await signIn("tidy@example.com", "tidy password 1", "/admin/feeds");
     // Feeds sits in the same tab bar as the other admin pages, current there, with the add form closed.
     await page.waitForSelector("#tabs a[aria-current='page']:has-text('Feeds')");
-    assert.equal(await page.locator("#tabs a").count(), 7);                                               // Reports is the seventh
+    assert.equal(await page.locator("#tabs a").count(), 8);                                               // Reports is the eighth
     assert.equal(await page.getAttribute("#tabs a:has-text('Reports')", "href"), "/admin/flags");
     assert.equal(await page.isHidden("#formbox"), true);
     await page.click("#addbtn");

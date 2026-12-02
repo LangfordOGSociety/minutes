@@ -617,6 +617,7 @@ export const zoom: Platform = {
   label: "Zoom",
   methods: ["screen"],
   savedLogin: true,
+  loginId: "zoom",
 
   match(link) {
     const s = link.trim();

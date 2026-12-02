@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { checkLink, findLink, platformFor } from "../src/platforms/registry.js";
-import { teams, webClientUrl } from "../src/platforms/teams.js";
+import { teams, teamsName, webClientUrl } from "../src/platforms/teams.js";
 
 const MEETUP = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_OWUzMTIwNmItYmZjNi00OWFjLTk3N2ItOTY0Mzc1YmI2NmY4%40thread.v2/0?context=%7b%22Tid%22%3a%22x%22%7d";
 const MEET = "https://teams.microsoft.com/meet/123456789012?p=AbCdEf";
@@ -30,6 +30,12 @@ describe("teams links", () => {
     assert.equal(teams.publicId(MEET), "123456789012");
     assert.equal(teams.publicId(MEETUP), "OWUzMTIw");
     assert.equal(teams.publicUrl?.(MEETUP), MEETUP);
+  });
+
+  it("guest names keep to what Teams accepts (seen live: parentheses disable Join)", () => {
+    assert.equal(teamsName("Recorder (Eric)"), "Recorder Eric");
+    assert.equal(teamsName("Minutes bot - O'Brien_1@x."), "Minutes bot - O'Brien_1@x.");
+    assert.equal(teamsName("(((  )))"), "Recorder");
   });
 
   it("finds an invite in free text, after Zoom", () => {
@@ -61,7 +67,8 @@ describe("teams page classifier (synthetic pages)", { skip: skip() }, () => {
 
   const cases: [string, string, string][] = [
     ["prejoin", `<input data-tid="prejoin-display-name-input"><button>Join now</button>`, "prejoin"],
-    ["lobby", `<p>Someone in the meeting should let you in soon.</p>`, "waiting"],
+    ["lobby (wording seen live 2026-12-02)", `<h1>Hi, Recorder test. Someone will let you in shortly.</h1><p>ADP Meeting</p>`, "waiting"],
+    ["lobby (guess)", `<p>Someone in the meeting should let you in soon.</p>`, "waiting"],
     ["in the meeting", `<button id="hangup-button">Leave</button><div>chat: the meeting has ended, I think</div>`, "in_meeting"],
     ["in the meeting, ended dialog", `<button id="hangup-button">Leave</button><div role="dialog">The meeting has ended</div>`, "ended"],
     ["in the meeting, reconnecting", `<button id="hangup-button">Leave</button><div role="alert">Reconnecting...</div>`, "reconnecting"],
