@@ -163,8 +163,8 @@ export class SessionKeeper {
 
   private async tick(): Promise<void> {
     if (this.ticking || this.running || this.captureRunning()) return;
-    // No capture has ever used the login: nothing to keep alive.
-    if (!this.loginJobs().length) return;
+    // Nothing uses the login: nothing to keep alive, unless it is one we keep warm and there is a saved file to keep.
+    if (!this.loginJobs().length && !(this.kind.keepWarm && this.o.auth && existsSync(this.o.auth))) return;
     this.ticking = true;
     try {
       const now = Date.now();

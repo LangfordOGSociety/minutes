@@ -93,7 +93,7 @@ captures).
   hosts' cookies belong to it) and `sanitizeState` / `describeState` for the file (a Playwright storage state = live credentials: written 0600, never
   returned or audited beyond counts, an upload is cut down to the platform's own hosts). `minutes login|check-login [--platform zoom|teams]`
   (Teams file: `TEAMS_AUTH`, default `<out>/.auth/teams-auth.json` on the server); a human signs in, no password is ever typed by the app.
-  `SessionKeeper` takes a `kind` (state in `session.json` / `session-teams.json`; an optional sign-in that is missing alerts nobody). Each capture
+  `SessionKeeper` takes a `kind` (Teams is `keepWarm`: a saved file is checked and refreshed daily even with no Teams capture scheduled; Zoom only while a capture uses it; state in `session.json` / `session-teams.json`; an optional sign-in that is missing alerts nobody). Each capture
   gets its own platform's file (`Scheduler` `authFor`; Teams only when the file exists, else it joins as a guest; Teams writes refreshed cookies
   back after a meeting it got into). Admin `/admin#signins` (`/api/admin/sessions`, `GET` list with state + file counts/dates, `POST :id/check`,
   `POST :id/upload {state}`, `DELETE :id`; audited login.check/upload/remove): a page can't read microsoft.com or zoom.us cookies, so the only

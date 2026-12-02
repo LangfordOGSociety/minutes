@@ -14,6 +14,8 @@ export interface LoginKind {
   label: string;
   /** Guests can join without it: a missing sign-in is not a problem (no alert). */
   optional: boolean;
+  /** Keep a saved sign-in refreshed (a daily check) even while no scheduled capture uses it, so it is still good when one does. */
+  keepWarm: boolean;
   signInUrl: string;
   /** A page that is only reachable when signed in (a signed-out browser is sent to a sign-in page). */
   checkUrl: string;
@@ -29,7 +31,7 @@ export interface LoginKind {
 export const ZOOM_SIGNED_IN = /^https:\/\/([a-z0-9-]+\.)?zoom\.us\/(myhome|profile|meeting|user|home)|^https:\/\/app\.zoom\.us\/wc\/home/i;
 
 export const zoomLogin: LoginKind = {
-  id: "zoom", label: "Zoom", optional: false,
+  id: "zoom", label: "Zoom", optional: false, keepWarm: false,
   signInUrl: "https://zoom.us/signin", checkUrl: "https://zoom.us/profile",
   signedIn: (url) => ZOOM_SIGNED_IN.test(url),
   host: /(^|\.)zoom\.us$/i, file: "zoom-auth.json",
@@ -37,7 +39,7 @@ export const zoomLogin: LoginKind = {
 
 /** NOT VERIFIED LIVE: a signed-out browser is sent from teams.microsoft.com/v2/ to a Microsoft sign-in host (login.microsoftonline.com, login.live.com); a signed-in one stays. */
 export const teamsLogin: LoginKind = {
-  id: "teams", label: "Microsoft Teams", optional: true,
+  id: "teams", label: "Microsoft Teams", optional: true, keepWarm: true,
   signInUrl: "https://teams.microsoft.com/v2/", checkUrl: "https://teams.microsoft.com/v2/",
   signedIn(url) {
     try {
