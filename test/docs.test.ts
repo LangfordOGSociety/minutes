@@ -115,7 +115,7 @@ describe("mirroring and join links", () => {
     assert.match(det2[1].effect, /replaced Zoom 88604377392/);
     assert.equal((await meetingOf(admin, "Special Council Meeting")).link, "Zoom 81234567890");
 
-    // The documents stop naming an ID (the revised one is pulled, and the others have none): removed is recorded, the link stays.
+    // The documents stop naming an ID (the revised one is pulled, and the others have none): removed is recorded and the link taken from a document is cleared.
     src.state.meetings = [{ id: "s1", title: "Special Council Meeting", body: "Special Council Meeting", start, documents: [doc("Meeting Notice", 19550)] }];
     await run();
     text.current = "no id here";
@@ -125,8 +125,8 @@ describe("mirroring and join links", () => {
     const gone = h.filter((c) => c.kind === "link_removed");
     assert.equal(gone.length, 1);
     assert.deepEqual(gone[0].before, { link: "Zoom 81234567890" });
-    assert.match(gone[0].effect, /link is unchanged/);
-    assert.equal((await meetingOf(admin, "Special Council Meeting")).link, "Zoom 81234567890");
+    assert.match(gone[0].effect, /was cleared/);
+    assert.equal((await meetingOf(admin, "Special Council Meeting")).link, "");
     // The pulled document keeps its stored copy.
     const kept = app.docs.list(m.id).find((d) => d.title === "Dial in Instructions")!;
     assert.ok(kept.goneAt && kept.status === "stored" && existsSync(app.docs.filePath(kept)!));

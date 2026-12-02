@@ -447,8 +447,19 @@ export class Sync implements Applier {
     const cur = this.meetings.get(m.id)!;
     if (!norm || !shown) {
       if (!lastShown) return;
+      // An ID the city withdrew (e.g. a dial-in document replaced by a new one) must not be joined later: if the link
+      // still is the one taken from a document, clear it and cancel the captures that haven't launched.
+      let effect = "the documents no longer name a meeting ID; the meeting's link is unchanged";
+      if (cur.link && shownLink(cur.link) === lastShown) {
+        cur.link = "";
+        cur.platform = "";
+        this.meetings.save(cur);
+        let n = 0;
+        try { n = this.sched.cancelMeetingJobs(cur.id); } catch (e) { log.warn(`couldn't cancel captures of ${cur.slug}`, e); }
+        effect = `the documents no longer name a meeting ID; the link taken from them was cleared${n ? ` and ${n} scheduled capture${n === 1 ? "" : "s"} cancelled` : ""}`;
+      }
       this.logChange({ meetingId: m.id, feedId: m.feedId ?? null, runId: null, kind: "link_removed", before: { link: lastShown },
-        after: null, effect: "the documents no longer name a meeting ID; the meeting's link is unchanged" }, now);
+        after: null, effect }, now);
       return;
     }
     const curShown = shownLink(cur.link);

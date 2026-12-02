@@ -47,6 +47,15 @@ describe("outcomes in words", () => {
 });
 
 describe("capture messages", () => {
+  it("an invalid join is emailed once, while the capture keeps retrying", (t) => {
+    const { ops, sent } = world(t);
+    const ev: JobEvent = { kind: "invalid", job: job({ status: "running" }) };
+    ops.job(ev); ops.job(ev);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /^Can't join yet: Regular Council Meeting: .* says the meeting doesn't exist/);
+    assert.equal(sent[0].priority, "high");
+  });
+
   it("started, finished well, finished badly, overdue: once each, in plain words, nothing secret", (t) => {
     const { ops, sent } = world(t);
     const ev = (kind: JobEvent["kind"], o: Partial<Job> = {}): JobEvent => ({ kind, job: job(o) });
