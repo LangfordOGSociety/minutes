@@ -411,6 +411,14 @@ captures).
   different words) and resolves; "Mark fixed" (e.g. a voice renamed: the card links to the transcript's speakers pane) and "Dismiss" resolve
   without editing; acting on one report acts on every open report of its line; "Reopen". Search re-indexes when the edits file changes.
   Not built: a per-line speaker override (a wrong speaker is fixed by renaming the voice), notifying the operator of new reports.
+- `src/suggestions.ts` names readers suggest for unnamed voices (migration 23 `speaker_suggestions`; on `/admin/flags` above the reports). A voice
+  still called "Speaker N" (`isUnnamedLabel`: not a Zoom name, not named by hand) gets a "Who is this?" button on its lines on the meeting page
+  (`addSuggest` in common.ts; admins don't see it, they rename in place): a name and how they know. `POST /api/meetings/:id/speakers {label, name,
+  note}` (anyone; 10 an hour per client, counted once it was a real suggestion; hidden `website` field; refused when the voice is named now or
+  isn't in the transcript). Nothing shows publicly until an admin accepts: the admin card lists the names by how many readers said each (same
+  name ignoring case and punctuation), the voice's first line, the notes; "Accept this name" (spelling fixable) writes `speaker-names.json` exactly
+  like a hand rename (audited as speakers.update, search re-indexed) and closes the voice's other open suggestions; "Reject" closes one name.
+  The Reports tab's count is open reports + open suggestions.
 - Transcribe again: `POST /api/admin/recordings/:slug/retranscribe`
   (admin) deletes `transcript.status.json`; the transcriber's `pending()`
   picks up any recording with a video and no up-to-date status, so that

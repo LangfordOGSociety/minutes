@@ -65,6 +65,8 @@
  *   GET    /admin/feeds              feeds: where meetings are found (pages/feeds.ts)
  *   GET    /admin/flags              reports on transcript lines, to review (pages/flags.ts)
  *   POST   /api/meetings/:id/flags   {index, start, reason, comment}: a reader reports a transcript line (public, 10 an hour per client)
+ *   POST   /api/meetings/:id/speakers {label, name, note}: a reader suggests a name for a voice still called Speaker N (public, 10 an hour per client)
+ *   GET    /api/admin/speaker-suggestions   the open suggestions by voice; POST .../:id/accept {name?} | .../:id/reject
  *   GET    /api/admin/flags?status=open|resolved|dismissed|all&reason=   the reports and their counts
  *   POST   /api/admin/flags/:id/resolve {action: corrected|fixed|dismissed, text?, note?}: every open report of that line
  *   POST   /api/admin/flags/:id/reopen
@@ -155,6 +157,7 @@ import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
 import { VoiceError, Voices, bestTurns, moveEmbeddings } from "./voices.js";
 import { FlagError, Flags, REASONS, type Action } from "./flags.js";
+import { SuggestionError, Suggestions, cleanSuggestedName, isUnnamedLabel } from "./suggestions.js";
 import { FLAGS_PAGE } from "./pages/flags.js";
 import { WebhookError, Webhooks, type DeliveryResult, type WebhookEvent } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
@@ -438,6 +441,8 @@ export interface App {
   voices: Voices;
   /** Reports on transcript lines (flags.ts): readers make them, admins review them. */
   flags: Flags;
+  /** Names readers suggest for voices nobody has named (suggestions.ts). */
+  suggestions: Suggestions;
   /** Email alert matches for meetings not handled yet (it also runs after each search index pass). */
   processAlerts(): Promise<number>;
   /** Re-read transcripts into the search index now (it also runs by itself). */
@@ -469,6 +474,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   const mailsByAccount = new FailureLimiter(3, 3_600_000);
   // Full-text search is the one public endpoint that does real work per request: 60 a minute per client.
   const searchesByIp = new FailureLimiter(o.searchesPerMinute ?? 60, 60_000);
+  const suggestByIp = new FailureLimiter(10, 3_600_000);   // names suggested for voices an hour per client (suggestions.ts)
   const flagsByIp = new FailureLimiter(10, 3_600_000);   // reports on transcript lines an hour per client (flags.ts)
   const mcpByIp = new FailureLimiter(10, 60_000);   // refused MCP attempts (no or bad token) a minute per client
   const mcpByToken = new FailureLimiter(120, 60_000);   // MCP calls a minute per token
@@ -623,6 +629,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   let noteDelivery: (event: string, result: DeliveryResult) => void = () => {};
   const webhooks = new Webhooks(db, { onDelivery: (event, result) => noteDelivery(event, result) });
   const flags = new Flags(db);
+  const suggestions = new Suggestions(db);
   /** The original segments of a transcript for a report (start, words, label), read again only when the file changed. */
   const flagSegs = new Map<string, { stamp: string; segs: { start: number; text: string; label: string }[] }>();
   const segmentsOf = (slug: string, file: string): { start: number; text: string; label: string }[] | null => {
@@ -1172,6 +1179,27 @@ export function createApp(o: ServeOpts, entry: string): App {
           return e ? [{ meeting: { id: e.p.id, title: e.p.title, body: e.p.body, source: e.p.source, sourceColor: e.p.sourceColor, start: e.p.start }, t: Math.floor(h.start), speaker: h.speaker || null, parts: h.parts,
             url: `/m/${encodeURIComponent(e.p.id)}?t=${Math.floor(h.start)}` }] : [];
         }) });
+      }
+      if (rp[0] === "api" && rp[1] === "meetings" && rp.length === 4 && rp[3] === "speakers" && method === "POST") {
+        // A reader suggests a name for a voice still called "Speaker N" (suggestions.ts). Admins decide; nothing shows until they accept.
+        if (!allow("watch")) return;
+        const body = await jsonBody();
+        if (!body) return;
+        if (typeof body.website === "string" && body.website) return send(res, 201, { ok: true });
+        const wait = suggestByIp.blockedFor(ip);
+        if (wait > 0) { res.setHeader("Retry-After", String(Math.ceil(wait / 1000))); return send(res, 429, { error: "that's a lot of suggestions: please try again in a while" }); }
+        const e = publicSite().find(rp[2]);
+        const file = e?.rec?.public ? e.rec.files.transcript : undefined;
+        if (!e || !e.rec || !file) return send(res, 404, { error: "no such transcript" });
+        const label = String(body.label ?? "");
+        const segs = segmentsOf(e.rec.slug, file);
+        if (!segs || !isUnnamedLabel(label) || !segs.some((x) => x.label === label)) return send(res, 400, { error: "that isn't a voice in this transcript" });
+        if (readNames(path.join(o.out, e.rec.slug))[label]) return send(res, 409, { error: "this voice has a name now: reload the page" });
+        try {
+          const r = suggestions.create({ recSlug: e.rec.slug, meetingSlug: e.p.id, meetingTitle: e.p.title, label, name: body.name, note: body.note, userId: user?.id ?? null });
+          suggestByIp.fail(ip);   // counted once it was a real suggestion: a typo in the form doesn't use up the hour
+          return send(res, 201, { ok: true, duplicate: r.duplicate });
+        } catch (err) { if (err instanceof SuggestionError) return send(res, err.status, { error: err.message }); throw err; }
       }
       if (rp[0] === "api" && rp[1] === "meetings" && rp.length === 4 && rp[3] === "flags" && method === "POST") {
         // A reader reports a transcript line (flags.ts). No account needed; limited per client address, and a hidden field only a bot fills.
@@ -1894,12 +1922,51 @@ export function createApp(o: ServeOpts, entry: string): App {
             return send(res, 200, s);
           }
         }
+        if (what === "speaker-suggestions") {
+          // Names readers suggested for voices nobody has named: accept one (it becomes the voice's name) or reject it.
+          try {
+            if (parts.length === 3 && read) {
+              const byRec = new Map<string, ReturnType<typeof labelsOf>>();
+              const ctx = (slug: string) => {
+                if (!byRec.has(slug)) { try { byRec.set(slug, labelsOf(JSON.parse(readFileSync(path.join(o.out, slug, `${slug}.transcript.json`), "utf8")))); } catch { byRec.set(slug, []); } }
+                return byRec.get(slug)!;
+              };
+              return send(res, 200, { voices: suggestions.openByVoice().map((v) => {
+                const l = ctx(v.recSlug).find((x) => x.label === v.label);
+                return { ...v, seconds: l?.seconds ?? 0, segments: l?.segments ?? 0, first: l?.first ?? null, named: readNames(path.join(o.out, v.recSlug))[v.label] ?? null };
+              }) });
+            }
+            if (id && parts.length === 5 && sub === "accept" && method === "POST") {
+              const body = await jsonBody();
+              if (!body) return;
+              const sg = suggestions.get(id);
+              if (!sg) return send(res, 404, { error: "no such suggestion" });
+              const name = cleanSuggestedName(body.name === undefined || body.name === "" ? sg.name : body.name);
+              const dir = path.join(o.out, sg.recSlug), before = readNames(dir);
+              if (before[sg.label]) return send(res, 409, { error: `${sg.label} is already named ${before[sg.label]}: rename it in the transcript instead` });
+              const r = suggestions.accept(id, actor.label);
+              writeNames(dir, { ...before, [sg.label]: name });
+              audit.record(actor, "speakers.update", { type: "recording", id: sg.recSlug, label: sg.recSlug }, before, { [sg.label]: name, from: "a reader's suggestion" });
+              syncSearch(true);
+              return send(res, 200, { ok: true, name, accepted: r.accepted, rejected: r.rejected });
+            }
+            if (id && parts.length === 5 && sub === "reject" && method === "POST") {
+              const sg = suggestions.get(id);
+              const n = suggestions.reject(id, actor.label);
+              audit.record(actor, "suggestion.reject", { type: "recording", id: sg?.recSlug ?? id, label: sg?.recSlug ?? id }, { name: sg?.name, voice: sg?.label }, null);
+              return send(res, 200, { ok: true, count: n });
+            }
+          } catch (err) {
+            if (err instanceof SuggestionError) return send(res, err.status, { error: err.message });
+            throw err;
+          }
+        }
         if (what === "flags") {
           // Reports on transcript lines: review, correct, mark fixed or dismiss (flags.ts, edits.ts).
           try {
             if (parts.length === 3 && read) {
               const sp = url.searchParams, st = sp.get("status");
-              return send(res, 200, { counts: flags.counts(), reasons: REASONS,
+              return send(res, 200, { counts: { ...flags.counts(), suggestions: suggestions.countOpen() }, reasons: REASONS,
                 flags: flags.list({ status: st === "open" || st === "resolved" || st === "dismissed" || st === "all" ? st : "open", reason: sp.get("reason") ?? undefined, limit: int(sp.get("limit"), 200, 1, 500), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) }) });
             }
             if (id && parts.length === 5 && sub === "resolve" && method === "POST") {
@@ -2064,7 +2131,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
 
   return {
-    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices, flags,
+    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices, flags, suggestions,
     async close() {
       server.close();
       server.closeAllConnections();

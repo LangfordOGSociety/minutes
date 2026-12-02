@@ -436,7 +436,7 @@ $("form").addEventListener("submit", function (ev) {
 
 renderMe($("me"), true);
 load();
-aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) { var b = $("b-flags"); b.hidden = !d.counts.open; b.textContent = String(d.counts.open); }, function () {});
+aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) { var b = $("b-flags"), n = d.counts.open + (d.counts.suggestions || 0); b.hidden = !n; b.textContent = String(n); }, function () {});
 // Feeds only: a refresh of the meeting lists would close open histories.
 setInterval(function () { if (!document.hidden) load(true); }, 15000);
 </script>

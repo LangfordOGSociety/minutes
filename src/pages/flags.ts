@@ -62,6 +62,11 @@ textarea { width: 100%; min-height: 70px; padding: 8px 10px; border: 1px solid v
   <a href="/admin/flags" aria-current="page">Reports<span class="badge" id="b-flags" hidden></span></a>
 </nav>
 <main>
+  <section id="sugsec" hidden>
+    <h2>Suggested speaker names</h2>
+    <p class="hint">Readers suggested who a voice is. Accept a name (you can fix its spelling first) and it becomes the voice's name everywhere, as if you had typed it in the transcript; reject one that is wrong. Nothing a reader suggests is shown until you accept it.</p>
+    <div id="suggestions"></div>
+  </section>
   <h2>Reports on transcripts</h2>
   <p class="hint">Readers flag a transcript line they think is wrong. Correct the words (shown on the public page, in search and in downloads straight away, and kept beside the transcript so a re-run doesn't lose them), say it was fixed another way, or dismiss it. Readers never see these reports.</p>
   <div class="filters">
@@ -81,9 +86,9 @@ function $(id) { return document.getElementById(id); }
 var REASONS = {}, COUNTS = null;
 
 function setBadge(c) {
-  var b = $("b-flags");
-  b.hidden = !c.open;
-  b.textContent = String(c.open);
+  var b = $("b-flags"), n = c.open + (c.suggestions || 0);
+  b.hidden = !n;
+  b.textContent = String(n);
   b.className = "badge" + (c.private ? " bad" : "");
   b.title = c.private ? c.private + " report(s) of private information" : "";
 }
@@ -145,6 +150,42 @@ function card(g) {
   return c;
 }
 
+// Names readers suggested for voices still called "Speaker N": one card per voice, its names by how many readers said them.
+function suggestionCard(v) {
+  var c = el("div", { "class": "card" });
+  c.appendChild(el("div", { "class": "head" },
+    el("a", { href: "/m/" + encodeURIComponent(v.meetingSlug) + (v.first ? "?t=" + Math.floor(v.first.t) : ""), target: "_blank", rel: "noopener", text: v.meetingTitle + (v.first ? " at " + hms(v.first.t) : "") }),
+    el("span", { "class": "spk", text: v.label }),
+    el("span", { "class": "hint", text: v.seconds ? hms(v.seconds) + " spoken · " + v.segments + (v.segments === 1 ? " line" : " lines") : "" })));
+  if (v.first) c.appendChild(el("div", { "class": "quote", text: v.first.text }));
+  if (v.named) c.appendChild(el("div", { "class": "msg err", text: "This voice is named " + v.named + " now. Reject these, or rename it in the transcript." }));
+  v.names.forEach(function (n) {
+    var msg = el("div", { "class": "msg", role: "status" });
+    var inp = el("input", { type: "text", maxlength: "60", "aria-label": "Name to use", value: n.name });
+    function go(p) { return p.then(function () { loadSuggestions(); load(); }, function (e) { msg.className = "msg err"; msg.textContent = e.message; }); }
+    var row = el("div", { "class": "rep" },
+      el("div", { "class": "why", text: n.count + (n.count === 1 ? " reader says" : " readers say") + (n.byAccount ? " (" + n.byAccount + " signed in)" : "") }));
+    n.notes.slice(0, 5).forEach(function (t) { row.appendChild(el("div", { "class": "cmt", text: t })); });
+    row.appendChild(el("div", { "class": "acts" }, inp,
+      el("button", { type: "button", "class": "primary", text: "Accept this name", disabled: v.named ? "disabled" : null, on: { click: function () {
+        msg.className = "msg"; msg.textContent = "Saving...";
+        go(aapi("POST", "/api/admin/speaker-suggestions/" + n.id + "/accept", { name: inp.value }));
+      } } }),
+      el("button", { type: "button", "class": "danger", text: "Reject", on: { click: function () { go(aapi("POST", "/api/admin/speaker-suggestions/" + n.id + "/reject", {})); } } })));
+    row.appendChild(msg);
+    c.appendChild(row);
+  });
+  return c;
+}
+function loadSuggestions() {
+  return aapi("GET", "/api/admin/speaker-suggestions").then(function (d) {
+    $("sugsec").hidden = !d.voices.length;
+    var box = $("suggestions");
+    fill(box);
+    d.voices.forEach(function (v) { box.appendChild(suggestionCard(v)); });
+  }, function () {});
+}
+
 function load() {
   var q = "?status=" + encodeURIComponent($("f-status").value) + ($("f-reason").value ? "&reason=" + encodeURIComponent($("f-reason").value) : "");
   return aapi("GET", "/api/admin/flags" + q).then(function (d) {
@@ -161,6 +202,7 @@ $("f-status").addEventListener("change", load);
 $("f-reason").addEventListener("change", load);
 renderMe($("me"), true);
 load();
+loadSuggestions();
 </script>
 </body>
 </html>
