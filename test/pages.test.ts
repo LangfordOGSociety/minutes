@@ -147,6 +147,43 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     for (const f of cleanups.reverse()) await f();
   });
 
+  it("home: upcoming and recent meetings show 5 at a time with Previous / Next", async () => {
+    const page = await (await browser.newContext()).newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    // Pad each list to 12 meetings (copies of the real ones) so there is more than a page.
+    await page.route("**/api/meetings?*", async (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("offset", "0");   // the real list is short: always ask for its first page, then pad it
+      const res = await route.fetch({ url: url.toString() });
+      const d = await res.json() as { meetings: { id?: string; slug?: string; title: string }[]; total?: number };
+      url.searchParams.set("offset", new URL(route.request().url()).searchParams.get("offset") ?? "0");
+      const base0 = d.meetings.length ? d.meetings : [];
+      if (!base0.length) return route.fulfill({ response: res, json: d });
+      const all = Array.from({ length: 12 }, (_, i) => ({ ...base0[i % base0.length], title: "m" + String(i + 1).padStart(2, "0") }));
+      if (url.searchParams.get("scope") === "past") {
+        const off = Number(url.searchParams.get("offset") ?? 0), lim = Number(url.searchParams.get("limit") ?? 25);
+        return route.fulfill({ response: res, json: { ...d, meetings: all.slice(off, off + lim), total: 12 } });
+      }
+      return route.fulfill({ response: res, json: { ...d, meetings: all.map((m) => ({ ...m, stage: "upcoming" })), total: 12 } });
+    });
+    await page.goto(base + "/");
+    for (const [list, pager] of [["#upcoming", "#upager"], ["#past", "#ppager"]]) {
+      await page.waitForSelector(`${list} .mcard`);
+      const titles = async () => page.$$eval(`${list} .mcard .t`, (els) => els.map((e) => e.textContent));
+      assert.deepEqual(await titles(), ["m01", "m02", "m03", "m04", "m05"]);
+      assert.match(await page.textContent(pager) ?? "", /1 to 5 of 12/);
+      assert.equal(await page.isDisabled(`${pager} button:has-text('Previous')`), true);
+      await page.click(`${pager} button:has-text('Next')`);
+      await page.waitForSelector(`${list} .mcard .t:has-text('m06')`);
+      await page.click(`${pager} button:has-text('Next')`);
+      await page.waitForSelector(`${list} .mcard .t:has-text('m11')`);
+      assert.deepEqual(await titles(), ["m11", "m12"]);
+      assert.equal(await page.isDisabled(`${pager} button:has-text('Next')`), true);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   it("home: upcoming, past with filters, recent updates; a meeting's page plays it with its transcript", async () => {
     const page = await (await browser.newContext()).newPage();
     const errors: string[] = [];
