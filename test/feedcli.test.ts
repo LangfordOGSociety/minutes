@@ -110,7 +110,7 @@ describe("lint", () => {
   const now = new Date("2026-11-25T00:00:00Z");
   it("flags what a parser author should look at", () => {
     assert.deepEqual(lint([m({}), m({ externalId: "b", link: "https://zoom.us/j/84342909811", pageUrl: "https://city.ca/m/1" })], now), []);
-    const w = lint([m({}), m({ title: " ", start: new Date("2031-01-01T00:00:00Z"), link: "https://teams.microsoft.com/l/meetup-join/x", end: new Date("2031-01-01T00:00:00Z") }),
+    const w = lint([m({}), m({ title: " ", start: new Date("2031-01-01T00:00:00Z"), link: "https://city.webex.com/meet/x", end: new Date("2031-01-01T00:00:00Z") }),
       m({ externalId: "c", end: new Date("2026-12-07T00:00:00Z"), streamUrl: "https://x.ca/v?pwd=1", pageUrl: "ftp://x" }), m({ externalId: "d", start: new Date("nope") })], now);
     const want = [/appears 2 times: it must identify ONE meeting/, /empty title/, /over 3 years from now/, /link isn't one any platform takes/,
       /ends before it starts/, /a public URL carries a passcode/, /pageUrl isn't http/, /start isn't a valid date/];

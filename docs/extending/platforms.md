@@ -3,7 +3,7 @@
 A platform knows which links it handles and how to open a **capture
 session** for one. The runner (`src/runner.ts`) only drives a session
 through `State` and records what it shows, so everything platform-specific
-stays in `src/platforms/<id>.ts`. Zoom is the reference (`zoom.ts`).
+stays in `src/platforms/<id>.ts`. Zoom is the reference (`zoom.ts`); `teams.ts` is a second screen platform that reuses Zoom's `pageAgent` with its own `MARKERS` (a platform whose page can be classified by text and selectors needs no agent of its own).
 
 ## Files and registration
 

@@ -40,7 +40,8 @@ describe("join links in text", () => {
     assert.equal(findLink("Enter the Meeting ID: 843 4290 9811 Dial In: 1-855-703-8985"), "https://zoom.us/j/84342909811");
     assert.equal(findLink("Webinar ID: 843-4290-9811\nPasscode: 429539"), "https://zoom.us/j/84342909811?pwd=429539");
     assert.equal(findLink("Call 1-855-703-8985 or 778 907 2071"), undefined);
-    assert.equal(findLink("https://teams.microsoft.com/l/meetup-join/x"), undefined);
+    assert.equal(findLink("https://city.webex.com/meet/x"), undefined);   // no platform for Webex
+    assert.equal(findLink("https://teams.microsoft.com/l/meetup-join/x/0"), "https://teams.microsoft.com/l/meetup-join/x/0");
   });
 
   it("zoom's public URL drops the passcode", async () => {

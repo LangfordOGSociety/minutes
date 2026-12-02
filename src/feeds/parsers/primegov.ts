@@ -127,7 +127,7 @@ export function parseTeamsLinks(html: string): TeamsEntry[] {
 }
 
 /** Add each entry's link to the meetings it is for: that local day, name contained in the title; else the day's only meeting. */
-export function attachTeams(ms: DetectedMeeting[], entries: TeamsEntry[], tz: string): number {
+export function attachTeams(ms: DetectedMeeting[], entries: TeamsEntry[], tz: string, now = Date.now()): number {
   let n = 0;
   for (const e of entries) {
     const day = ms.filter((m) => !m.cancelled && localDate(m.start, tz) === e.date);
@@ -137,6 +137,8 @@ export function attachTeams(ms: DetectedMeeting[], entries: TeamsEntry[], tz: st
       const docs = m.documents ?? (m.documents = []);
       if (docs.some((d) => d.url === e.url)) continue;
       docs.push({ title: "Join on Microsoft Teams", type: JOIN_LINK_TYPE, url: e.url });
+      // Teams is a capture platform now: the link is the meeting's own while it can still be joined (the feed's policy decides whether it is recorded).
+      if (!m.link && m.start.getTime() + 8 * 3_600_000 > now) m.link = e.url;
       n++;
     }
   }

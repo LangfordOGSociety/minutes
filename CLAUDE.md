@@ -80,6 +80,15 @@ captures).
   the homelab IP (bot check). Fixtures: test/fixtures/youtube
   (trimmed real yt-dlp 2026.10.21 output). Zoom wins when an agenda has
   both a Zoom and a YouTube link (`findLink` order).
+- `src/platforms/teams.ts` (#164 follow-up) Microsoft Teams, method `screen`, joined anonymously as a guest in headed Chromium on Xvfb like Zoom
+  (same `pageAgent` classifier, `mediaGuard` first, no camera permission, no saved login). Claims only https `teams.microsoft.com/l/meetup-join/...`,
+  `teams.microsoft.com/meet/<id>` and `teams.live.com/meet/<id>` (no credentials in the URL). `webClientUrl` opens `/v2/?meetingjoin=true#/...` to skip
+  the "open the app" launcher; `advance` fills the name and clicks Join now (and "Continue on this browser" if the launcher shows). **NOTHING IS VERIFIED
+  LIVE**: every `MARKERS` entry is a best guess and the classifier tests (`test/teams.test.ts`) use synthetic pages. Unknown until a real meeting: whether
+  the tenant allows guests (else `blocked`), the lobby and ended wording, that `in_meeting` is not reported in the lobby, whether Teams' bot checks fire
+  from the homelab IP, no active-speaker or caption markers yet (transcript is by voice), a measured audio peak of 0. Run the first one on a meeting you
+  can lose with `CAPTURE_DEBUG=1` and turn the dumps into classifier cases. The PrimeGov parser's Teams link (the "Meeting Links" page) is now ALSO
+  the meeting's `link` while it can still be joined (start + 8 h), so a feed set to `auto` records it; Saanich is `list_only` until an admin decides.
 - `src/platforms/zoom.ts` Playwright session + the `zoom` Platform. **All Zoom-specific markers live in `MARKERS`.**
   `pageAgent()` is injected into every frame with `addInitScript`; it must stay
   self-contained (it's serialized, so no references outside the function).
