@@ -101,7 +101,15 @@ a { color: var(--accent); }
 .tline { display: grid; grid-template-columns: 4.2em minmax(0, 9em) 1fr; gap: 10px; width: 100%; text-align: left;
   border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 7px 10px; background: transparent; font-size: 14px; }
 .tline:last-child { border-bottom: 0; }
-.tline { cursor: pointer; }
+.tline { cursor: pointer; position: relative; }
+.tline.flaggable .tx { padding-right: 4.5em; }
+.flagbtn { position: absolute; right: 8px; top: 5px; padding: 1px 8px; font-size: 12px; border-radius: 999px; background: var(--panel); color: var(--muted); border: 1px solid var(--line); opacity: 0; }
+.tline:hover .flagbtn, .tline:focus-within .flagbtn, .flagbtn[aria-expanded="true"], .flagbtn:disabled { opacity: 1; }
+@media (hover: none) { .flagbtn { opacity: 1; } }
+.flagbtn:disabled { cursor: default; }
+.flagform { grid-column: 1 / -1; display: grid; gap: 6px; padding: 8px 0 4px; cursor: default; }
+.flagform textarea { width: 100%; min-height: 64px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; }
+.flagtrap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .tline button.tt { border: 0; background: transparent; padding: 0; margin: 0; font: inherit; text-align: left; cursor: pointer; }
 .tline .tw.editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
 .tline .tw.editing { overflow: visible; text-decoration: none; position: relative; z-index: 3; }
@@ -439,12 +447,52 @@ function play(r, base, box, extraLinks, o) {
     v, qsel, showChapters ? chapters : null, o.transcript === false ? null : tpanel);
   box.hidden = false;
   if (o.transcript === false) return v;
-  if (f.transcript) loadTranscript(mediaUrl(base, r.slug, f.transcript), v, tpanel, r.slug);
+  if (f.transcript) loadTranscript(mediaUrl(base, r.slug, f.transcript), v, tpanel, r.slug, o.flag);
   else tpanel.appendChild(el("div", { "class": "hint", text: transcriptNote(r) || "No transcript." }));
   return v;
 }
 
-function loadTranscript(url, v, box, slug) {
+// Reporting a line (the public can): a button on each line opens a small form under it, a reason and a comment, sent to the admins.
+// Nothing is shown to other readers. Only the meeting page asks for this (o.flag), never an embed.
+var FLAG_REASONS = [["speaker", "Incorrect speaker"], ["transcription", "Incorrect transcription"], ["timing", "Out of sync with the video"],
+  ["private", "Private or sensitive information"], ["offensive", "Offensive or inappropriate"], ["other", "Something else"]];
+function addFlag(row, index, sg, meetingId) {
+  row.classList.add("flaggable");
+  var btn = el("button", { type: "button", "class": "flagbtn", text: "Report", title: "Report a problem with this line", "aria-label": "Report a problem with this line at " + hms(sg.start) });
+  row.appendChild(btn);
+  var form = null;
+  btn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (form) { form.remove(); form = null; btn.setAttribute("aria-expanded", "false"); return; }
+    var sel = el("select", { "aria-label": "What is wrong with this line?" }, el("option", { value: "", text: "What is wrong with this line?" }));
+    FLAG_REASONS.forEach(function (r) { sel.appendChild(el("option", { value: r[0], text: r[1] })); });
+    var text = el("textarea", { maxlength: "1000", rows: "3", "aria-label": "Comment", placeholder: "Optional: what should it say, or who is speaking? Please don't include personal details." });
+    var trap = el("input", { type: "text", name: "website", tabindex: "-1", autocomplete: "off", "aria-hidden": "true", "class": "flagtrap" });
+    var msg = el("div", { "class": "msg", role: "status" });
+    var send = el("button", { type: "submit", "class": "primary", text: "Send report" });
+    var cancel = el("button", { type: "button", text: "Cancel" });
+    form = el("form", { "class": "flagform" }, el("div", { "class": "hint", text: "Line at " + hms(sg.start) + ". An administrator will look at your report; it is not shown to anyone else." }), sel, text, trap,
+      el("div", { "class": "actions" }, send, cancel), msg);
+    form.addEventListener("click", function (e) { e.stopPropagation(); });
+    cancel.addEventListener("click", function () { form.remove(); form = null; btn.setAttribute("aria-expanded", "false"); });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (!sel.value) { msg.className = "msg err"; msg.textContent = "Choose what is wrong with this line."; return; }
+      if (sel.value === "other" && !text.value.trim()) { msg.className = "msg err"; msg.textContent = "Please say what is wrong."; return; }
+      send.disabled = true; msg.className = "msg"; msg.textContent = "Sending...";
+      api("POST", "/api/meetings/" + encodeURIComponent(meetingId) + "/flags", { index: index, start: sg.start, reason: sel.value, comment: text.value, website: trap.value }).then(function () {
+        fill(form, el("div", { "class": "msg ok", text: "Thank you. An administrator will review this line." }));
+        btn.textContent = "Reported"; btn.disabled = true; btn.setAttribute("aria-expanded", "false");
+        var f = form; setTimeout(function () { f.remove(); }, 4000);
+      }, function (er) { send.disabled = false; msg.className = "msg err"; msg.textContent = er.message; });
+    });
+    row.appendChild(form);
+    btn.setAttribute("aria-expanded", "true");
+    sel.focus();
+  });
+}
+
+function loadTranscript(url, v, box, slug, flagId) {
   fill(box, el("div", { "class": "hint", text: "Loading transcript..." }));
   api("GET", url).then(function (t) {
     var segs = (t && t.segments) || [];
@@ -455,7 +503,7 @@ function loadTranscript(url, v, box, slug) {
     function who(sg) { return sg.label || sg.zoom_speaker || ""; }
     function hue(name) { if (!(name in hues)) hues[name] = Math.round((nh++ * 137.5 + 210) % 360); return hues[name]; }
     var prevWho = null;
-    var rows = segs.map(function (sg) {
+    var rows = segs.map(function (sg, si) {
       var w = who(sg);
       var same = prevWho !== null && w === prevWho && w !== "";
       prevWho = w;
@@ -467,6 +515,7 @@ function loadTranscript(url, v, box, slug) {
         w ? el("span", { "class": "tw", text: w, style: "--h: " + hue(w) }) : null,
         el("span", { "class": "tx", text: (sg.text || "").trim() }));
       row.querySelector(".tt").addEventListener("click", function (ev) { ev.stopPropagation(); v.currentTime = sg.start; v.play(); });
+      if (flagId) addFlag(row, si, sg, flagId);
       row._seg = sg; list.appendChild(row); return row;
     });
     // Search: every match is highlighted in place, a count says how many, and Previous / Next (or Enter / Shift+Enter) step through
@@ -477,7 +526,7 @@ function loadTranscript(url, v, box, slug) {
     var nextB = el("button", { type: "button", "class": "snav", text: "Next", "aria-label": "Next match", disabled: "disabled" });
     var marks = [], at = -1, marked = [];
     function clearMarks() {
-      marked.forEach(function (row) { var tx = row.lastChild; tx.textContent = (row._seg.text || "").trim(); });
+      marked.forEach(function (row) { var tx = row.querySelector(".tx"); tx.textContent = (row._seg.text || "").trim(); });
       marked = []; marks = []; at = -1;
     }
     function show(i, scroll) {
@@ -496,7 +545,7 @@ function loadTranscript(url, v, box, slug) {
       rows.forEach(function (row) {
         var text = (row._seg.text || "").trim(), low = text.toLowerCase();
         if (low.indexOf(ql) < 0) return;
-        var tx = row.lastChild, pos = 0, i;
+        var tx = row.querySelector(".tx"), pos = 0, i;
         fill(tx);
         while ((i = low.indexOf(ql, pos)) >= 0) {
           if (i > pos) tx.appendChild(document.createTextNode(text.slice(pos, i)));

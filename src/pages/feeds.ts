@@ -68,6 +68,7 @@ table.list th { color: var(--muted); font-weight: 600; }
   <a href="/admin#people">People &amp; access</a>
   <a href="/admin#audit">Audit log</a>
   <a href="/admin/feeds" aria-current="page">Feeds<span class="badge" id="b-review" hidden></span></a>
+  <a href="/admin/flags">Reports<span class="badge" id="b-flags" hidden></span></a>
 </nav>
 <main>
     <section>
@@ -435,6 +436,7 @@ $("form").addEventListener("submit", function (ev) {
 
 renderMe($("me"), true);
 load();
+aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) { var b = $("b-flags"); b.hidden = !d.counts.open; b.textContent = String(d.counts.open); }, function () {});
 // Feeds only: a refresh of the meeting lists would close open histories.
 setInterval(function () { if (!document.hidden) load(true); }, 15000);
 </script>

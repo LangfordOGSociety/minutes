@@ -63,6 +63,11 @@
  *   GET    /api/v1/meetings[/:id[/status|/files[/:name]]], /changes, /me   the API; downloads need a bearer token
  *   GET    /api/admin/audit          audit log, newest first (?action, actor, target, before, limit)
  *   GET    /admin/feeds              feeds: where meetings are found (pages/feeds.ts)
+ *   GET    /admin/flags              reports on transcript lines, to review (pages/flags.ts)
+ *   POST   /api/meetings/:id/flags   {index, start, reason, comment}: a reader reports a transcript line (public, 10 an hour per client)
+ *   GET    /api/admin/flags?status=open|resolved|dismissed|all&reason=   the reports and their counts
+ *   POST   /api/admin/flags/:id/resolve {action: corrected|fixed|dismissed, text?, note?}: every open report of that line
+ *   POST   /api/admin/flags/:id/reopen
  *   GET    /api/admin/feeds          parsers and feeds, with health and recent runs
  *   POST   /api/admin/feeds          {name, parser, config, slugPrefix, policy, intervalMin, enabled}
  *   PATCH  /api/admin/feeds/:id      same fields, all optional
@@ -144,10 +149,13 @@ import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search, type Seg as SearchSeg } from "./search.js";
+import { EditError, addEdit, cleanText, editSegments, readEdits } from "./edits.js";
 import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
 import { VoiceError, Voices, bestTurns, moveEmbeddings } from "./voices.js";
+import { FlagError, Flags, REASONS, type Action } from "./flags.js";
+import { FLAGS_PAGE } from "./pages/flags.js";
 import { WebhookError, Webhooks, type DeliveryResult, type WebhookEvent } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
@@ -428,6 +436,8 @@ export interface App {
   webhooks: Webhooks;
   /** Taught voices (voices.ts): admin only, never public. */
   voices: Voices;
+  /** Reports on transcript lines (flags.ts): readers make them, admins review them. */
+  flags: Flags;
   /** Email alert matches for meetings not handled yet (it also runs after each search index pass). */
   processAlerts(): Promise<number>;
   /** Re-read transcripts into the search index now (it also runs by itself). */
@@ -459,6 +469,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   const mailsByAccount = new FailureLimiter(3, 3_600_000);
   // Full-text search is the one public endpoint that does real work per request: 60 a minute per client.
   const searchesByIp = new FailureLimiter(o.searchesPerMinute ?? 60, 60_000);
+  const flagsByIp = new FailureLimiter(10, 3_600_000);   // reports on transcript lines an hour per client (flags.ts)
   const mcpByIp = new FailureLimiter(10, 60_000);   // refused MCP attempts (no or bad token) a minute per client
   const mcpByToken = new FailureLimiter(120, 60_000);   // MCP calls a minute per token
   const codeFailsByIp = new FailureLimiter(30, 15 * 60_000);
@@ -534,11 +545,11 @@ export function createApp(o: ServeOpts, entry: string): App {
     log.warn("no BACKUP_DIR: nightly backups are off");
   }
 
-  const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, developers: DEVELOPERS_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
+  const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, flags: FLAGS_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, developers: DEVELOPERS_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
     const body = html.replace("__TZ__", JSON.stringify(o.tz)).replace("__CONTACT__", () => JSON.stringify(o.contactUrl ?? "").replace(/</g, "\\u003c"));
     // The account page previews the embeds it builds, in a frame of our own /embed pages.
     return [k, { body, csp: pageCsp(body, "'none'", k === "login" ? "'self'" : "") }];
-  })) as Record<"public" | "admin" | "login" | "feeds" | "meeting" | "embed" | "embedlist" | "search" | "developers" | "stop", { body: string; csp: string }>;
+  })) as Record<"public" | "admin" | "login" | "feeds" | "flags" | "meeting" | "embed" | "embedlist" | "search" | "developers" | "stop", { body: string; csp: string }>;
   const sendPage = (res: http.ServerResponse, p: { body: string; csp: string }) =>
     send(res, 200, p.body, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": p.csp });
 
@@ -611,6 +622,22 @@ export function createApp(o: ServeOpts, entry: string): App {
   // The counter is created with the other metrics, after this. Deliveries that happen first are still counted.
   let noteDelivery: (event: string, result: DeliveryResult) => void = () => {};
   const webhooks = new Webhooks(db, { onDelivery: (event, result) => noteDelivery(event, result) });
+  const flags = new Flags(db);
+  /** The original segments of a transcript for a report (start, words, label), read again only when the file changed. */
+  const flagSegs = new Map<string, { stamp: string; segs: { start: number; text: string; label: string }[] }>();
+  const segmentsOf = (slug: string, file: string): { start: number; text: string; label: string }[] | null => {
+    const full = path.join(o.out, slug, file);
+    try {
+      const st = statSync(full), stamp = `${st.size}:${Math.round(st.mtimeMs)}`;
+      const have = flagSegs.get(full);
+      if (have?.stamp === stamp) return have.segs;
+      const raw = (JSON.parse(readFileSync(full, "utf8")) as { segments?: { start?: number; text?: string; label?: string; zoom_speaker?: string }[] }).segments ?? [];
+      const segs = raw.map((x) => ({ start: Number(x.start), text: String(x.text ?? ""), label: String(x.label || x.zoom_speaker || "") }));
+      if (flagSegs.size >= 4) flagSegs.delete(flagSegs.keys().next().value as string);
+      flagSegs.set(full, { stamp, segs });
+      return segs;
+    } catch { return null; }
+  };
   // Taught voices: a clip is cut and turned into an embedding by the transcriber (it has pyannote); the answer is read back here.
   const voices = new Voices(db, { out: o.out, hasVideo: (slug) => !!recordings().find((r) => r.slug === slug)?.video });
   // Older transcripts carried their voice embeddings in the public transcript file: move them out (once; a marker file says so).
@@ -1018,6 +1045,9 @@ export function createApp(o: ServeOpts, entry: string): App {
       if (read && url.pathname === "/search") return sendPage(res, pages.search);
       if (read && url.pathname === "/developers") return sendPage(res, pages.developers);
       if (read && (url.pathname === "/login" || url.pathname === "/account")) return sendPage(res, pages.login);
+      if (read && url.pathname === "/admin/flags") {
+        return allow("admin.view", true) ? sendPage(res, pages.flags) : undefined;
+      }
       if (read && url.pathname === "/admin/feeds") {
         return allow("admin.view", true) ? sendPage(res, pages.feeds) : undefined;
       }
@@ -1099,7 +1129,7 @@ export function createApp(o: ServeOpts, entry: string): App {
             if (!e?.rec || !f) return null;
             try {
               const dir = path.join(o.out, e.rec.slug);
-              const segs = nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], readNames(dir));
+              const segs = editSegments(nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], readNames(dir)), readEdits(dir));
               return segs.filter((s) => typeof s.start === "number" && typeof s.text === "string" && s.text.trim())
                 .map((s) => ({ start: s.start!, end: s.end ?? s.start!, speaker: s.label ?? "", text: s.text! }));
             } catch { return null; }
@@ -1142,6 +1172,32 @@ export function createApp(o: ServeOpts, entry: string): App {
           return e ? [{ meeting: { id: e.p.id, title: e.p.title, body: e.p.body, source: e.p.source, sourceColor: e.p.sourceColor, start: e.p.start }, t: Math.floor(h.start), speaker: h.speaker || null, parts: h.parts,
             url: `/m/${encodeURIComponent(e.p.id)}?t=${Math.floor(h.start)}` }] : [];
         }) });
+      }
+      if (rp[0] === "api" && rp[1] === "meetings" && rp.length === 4 && rp[3] === "flags" && method === "POST") {
+        // A reader reports a transcript line (flags.ts). No account needed; limited per client address, and a hidden field only a bot fills.
+        if (!allow("watch")) return;
+        const body = await jsonBody();
+        if (!body) return;
+        if (typeof body.website === "string" && body.website) return send(res, 201, { ok: true });
+        const wait = flagsByIp.blockedFor(ip);
+        if (wait > 0) { res.setHeader("Retry-After", String(Math.ceil(wait / 1000))); return send(res, 429, { error: "that's a lot of reports: please try again in a while" }); }
+        const e = publicSite().find(rp[2]);
+        const file = e?.rec?.public ? e.rec.files.transcript : undefined;
+        if (!e || !e.rec || !file) return send(res, 404, { error: "no such transcript" });
+        const idx = Number(body.index), at = Number(body.start);
+        const segs = segmentsOf(e.rec.slug, file);
+        if (!segs || !Number.isInteger(idx) || !Number.isFinite(at)) return send(res, 400, { error: "that isn't a line of this transcript" });
+        // The line is what the SERVER finds there, by its start time (the index is a hint: a transcript made again moves lines).
+        const hit = (segs[idx] && Math.abs(segs[idx].start - at) < 0.5 ? idx : segs.findIndex((x) => Math.abs(x.start - at) < 0.5));
+        if (hit < 0) return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
+        flagsByIp.fail(ip);
+        const dir = path.join(o.out, e.rec.slug);
+        const shown = editSegments(nameSegments([{ start: segs[hit].start, text: segs[hit].text, label: segs[hit].label }], readNames(dir)), readEdits(dir))[0];
+        try {
+          const made = flags.create({ recSlug: e.rec.slug, meetingSlug: e.p.id, meetingTitle: e.p.title, index: hit, start: segs[hit].start, text: shown.text.trim(), speaker: shown.label || null,
+            reason: body.reason, comment: body.comment, userId: user?.id ?? null });
+          return send(res, 201, { ok: true, duplicate: made.duplicate });
+        } catch (err) { if (err instanceof FlagError) return send(res, err.status, { error: err.message }); throw err; }
       }
       if (rp[0] === "api" && rp[1] === "meetings" && read && rp.length >= 2 && rp.length <= 4) {
         if (!allow("watch")) return;
@@ -1838,6 +1894,45 @@ export function createApp(o: ServeOpts, entry: string): App {
             return send(res, 200, s);
           }
         }
+        if (what === "flags") {
+          // Reports on transcript lines: review, correct, mark fixed or dismiss (flags.ts, edits.ts).
+          try {
+            if (parts.length === 3 && read) {
+              const sp = url.searchParams, st = sp.get("status");
+              return send(res, 200, { counts: flags.counts(), reasons: REASONS,
+                flags: flags.list({ status: st === "open" || st === "resolved" || st === "dismissed" || st === "all" ? st : "open", reason: sp.get("reason") ?? undefined, limit: int(sp.get("limit"), 200, 1, 500), offset: Math.max(Number.parseInt(sp.get("offset") ?? "", 10) || 0, 0) }) });
+            }
+            if (id && parts.length === 5 && sub === "resolve" && method === "POST") {
+              const body = await jsonBody();
+              if (!body) return;
+              const f = flags.get(id);
+              if (!f) return send(res, 404, { error: "no such report" });
+              const action = body.action;
+              if (action !== "corrected" && action !== "fixed" && action !== "dismissed") return send(res, 400, { error: "action is corrected, fixed or dismissed" });
+              if (action === "corrected") {
+                // The corrected words go beside the transcript (edits.ts), against the words the transcriber wrote at that time.
+                const file = `${f.recSlug}.transcript.json`, segs = segmentsOf(f.recSlug, file);
+                const seg = segs?.find((x) => Math.abs(x.start - f.start) < 0.01);
+                if (!seg) return send(res, 409, { error: "that line is no longer in the transcript: dismiss the report" });
+                addEdit(path.join(o.out, f.recSlug), { start: seg.start, was: seg.text, text: cleanText(body.text), by: actor.label, at: new Date().toISOString() });
+                syncSearch(true);
+              }
+              const r = flags.resolve(id, action as Action, body.note, actor.label);
+              audit.record(actor, "flag.resolve", { type: "flag", id, label: f.meetingTitle }, { status: "open" }, { action, reports: r.count, recording: f.recSlug, at: f.start });
+              return send(res, 200, { ok: true, count: r.count });
+            }
+            if (id && parts.length === 5 && sub === "reopen" && method === "POST") {
+              const f = flags.get(id);
+              const n = flags.reopen(id);
+              audit.record(actor, "flag.reopen", { type: "flag", id, label: f?.meetingTitle ?? id }, null, { reports: n });
+              return send(res, 200, { ok: true, count: n });
+            }
+          } catch (err) {
+            if (err instanceof FlagError) return send(res, err.status, { error: err.message });
+            if (err instanceof EditError) return send(res, 400, { error: err.message });
+            throw err;
+          }
+        }
         if (what === "voices") {
           // The roster of taught voices and their samples. Embeddings are never returned.
           try {
@@ -1969,7 +2064,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
 
   return {
-    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices,
+    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices, flags,
     async close() {
       server.close();
       server.closeAllConnections();

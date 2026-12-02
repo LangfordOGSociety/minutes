@@ -153,7 +153,7 @@ function renderEmbedded(m, box) {
         yt.links.appendChild(el("a", { href: mediaUrl("/media/", r.slug, f[x[0]]), download: f[x[0]], text: x[1], "data-k": x[0] }));
       }
     });
-    if (f.transcript) loadTranscript(mediaUrl("/media/", r.slug, f.transcript), yt.v, yt.panel, r.slug);
+    if (f.transcript) loadTranscript(mediaUrl("/media/", r.slug, f.transcript), yt.v, yt.panel, r.slug, m.id);
     else fill(yt.panel, el("div", { "class": "hint", text: r ? (transcriptNote({ video: true, transcript: r.transcript }) || "No transcript.") : "A transcript appears here once the meeting has been transcribed." }));
   }
   box.hidden = false;
@@ -165,7 +165,7 @@ function renderPlayer(m) {
   yt = null;
   if (!m.hasVideo || !m.recording || !m.recording.video) { box.hidden = true; fill(box); return; }
   var v = box.querySelector("video"), t = v ? v.currentTime : startT, playing = v ? !v.paused : false;
-  play(m.recording, "/media/", box, null, { noTitle: true });   // the title is already at the top of the page
+  play(m.recording, "/media/", box, null, { noTitle: true, flag: m.id });   // the title is already at the top of the page
   if (t) {
     v = box.querySelector("video");
     v.addEventListener("loadedmetadata", function () { v.currentTime = t; if (playing) v.play(); }, { once: true });

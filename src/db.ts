@@ -372,6 +372,29 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL
    );
    CREATE INDEX voice_samples_person ON voice_samples (person_id);`,
+  // 22: reports on transcript lines (src/flags.ts). Anyone may report a line (a reason and a comment); admins review them, correct the words
+  // (src/edits.ts), mark them fixed or dismiss them. The line's text and speaker are copied at report time, so a report still reads right
+  // after the transcript is made again.
+  `CREATE TABLE transcript_flags (
+     id            TEXT PRIMARY KEY,
+     rec_slug      TEXT NOT NULL,
+     meeting_slug  TEXT NOT NULL,
+     meeting_title TEXT NOT NULL,
+     seg_index     INTEGER NOT NULL,
+     seg_start     REAL NOT NULL,
+     seg_text      TEXT NOT NULL,
+     speaker       TEXT,
+     reason        TEXT NOT NULL,
+     comment       TEXT NOT NULL DEFAULT '',
+     user_id       TEXT,
+     status        TEXT NOT NULL DEFAULT 'open',
+     note          TEXT,
+     resolved_by   TEXT,
+     resolved_at   TEXT,
+     created_at    TEXT NOT NULL
+   );
+   CREATE INDEX transcript_flags_status ON transcript_flags (status, created_at);
+   CREATE INDEX transcript_flags_line ON transcript_flags (rec_slug, seg_start);`,
 ];
 
 export function openDb(file: string): DB {
