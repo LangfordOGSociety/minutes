@@ -47,6 +47,8 @@ only labels that count as evidence of who spoke: "Teach from these lines" in the
 person from the longest runs (5-40 s) of the lines named that, and "Teach this voice" skips lines named on their own. A voice's name, a
 suggestion or an accepted public suggestion never trains anything.
 
+For a person already taught in the municipality, naming a line also keeps that person's samples in step by itself: the line's run (5-40 s, neighbouring lines of the same name joined) is added as a sample marked `auto:lines`, and renaming or clearing the line removes it again. Samples taught by hand are never touched. A name nobody has been taught under only gets a note, so a typo can't create a person; use "Teach from these lines" to start one.
+
 ## Planned: names from the agenda
 
 The agenda already feeds the transcriber's vocabulary (`src/agendavocab.ts`, `vocab_extra`). The same text can suggest names

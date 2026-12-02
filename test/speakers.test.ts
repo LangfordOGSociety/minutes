@@ -252,4 +252,30 @@ describe("names for single lines", () => {
     const marie = (await admin.get("/api/admin/voices?scope=council")).json.people.find((p: { name: string }) => p.name === "Marie");
     assert.deepEqual(marie.samples.map((s: { start: number; end: number }) => [s.start, s.end]), [[60, 80]]);
   });
+
+  it("naming a line builds up a person who is already taught, follows a rename, and never makes a person from a typo", async (t) => {
+    const { admin, d } = await setup(t);
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: [
+      { start: 10, end: 22, text: "a", label: "Speaker 1" }, { start: 23, end: 30, text: "b", label: "Speaker 1" }, { start: 60, end: 80, text: "d", label: "Speaker 1" }] }));
+    const samples = async (name: string) => ((await admin.get("/api/admin/voices?scope=council")).json.people as { name: string; samples: { start: number; end: number }[] }[])
+      .find((p) => p.name === name)?.samples.map((x) => [x.start, x.end]);
+    // A new name is not taught by naming a line (a typo would make a person); "Teach from these lines" starts one.
+    const first = await admin.post(`${url}/line`, { start: 10, name: "Pat Lee" });
+    assert.deepEqual([first.json.training.person, await samples("Pat Lee")], [null, undefined]);
+    await admin.post(`${url}/line`, { start: 23, name: "Pat Lee" });
+    assert.equal((await admin.post(`${url}/teach-lines`, { name: "Pat Lee" })).status, 201);
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30]]);
+    // From now on a line named Pat Lee (any case) adds its run, and the sample follows the line's name.
+    const more = await admin.post(`${url}/line`, { start: 60, name: "pat lee" });
+    assert.deepEqual([more.json.training.person, more.json.training.added], ["Pat Lee", 1]);
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30], [60, 80]]);
+    const typo = await admin.post(`${url}/line`, { start: 60, name: "Pat Leee" });
+    assert.equal(typo.json.training.person, null);
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30]]);                                                    // the line left Pat Lee: its sample went
+    assert.equal(await samples("Pat Leee"), undefined);                                                         // and no new person was made
+    await admin.post(`${url}/line`, { start: 60, name: "Pat Lee" });
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30], [60, 80]]);
+    const cleared = await admin.post(`${url}/line`, { start: 60, name: "" });
+    assert.deepEqual([cleared.json.training.removed, await samples("Pat Lee")], [1, [[10, 30]]]);             // the hand-taught sample stays
+  });
 });

@@ -672,6 +672,16 @@ export function createApp(o: ServeOpts, entry: string): App {
     const { derived, all } = voiceScopes(slug);
     return typeof wanted === "string" && all.includes(wanted) ? wanted : derived;
   };
+  /** Lines named by hand build up the voice of a person who is already taught (voices.syncLineSamples); a name nobody taught yet is only told so. */
+  const trainLines = (slug: string, dir: string, transcript: unknown, names: string[]): { name: string; person: string | null; added: number; removed: number }[] => {
+    const scope = voiceScope(slug, null);
+    if (!scope) return [];
+    const own = readLines(dir);
+    return names.map((n) => {
+      try { return { name: n, ...voices.syncLineSamples(scope, n, slug, lineTurns(transcript, own, n)) }; }
+      catch (e) { log.warn(`couldn't update the voice samples of ${n}`, e); return { name: n, person: null, added: 0, removed: 0 }; }
+    });
+  };
   /** What a webhook may say about a meeting: the public page, never the join link. */
   const hookMeeting = (id: string) => {
     const m = sched.meetings.get(id);
@@ -1671,14 +1681,15 @@ export function createApp(o: ServeOpts, entry: string): App {
             clearLine(dir, seg.start);
             audit.record(actor, "speakers.line", { type: "recording", id, label: id }, { start: seg.start, name: prev }, { start: seg.start, name: null });
             syncSearch(true);
-            return send(res, 200, { start: seg.start, name: null });
+            return send(res, 200, { start: seg.start, name: null, training: prev ? trainLines(id, dir, transcript, [prev])[0] ?? null : null });
           }
           let name: string;
           try { name = cleanPersonName(body.name); } catch (e) { if (e instanceof NamesError) return send(res, 400, { error: e.message }); throw e; }
           setLine(dir, { start: seg.start, end: typeof seg.end === "number" ? seg.end : seg.start, was, name, by: actor.label, at: new Date().toISOString() });
           audit.record(actor, "speakers.line", { type: "recording", id, label: id }, { start: seg.start, name: prev }, { start: seg.start, name });
           syncSearch(true);
-          return send(res, 200, { start: seg.start, name });
+          const trained = trainLines(id, dir, transcript, prev && prev !== name ? [name, prev] : [name]);
+          return send(res, 200, { start: seg.start, name, training: trained[0] ?? null });
         }
         if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach-lines" && method === "POST" && id && SLUG_RE.test(id)) {
           // Learn a person from the lines an admin named one by one: their longest runs become samples (voices.ts lineTurns). Never from a voice's name.

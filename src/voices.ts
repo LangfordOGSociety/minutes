@@ -240,6 +240,32 @@ export class Voices {
     return { id, start: s, end: e };
   }
 
+  /** The person with this name (ignoring case) in this scope, if one was taught. Never made. */
+  find(scope: string, name: string): VoicePersonView | undefined {
+    const key = name.replace(/\s+/g, " ").trim().toLowerCase();
+    return this.list(scope).find((p) => p.name.toLowerCase() === key);
+  }
+
+  /**
+   * Keep the samples made from lines an admin named one by one (added_by "auto:lines") in step with those lines, for a person who is
+   * ALREADY taught in this scope (a new name needs the explicit "Teach from these lines", so a typo can't make a person). `runs` are
+   * the lineTurns now: a sample of this recording no longer inside any run goes (its line was renamed or cleared), a run no sample covers is added.
+   */
+  syncLineSamples(scope: string, name: string, slug: string, runs: { start: number; end: number }[]): { person: string | null; added: number; removed: number } {
+    const p = this.find(scope, name);
+    if (!p) return { person: null, added: 0, removed: 0 };
+    const overlap = (a: { start: number; end: number }, b: { start: number; end: number }) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
+    let added = 0, removed = 0;
+    const auto = this.db.prepare("SELECT id, start_s, end_s FROM voice_samples WHERE person_id = ? AND slug = ? AND added_by = 'auto:lines'").all(p.id, slug) as { id: string; start_s: number; end_s: number }[];
+    for (const a of auto) {
+      if (!runs.some((r) => overlap({ start: a.start_s, end: a.end_s }, r) > 0.5 * (a.end_s - a.start_s))) { this.removeSample(a.id); removed++; }
+    }
+    for (const r of runs) {
+      try { this.addSample(p.id, slug, r.start, r.end, "auto:lines"); added++; } catch (e) { if (!(e instanceof VoiceError)) throw e; }
+    }
+    return { person: p.name, added, removed };
+  }
+
   removeSample(id: string): { personId: string; slug: string } {
     const s = this.sample(id);
     if (!s) throw new VoiceError("no such sample", 404);

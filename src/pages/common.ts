@@ -749,7 +749,10 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     say("Saving...");
     return api("POST", base + "/line", { start: row._seg.start, name: val }).then(function (r) {
       D.lineNames[i] = r.name; recount();
-      say(val ? "This line is now " + val + ". Other lines of " + D.lines[i] + " are unchanged." : "This line follows its voice again.", "ok");
+      var tr = r.training, extra = "";
+      if (tr && tr.person) extra = " " + tr.person + "'s voice samples were updated from the lines named so" + (tr.added || tr.removed ? " (" + tr.added + " added, " + tr.removed + " removed)." : ".");
+      else if (tr && val) extra = " " + val + " isn't a taught voice yet: use Teach from these lines to start one.";
+      say((val ? "This line is now " + val + ". Other lines of " + D.lines[i] + " are unchanged." : "This line follows its voice again.") + extra, "ok");
       refreshRows(); summaryFn();
     }, function (e) { say(e.message, "err"); refreshRows(); summaryFn(); });
   }
