@@ -556,7 +556,7 @@ function loadTranscript(url, v, box, slug, flagId) {
       var same = prevWho !== null && w === prevWho && w !== "";
       prevWho = w;
       var row = el("div", { "class": "tline" + (same ? " same" : ""), on: { click: function (ev) {
-        if (ev.target.closest && ev.target.closest(".tw.editable, .tw.editing")) return;   // renaming a voice doesn't seek
+        if (ev.target.closest && ev.target.closest(".tw.editable, .tw.editing, .spkchoose")) return;   // renaming a voice or line (and its prompt) doesn't seek
         v.currentTime = sg.start; v.play();
       } } },
         el("button", { "class": "tt", type: "button", text: hms(sg.start), "aria-label": "Play from " + hms(sg.start) }),
