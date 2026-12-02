@@ -8,7 +8,8 @@
  *   dateTime ("2026-11-30T18:30:00", read in the configured timezone),
  *   documents, isZoomMeeting / zoomMeetingLink, videoUrl.
  * - endDateTime is often earlier than the start (seen on Saanich), so the
- *   end is used only when it's after the start and within a day.
+ *   end is used only when it's after the start and within 8 hours (the
+ *   portal gave a 1 pm panel an end at midnight, which kept it "upcoming" all day).
  * - Documents: each template's HTML agenda (/Portal/Meeting?
  *   meetingTemplateId=N) and PDF (/Public/CompiledDocument?
  *   meetingTemplateId=N&compileOutputType=1), plus the video: posted,
@@ -62,7 +63,7 @@ export function toMeetings(rows: PgMeeting[], o: { baseUrl: string; tz: string; 
     const start = local(r.dateTime, o.tz);
     if (!start) continue;
     const endAt = local(r.endDateTime, o.tz);
-    const end = endAt && endAt > start && endAt.getTime() - start.getTime() < 86_400_000 ? endAt : undefined;
+    const end = endAt && endAt > start && endAt.getTime() - start.getTime() <= 8 * 3_600_000 ? endAt : undefined;
     const docs: MeetingDocument[] = [];
     let agendaHtml: string | undefined;
     for (const d of r.documentList ?? []) {
