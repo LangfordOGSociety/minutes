@@ -152,9 +152,11 @@ it. After a fresh namespace, re-set the repo secret:
       kubectl -n minutes exec deploy/minutes -c capture -- node /app/dist/index.js mail-test you@example.com
 
 - Public host `minutes.emc2.build` (`public.yaml`, #6): the public site
-  (published recordings, transcripts, live drafts, sign-in). `/admin` and
-  `/api/admin` aren't routed there; admin is on the LAN host only. Rate
-  limited (20/s, burst 100). The app trusts X-Forwarded-For only from the
+  (published recordings, transcripts, live drafts, sign-in) and, since
+  2026-12-01, the admin (`/admin`, `/api/admin`), as the full production
+  deployment will have it; the LAN host (`minutes.lab.emc2.build`) serves
+  both too. The admin is guarded by the app (admin session, sign-in failure
+  limits per client address and per account). Rate limited (20/s, burst 100). The app trusts X-Forwarded-For only from the
   pod network (`TRUSTED_PROXIES`), so sign-in limits apply per real client.
   Switching from the old hand-applied `public-share.yaml` (once, after #6
   deploys): delete its cert-only Ingress and Certificate, then apply:
