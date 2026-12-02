@@ -126,7 +126,7 @@ describe("mirroring and join links", () => {
     assert.equal(gone.length, 1);
     assert.deepEqual(gone[0].before, { link: "Zoom 81234567890" });
     assert.match(gone[0].effect, /was cleared/);
-    assert.equal((await meetingOf(admin, "Special Council Meeting")).link, "");
+    assert.equal((await meetingOf(admin, "Special Council Meeting")).link, null);
     // The pulled document keeps its stored copy.
     const kept = app.docs.list(m.id).find((d) => d.title === "Dial in Instructions")!;
     assert.ok(kept.goneAt && kept.status === "stored" && existsSync(app.docs.filePath(kept)!));
