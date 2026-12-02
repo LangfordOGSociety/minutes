@@ -18,6 +18,7 @@
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { applyEdits, readEdits, EDITS_FILE } from "./edits.js";
+import { LINES_FILE, applyLinesToCues, applyLinesToText, lineNameFor, readLines, type LineName } from "./lines.js";
 
 export const NAMES_FILE = "speaker-names.json";
 export type Names = Record<string, string>;
@@ -47,6 +48,16 @@ export function writeNames(dir: string, names: Names): void {
 }
 
 export class NamesError extends Error {}
+
+/** One tidy person's name, or a NamesError saying why not. */
+export function cleanPersonName(v: unknown): string {
+  if (typeof v !== "string") throw new NamesError("the name must be text");
+  const name = v.replace(/\s+/g, " ").trim();
+  if (!name) throw new NamesError("the name is empty");
+  if (name.length > 60) throw new NamesError("the name is over 60 characters");
+  if (/[<>&\u0000-\u001f\u007f]/.test(name)) throw new NamesError("the name can't contain < > & or control characters");
+  return name;
+}
 
 /** A names map from what an admin sent: only labels the transcript has, tidy values; an empty value removes a name. */
 export function cleanNames(input: unknown, validLabels: Set<string>): Names {
@@ -85,44 +96,52 @@ export function labelsOf(transcript: unknown): { label: string; segments: number
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** One of the readable files with the names put in. Unchanged when there are none. */
-export function applyNames(kind: NameKind, text: string, names: Names): string {
+/** One of the readable files with the names put in (the voices' names, then the single lines' own). Unchanged when there are none. */
+export function applyNames(kind: NameKind, text: string, names: Names, lines: LineName[] = []): string {
   const keys = Object.keys(names).sort((a, b) => b.length - a.length);
-  if (!keys.length) return text;
-  const alt = keys.map(esc).join("|");
-  const swap = (m: string) => names[m] ?? m;
-  switch (kind) {
-    case "json": {
-      const t = JSON.parse(text) as { segments?: Seg[]; names_applied?: boolean };
-      let any = false;
-      for (const s of t.segments ?? []) { const n = names[labelOf(s)]; if (n) { s.label = n; any = true; } }
-      if (any) t.names_applied = true;
-      return JSON.stringify(t, null, 1);
+  if (!keys.length && !lines.length) return text;
+  const voice = (l: string) => names[l] ?? l;
+  if (kind === "json") {
+    const t = JSON.parse(text) as { segments?: Seg[]; names_applied?: boolean };
+    let any = false;
+    for (const s of t.segments ?? []) {
+      const own = lineNameFor(lines, s.start, labelOf(s)), n = own ?? names[labelOf(s)];
+      if (n) { s.label = n; any = true; }
     }
-    case "vtt": return text.replace(new RegExp(`^<v (${alt})>`, "gm"), (_m, l: string) => `<v ${swap(l)}>`);
-    case "srt": return text.replace(new RegExp(`^(${alt}): `, "gm"), (_m, l: string) => `${swap(l)}: `);
-    case "txt": return text.replace(new RegExp(`^(\\[\\d\\d:\\d\\d:\\d\\d\\] )(${alt}):$`, "gm"), (_m, t: string, l: string) => `${t}${swap(l)}:`);
+    if (any) t.names_applied = true;
+    return JSON.stringify(t, null, 1);
   }
+  let out = text;
+  if (keys.length) {
+    const alt = keys.map(esc).join("|");
+    const swap = (m: string) => names[m] ?? m;
+    switch (kind) {
+      case "vtt": out = out.replace(new RegExp(`^<v (${alt})>`, "gm"), (_m, l: string) => `<v ${swap(l)}>`); break;
+      case "srt": out = out.replace(new RegExp(`^(${alt}): `, "gm"), (_m, l: string) => `${swap(l)}: `); break;
+      case "txt": out = out.replace(new RegExp(`^(\\[\\d\\d:\\d\\d:\\d\\d\\] )(${alt}):$`, "gm"), (_m, t: string, l: string) => `${t}${swap(l)}:`); break;
+    }
+  }
+  return kind === "txt" ? applyLinesToText(out, lines, voice) : applyLinesToCues(kind, out, lines, voice);
 }
 
 /** Segments with names put in, for the search index. */
-export function nameSegments<T extends Seg>(segs: T[], names: Names): T[] {
-  if (!Object.keys(names).length) return segs;
-  return segs.map((s) => { const n = names[labelOf(s)]; return n ? { ...s, label: n } : s; });
+export function nameSegments<T extends Seg>(segs: T[], names: Names, lines: LineName[] = []): T[] {
+  if (!Object.keys(names).length && !lines.length) return segs;
+  return segs.map((s) => { const n = lineNameFor(lines, s.start, labelOf(s)) ?? names[labelOf(s)]; return n ? { ...s, label: n } : s; });
 }
 
 /** Read and apply for one file (speaker names, then corrected words); null if there's nothing to apply (serve the file itself). */
 export function namedFile(dir: string, slug: string, file: string, cache: Map<string, string>): string | null {
   const kind = kindOf(slug, file);
   if (!kind) return null;
-  const names = readNames(dir), edits = readEdits(dir);
-  if (!Object.keys(names).length && !edits.length) return null;
-  const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE), ef = path.join(dir, EDITS_FILE);
+  const names = readNames(dir), edits = readEdits(dir), lines = readLines(dir);
+  if (!Object.keys(names).length && !edits.length && !lines.length) return null;
+  const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE), ef = path.join(dir, EDITS_FILE), lf = path.join(dir, LINES_FILE);
   if (!existsSync(full)) return null;
-  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}`;
+  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}|${statKey(lf)}`;
   let out = cache.get(key);
   if (out === undefined) {
-    try { out = applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names), edits); } catch { return null; }
+    try { out = applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names, lines), edits); } catch { return null; }
     if (cache.size > 24) cache.delete(cache.keys().next().value as string);
     cache.set(key, out);
   }

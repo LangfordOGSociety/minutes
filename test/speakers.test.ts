@@ -192,3 +192,90 @@ describe("speaker names through the server", () => {
     assert.match(readFileSync("src/pages/common.ts", "utf8"), /t\.names_applied \? " Some speaker names were added by hand\."/);
   });
 });
+
+describe("names for single lines", () => {
+  const url = "/api/admin/recordings/council-a/speakers";
+
+  it("a line's own name never changes another line, and a later correction can't overwrite an earlier one", async (t) => {
+    const { d, admin, reader, pub } = await setup(t);
+    assert.equal((await reader.post(`${url}/line`, { start: 0.03, name: "X" })).status, 403);
+    assert.equal((await pub.post(`${url}/line`, { start: 0.03, name: "X" })).status, 401);
+    // The voice is called Marie; the first line is really somebody else, and so is the third.
+    await admin.req("PUT", url, { names: { "Speaker 1": "Marie Watmo" } });
+    assert.equal((await admin.post(`${url}/line`, { start: 0.03, name: "Tanya Sunshine (caller)" })).status, 200);
+    assert.equal((await admin.post(`${url}/line`, { start: 10, name: "Clr. Dunnett" })).status, 200);
+    const json = (await pub.get("/media/council-a/council-a.transcript.json")).json;
+    assert.deepEqual(json.segments.slice(0, 3).map((s: { label: string }) => s.label), ["Tanya Sunshine (caller)", "Speaker 2", "Clr. Dunnett"]);
+    // Naming the first line again changes only that line.
+    await admin.post(`${url}/line`, { start: 0.03, name: "Tanya S." });
+    assert.deepEqual((await pub.get("/media/council-a/council-a.transcript.json")).json.segments.map((s: { label: string }) => s.label).slice(0, 3), ["Tanya S.", "Speaker 2", "Clr. Dunnett"]);
+    // The subtitle files and the text file follow (the text file where the line starts a turn); the files on disk don't change.
+    assert.match((await pub.get("/media/council-a/council-a.vtt")).text, /^<v Tanya S\.>My name is Marie\.$/m);
+    assert.match((await pub.get("/media/council-a/council-a.srt")).text, /^Tanya S\.: My name is Marie\.$/m);
+    assert.match((await pub.get("/media/council-a/council-a.txt")).text, /^\[00:00:00\] Tanya S\.:$/m);
+    assert.match(readFileSync(path.join(d, "council-a.vtt"), "utf8"), /<v Speaker 1>My name/);
+    // The editor sees them per line, and the voice's own name is untouched.
+    const ed = (await admin.get(`${url}?lines=1`)).json;
+    assert.deepEqual(ed.lineNames.slice(0, 3), ["Tanya S.", null, "Clr. Dunnett"]);
+    assert.deepEqual([ed.labels[0].name, ed.labels[0].overridden], ["Marie Watmo", 2]);
+    // Search finds the line by its own name.
+    assert.equal((await pub.get("/api/search?q=Tanya")).json.hits.length > 0, true);
+    // Empty name = the line follows its voice again; unknown start = refused; bad names refused.
+    assert.equal((await admin.post(`${url}/line`, { start: 0.03, name: "" })).status, 200);
+    assert.equal((await pub.get("/media/council-a/council-a.transcript.json")).json.segments[0].label, "Marie Watmo");
+    assert.equal((await admin.post(`${url}/line`, { start: 777, name: "X" })).status, 409);
+    assert.equal((await admin.post(`${url}/line`, { start: 10, name: "<b>" })).status, 400);
+    assert.match((await admin.get("/api/admin/audit?limit=10")).text, /speakers\.line/);
+  });
+
+  it("an override whose voice no longer matches (a transcript made again) is ignored", () => {
+    const segs = [{ start: 1, end: 3, label: "Speaker 7", text: "x" }];
+    assert.equal(nameSegments(segs, {}, [{ start: 1, end: 3, was: "Speaker 1", name: "Nobody" }])[0].label, "Speaker 7");
+    assert.equal(nameSegments(segs, {}, [{ start: 1, end: 3, was: "Speaker 7", name: "Somebody" }])[0].label, "Somebody");
+  });
+
+  it("teaching from corrected lines uses only lines named one by one, and a voice's own teach skips them", async (t) => {
+    const { admin, d } = await setup(t);
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: [
+      { start: 10, end: 22, text: "a", label: "Speaker 1" }, { start: 23, end: 30, text: "b", label: "Speaker 1" }, { start: 31, end: 33, text: "c", label: "Speaker 1" },
+      { start: 60, end: 80, text: "d", label: "Speaker 1" }] }));
+    assert.equal((await admin.post(`${url}/teach-lines`, { name: "Nobody" })).status, 400);                   // nothing named that on its own
+    await admin.post(`${url}/line`, { start: 10, name: "Pat Lee" });
+    await admin.post(`${url}/line`, { start: 23, name: "Pat Lee" });
+    const taught = await admin.post(`${url}/teach-lines`, { name: "Pat Lee" });
+    assert.equal(taught.status, 201, taught.text);
+    const roster = (await admin.get("/api/admin/voices?scope=council")).json.people;
+    assert.deepEqual(roster[0].samples.map((s: { start: number; end: number }) => [s.start, s.end]), [[10, 30]]);       // the two lines joined across a 1 s gap
+    // "Teach this voice" for Speaker 1 leaves the lines named on their own out: only 60-80 remains.
+    const voice = await admin.post(`${url}/teach`, { label: "Speaker 1", name: "Marie" });
+    assert.equal(voice.status, 201, voice.text);
+    const marie = (await admin.get("/api/admin/voices?scope=council")).json.people.find((p: { name: string }) => p.name === "Marie");
+    assert.deepEqual(marie.samples.map((s: { start: number; end: number }) => [s.start, s.end]), [[60, 80]]);
+  });
+
+  it("naming a line builds up a person who is already taught, follows a rename, and never makes a person from a typo", async (t) => {
+    const { admin, d } = await setup(t);
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: [
+      { start: 10, end: 22, text: "a", label: "Speaker 1" }, { start: 23, end: 30, text: "b", label: "Speaker 1" }, { start: 60, end: 80, text: "d", label: "Speaker 1" }] }));
+    const samples = async (name: string) => ((await admin.get("/api/admin/voices?scope=council")).json.people as { name: string; samples: { start: number; end: number }[] }[])
+      .find((p) => p.name === name)?.samples.map((x) => [x.start, x.end]);
+    // A new name is not taught by naming a line (a typo would make a person); "Teach from these lines" starts one.
+    const first = await admin.post(`${url}/line`, { start: 10, name: "Pat Lee" });
+    assert.deepEqual([first.json.training.person, await samples("Pat Lee")], [null, undefined]);
+    await admin.post(`${url}/line`, { start: 23, name: "Pat Lee" });
+    assert.equal((await admin.post(`${url}/teach-lines`, { name: "Pat Lee" })).status, 201);
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30]]);
+    // From now on a line named Pat Lee (any case) adds its run, and the sample follows the line's name.
+    const more = await admin.post(`${url}/line`, { start: 60, name: "pat lee" });
+    assert.deepEqual([more.json.training.person, more.json.training.added], ["Pat Lee", 1]);
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30], [60, 80]]);
+    const typo = await admin.post(`${url}/line`, { start: 60, name: "Pat Leee" });
+    assert.equal(typo.json.training.person, null);
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30]]);                                                    // the line left Pat Lee: its sample went
+    assert.equal(await samples("Pat Leee"), undefined);                                                         // and no new person was made
+    await admin.post(`${url}/line`, { start: 60, name: "Pat Lee" });
+    assert.deepEqual(await samples("Pat Lee"), [[10, 30], [60, 80]]);
+    const cleared = await admin.post(`${url}/line`, { start: 60, name: "" });
+    assert.deepEqual([cleared.json.training.removed, await samples("Pat Lee")], [1, [[10, 30]]]);             // the hand-taught sample stays
+  });
+});

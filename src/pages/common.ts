@@ -118,6 +118,8 @@ a { color: var(--accent); }
 .tline button.tt { border: 0; background: transparent; padding: 0; margin: 0; font: inherit; text-align: left; cursor: pointer; }
 .tline .tw.editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
 .tline .tw.editing { overflow: visible; text-decoration: none; position: relative; z-index: 3; }
+.tline .tw.lined { text-decoration: underline solid; text-underline-offset: 3px; }
+.spkchoose { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 13px; font-weight: 400; }
 .tline .tw .spkedit { width: 16em; max-width: 60vw; padding: 3px 6px; font: inherit; font-weight: 400; box-shadow: 0 2px 10px #0003; }
 .sstatus { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 .sstatus:empty { display: none; }
@@ -554,7 +556,7 @@ function loadTranscript(url, v, box, slug, flagId) {
       var same = prevWho !== null && w === prevWho && w !== "";
       prevWho = w;
       var row = el("div", { "class": "tline" + (same ? " same" : ""), on: { click: function (ev) {
-        if (ev.target.closest && ev.target.closest(".tw.editable, .tw.editing")) return;   // renaming a voice doesn't seek
+        if (ev.target.closest && ev.target.closest(".tw.editable, .tw.editing, .spkchoose")) return;   // renaming a voice or line (and its prompt) doesn't seek
         v.currentTime = sg.start; v.play();
       } } },
         el("button", { "class": "tt", type: "button", text: hms(sg.start), "aria-label": "Play from " + hms(sg.start) }),
@@ -695,14 +697,19 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
   var summaryFn = function () {};   // updates the pane in place (a full redraw would swallow a click on Teach right after typing a name)
   var say = function (text, cls) { status.className = "sstatus" + (cls ? " " + cls : ""); status.textContent = text; };
   function nameOf(orig) { return (D.names && D.names[orig]) || orig; }
+  function shownAt(i) { return (D.lineNames && D.lineNames[i]) || nameOf(D.lines[i]); }
   function info(orig) { return D.labels.filter(function (l) { return l.label === orig; })[0]; }
 
   function refreshRows() {
     var prev = null;
     rows.forEach(function (row) {
       if (row._orig) {
-        var name = nameOf(row._orig), tw = row.querySelector(".tw");
+        var name = shownAt(row._i), tw = row.querySelector(".tw"), own = !!(D.lineNames && D.lineNames[row._i]);
         row._seg.label = name;
+        if (tw) {
+          tw.classList.toggle("lined", own);
+          tw.setAttribute("title", own ? "Named on its own: it keeps this name if its voice is renamed. Click to change." : "Rename this line, or its whole voice");
+        }
         if (tw && !tw.classList.contains("editing")) { tw.textContent = name; tw.style.setProperty("--h", hue(name)); }
       }
       var w = who(row._seg);
@@ -732,13 +739,45 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     }, function (e) { say(e.message, "err"); refreshRows(); summaryFn(); });
   }
 
-  // The speaker column: click a name to rename its voice.
+  // One line's own name (lines.ts): kept apart from its voice's name, so correcting one line never changes another.
+  function recount() {
+    D.labels.forEach(function (l) { l.overridden = 0; });
+    D.lineNames.forEach(function (n, i) { if (n) { var l = info(D.lines[i]); if (l) l.overridden++; } });
+  }
+  function saveLine(i, val) {
+    var row = rows[i];
+    say("Saving...");
+    return api("POST", base + "/line", { start: row._seg.start, name: val }).then(function (r) {
+      D.lineNames[i] = r.name; recount();
+      var tr = r.training, extra = "";
+      if (tr && tr.person) extra = " " + tr.person + "'s voice samples were updated from the lines named so" + (tr.added || tr.removed ? " (" + tr.added + " added, " + tr.removed + " removed)." : ".");
+      else if (tr && val) extra = " " + val + " isn't a taught voice yet: use Teach from these lines to start one.";
+      say((val ? "This line is now " + val + ". Other lines of " + D.lines[i] + " are unchanged." : "This line follows its voice again.") + extra, "ok");
+      refreshRows(); summaryFn();
+    }, function (e) { say(e.message, "err"); refreshRows(); summaryFn(); });
+  }
+  function choose(row, val) {
+    var i = row._i, orig = row._orig, l = info(orig), tw = row.querySelector(".tw");
+    var old = row.querySelector(".spkchoose"); if (old) old.remove();
+    var n = l ? l.segments : 1;
+    if (n <= 1) { save(orig, val); return; }
+    var box = el("div", { "class": "spkchoose" });
+    var first = el("button", { type: "button", text: "Just this line", on: { click: function () { box.remove(); saveLine(i, val); } } });
+    var all = el("button", { type: "button", text: "All " + n + " lines of " + orig, title: "Use when " + orig + " is one person all through", on: { click: function () { box.remove(); save(orig, val); } } });
+    var no = el("button", { type: "button", text: "Cancel", on: { click: function () { box.remove(); refreshRows(); } } });
+    fill(box, el("span", { text: "Call it " + val + ": " }), first, all, no);
+    tw.parentNode.appendChild(box);
+    (l && (D.names[orig] || l.overridden) ? first : all).focus();
+  }
+
+  // The speaker column: click a name to rename this line (or its whole voice).
   function startEdit(row) {
     var tw = row.querySelector(".tw");
     if (!tw || tw.classList.contains("editing")) return;
     var orig = row._orig;
     options(orig);
-    var input = el("input", { type: "text", "class": "spkedit", maxlength: "60", value: D.names[orig] || "", placeholder: orig, list: dl.id, "aria-label": "Name for " + orig });
+    var i0 = row._i, here = (D.lineNames && D.lineNames[i0]) || D.names[orig] || "";
+    var input = el("input", { type: "text", "class": "spkedit", maxlength: "60", value: here, placeholder: orig, list: dl.id, "aria-label": "Name for this line" });
     tw.classList.add("editing");
     fill(tw, input);
     input.focus(); input.select();
@@ -748,8 +787,10 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       done = true;
       tw.classList.remove("editing");
       var val = input.value.replace(/\s+/g, " ").trim();
-      tw.textContent = nameOf(orig);
-      if (commit && val !== (D.names[orig] || "")) save(orig, val);
+      tw.textContent = shownAt(i0);
+      if (!commit || val === here) return;
+      if (!val) { if (D.lineNames && D.lineNames[i0]) saveLine(i0, ""); else save(orig, ""); }
+      else choose(row, val);
     }
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter") { e.preventDefault(); finish(true); }
@@ -759,13 +800,13 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
   }
   function makeEditable() {
     rows.forEach(function (row, i) {
-      row._orig = D.lines[i] || "";
+      row._orig = D.lines[i] || ""; row._i = i;
       var tw = row.querySelector(".tw");
       var sb = row.querySelector(".suggestbtn"); if (sb) sb.remove();   // admins name voices directly
       if (!row._orig || !tw || tw._editable) return;
       tw._editable = true;
       tw.classList.add("editable");
-      tw.setAttribute("tabindex", "0"); tw.setAttribute("role", "button"); tw.setAttribute("title", "Rename this voice (every line it speaks)");
+      tw.setAttribute("tabindex", "0"); tw.setAttribute("role", "button"); tw.setAttribute("title", "Rename this line, or its whole voice");
       tw.addEventListener("click", function (ev) { ev.stopPropagation(); startEdit(row); });
       tw.addEventListener("keydown", function (ev) { if (ev.target === tw && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); startEdit(row); } });   // not the input's own keys
     });
@@ -783,6 +824,25 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
   }
   function renderPane() {
     var sumBox = el("div", { "class": "spksum" }), warnEls = {}, inputsBy = {};
+    var tmsg = el("div", { "class": "msg" });
+    function lineBox(byLine) {
+      var names = Object.keys(byLine).sort();
+      if (!names.length) return null;
+      var box = el("div", { "class": "spklines" }, el("div", { "class": "hint", text: "Lines named one by one. A line keeps its own name when its voice is renamed; the page and search show it, and so does the public page. These lines are also clean examples of who spoke, so you can teach a person's voice from them." }));
+      names.forEach(function (n) {
+        box.appendChild(el("div", { "class": "sub" }, n + " · " + byLine[n] + (byLine[n] === 1 ? " line " : " lines "),
+          el("button", { type: "button", text: "Teach from these lines", title: "Learn how " + n + " sounds from the longest stretches of these lines, so later meetings suggest the name", on: { click: function () {
+            if (!confirm("Learn " + n + " from the lines you named " + n + " in this meeting? Only lines you named by hand are used.")) return;
+            tmsg.className = "msg"; tmsg.textContent = "Saving...";
+            api("POST", base + "/teach-lines", { name: n, scope: D.scope }).then(function (x) {
+              tmsg.className = "msg ok"; tmsg.textContent = "Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next.";
+              loadRoster();
+            }, function (e) { tmsg.className = "msg err"; tmsg.textContent = e.message; });
+          } } })));
+      });
+      box.appendChild(tmsg);
+      return box;
+    }
     function renderSummary() {
       var used = {}, unnamed = 0;
       D.labels.forEach(function (l) {
@@ -791,19 +851,22 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
         var u = used[n] = used[n] || { voices: 0, lines: 0 };
         u.voices++; u.lines += l.segments;
       });
-      var given = [];
+      var given = [], byLine = {};
       Object.keys(D.names).forEach(function (k) { if (given.indexOf(D.names[k]) < 0) given.push(D.names[k]); });
+      D.lineNames.forEach(function (n) { if (n) { byLine[n] = (byLine[n] || 0) + 1; if (given.indexOf(n) < 0) given.push(n); } });
       var like = similar(given);
       var chips = el("div", { "class": "chips" });
       given.slice().sort().forEach(function (n) {
         var u = used[n] || { voices: 0, lines: 0 };
+        if (byLine[n]) u = { voices: u.voices, lines: u.lines + byLine[n] };
         chips.appendChild(el("span", { "class": "chip" + (like[n] ? " warn" : ""), title: like[n] ? "Looks like " + like[n].join(", ") + ": a typo, or two people?" : null,
           text: n + (u.voices > 1 ? " (" + u.voices + " voices merged)" : "") + " · " + u.lines + (u.lines === 1 ? " line" : " lines") }));
       });
       fill(sumBox, el("div", { "class": "hint", text: "Naming a voice names every line it speaks, here and on the public page. You can also click a speaker's name in the transcript. " +
         (unnamed ? unnamed + (unnamed === 1 ? " voice is" : " voices are") + " still unnamed." : "Every voice has a name.") }),
         Object.keys(like).length ? el("div", { "class": "msg err", text: "Similar names: " + Object.keys(like).sort().join(", ") + ". Check for typos, or give both voices exactly the same name to merge them." }) : null,
-        chips.childNodes.length ? el("div", null, el("div", { "class": "hint", text: "Names in this meeting" }), chips) : null);
+        chips.childNodes.length ? el("div", null, el("div", { "class": "hint", text: "Names in this meeting" }), chips) : null,
+        lineBox(byLine));
       Object.keys(warnEls).forEach(function (orig) {
         var n = nameOf(orig);
         warnEls[orig].textContent = like[n] ? "Looks like " + like[n].join(", ") + ". Same person? Type exactly the same name." : "";
@@ -843,7 +906,8 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       table.appendChild(el("div", { "class": "spkrow" },
         el("div", null, inp, warn, sug, el("div", { "class": "actions" }, teach), note),
         el("div", { "class": "spkmeta" }, el("div", { "class": "title", text: l.label + " · " + hms(l.seconds) + " · " + l.segments + (l.segments === 1 ? " line" : " lines") }),
-          el("div", { "class": "hint", text: "\u201c" + l.first.text + "\u201d" }), play)));
+          el("div", { "class": "hint", text: "\u201c" + l.first.text + "\u201d" }), play,
+          l.overridden ? el("div", { "class": "hint", text: l.overridden + (l.overridden === 1 ? " line" : " lines") + " named on their own. If several people share this voice, name lines one by one." }) : null)));
     });
     // Municipality, the taught people, and a clip by its times.
     var scopeSel = null;
@@ -895,6 +959,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
   function load(scope) {
     return api("GET", base + "?lines=1" + (scope ? "&scope=" + encodeURIComponent(scope) : "")).then(function (d) {
       D = d;
+      if (!D.lineNames) D.lineNames = D.lines.map(function () { return null; });
       makeEditable(); refreshRows(); renderPane();
     }, function (e) {
       // The internet-facing address has no /admin or /api/admin (the ingress answers "404 page not found", see deploy/k8s/public.yaml):

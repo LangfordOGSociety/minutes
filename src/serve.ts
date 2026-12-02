@@ -91,6 +91,8 @@
  *   POST   /api/admin/voices/people  {scope, name} | DELETE /api/admin/voices/people/:id
  *   POST   /api/admin/voices/samples {personId | scope+name, slug, start, end}: learn a clip (seconds or mm:ss) | DELETE .../samples/:id
  *   POST   /api/admin/recordings/:slug/speakers/teach  {label, name}: learn that voice from its longest turns
+ *   POST   /api/admin/recordings/:slug/speakers/line  {start, name}: name ONE line (empty name = take it away)
+ *   POST   /api/admin/recordings/:slug/speakers/teach-lines  {name}: learn a person from the lines named one by one
  *   GET    /api/admin/webhooks       registered webhooks (no signing secret)
  *   POST   /api/admin/webhooks       {label, url, events} -> {webhook, secret (shown once)}
  *   PATCH  /api/admin/webhooks/:id   {label?, url?, events?, enabled?, rotateSecret?}
@@ -151,11 +153,12 @@ import { SessionKeeper, type KeeperOpts } from "./session.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search, type Seg as SearchSeg } from "./search.js";
+import { readLines, setLine, clearLine, lineNameFor } from "./lines.js";
 import { EditError, addEdit, cleanText, editSegments, readEdits } from "./edits.js";
-import { NamesError, applyNames, nameSegments, cleanNames, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
+import { NamesError, applyNames, nameSegments, cleanNames, cleanPersonName, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
-import { VoiceError, Voices, bestTurns, moveEmbeddings } from "./voices.js";
+import { VoiceError, Voices, bestTurns, lineTurns, moveEmbeddings } from "./voices.js";
 import { FlagError, Flags, REASONS, type Action } from "./flags.js";
 import { SuggestionError, Suggestions, cleanSuggestedName, isUnnamedLabel } from "./suggestions.js";
 import { FLAGS_PAGE } from "./pages/flags.js";
@@ -669,6 +672,16 @@ export function createApp(o: ServeOpts, entry: string): App {
     const { derived, all } = voiceScopes(slug);
     return typeof wanted === "string" && all.includes(wanted) ? wanted : derived;
   };
+  /** Lines named by hand build up the voice of a person who is already taught (voices.syncLineSamples); a name nobody taught yet is only told so. */
+  const trainLines = (slug: string, dir: string, transcript: unknown, names: string[]): { name: string; person: string | null; added: number; removed: number }[] => {
+    const scope = voiceScope(slug, null);
+    if (!scope) return [];
+    const own = readLines(dir);
+    return names.map((n) => {
+      try { return { name: n, ...voices.syncLineSamples(scope, n, slug, lineTurns(transcript, own, n)) }; }
+      catch (e) { log.warn(`couldn't update the voice samples of ${n}`, e); return { name: n, person: null, added: 0, removed: 0 }; }
+    });
+  };
   /** What a webhook may say about a meeting: the public page, never the join link. */
   const hookMeeting = (id: string) => {
     const m = sched.meetings.get(id);
@@ -1136,7 +1149,7 @@ export function createApp(o: ServeOpts, entry: string): App {
             if (!e?.rec || !f) return null;
             try {
               const dir = path.join(o.out, e.rec.slug);
-              const segs = editSegments(nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], readNames(dir)), readEdits(dir));
+              const segs = editSegments(nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], readNames(dir), readLines(dir)), readEdits(dir));
               return segs.filter((s) => typeof s.start === "number" && typeof s.text === "string" && s.text.trim())
                 .map((s) => ({ start: s.start!, end: s.end ?? s.start!, speaker: s.label ?? "", text: s.text! }));
             } catch { return null; }
@@ -1220,7 +1233,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (hit < 0) return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
         flagsByIp.fail(ip);
         const dir = path.join(o.out, e.rec.slug);
-        const shown = editSegments(nameSegments([{ start: segs[hit].start, text: segs[hit].text, label: segs[hit].label }], readNames(dir)), readEdits(dir))[0];
+        const shown = editSegments(nameSegments([{ start: segs[hit].start, text: segs[hit].text, label: segs[hit].label }], readNames(dir), readLines(dir)), readEdits(dir))[0];
         try {
           const made = flags.create({ recSlug: e.rec.slug, meetingSlug: e.p.id, meetingTitle: e.p.title, index: hit, start: segs[hit].start, text: shown.text.trim(), speaker: shown.label || null,
             reason: body.reason, comment: body.comment, userId: user?.id ?? null });
@@ -1651,6 +1664,58 @@ export function createApp(o: ServeOpts, entry: string): App {
             rmSync(hold, { force: true });
           }
         }
+        if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "line" && method === "POST" && id && SLUG_RE.test(id)) {
+          // The name of ONE line (lines.ts), on top of its voice's name; an empty name takes the line's own name away again.
+          const body = await jsonBody();
+          if (!body) return;
+          const dir = path.join(o.out, id), tf = path.join(dir, `${id}.transcript.json`);
+          if (!existsSync(tf)) return send(res, 404, { error: "that recording has no transcript" });
+          let transcript: { segments?: { start?: number; end?: number; label?: string; zoom_speaker?: string }[] };
+          try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
+          const at = Number(body.start);
+          const seg = Number.isFinite(at) ? (transcript.segments ?? []).find((s) => typeof s.start === "number" && Math.abs(s.start - at) < 0.5) : undefined;
+          if (!seg || typeof seg.start !== "number") return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
+          const was = String(seg.label || seg.zoom_speaker || "");
+          const prev = lineNameFor(readLines(dir), seg.start, was) ?? null;
+          if (body.name === "" || body.name === null) {
+            clearLine(dir, seg.start);
+            audit.record(actor, "speakers.line", { type: "recording", id, label: id }, { start: seg.start, name: prev }, { start: seg.start, name: null });
+            syncSearch(true);
+            return send(res, 200, { start: seg.start, name: null, training: prev ? trainLines(id, dir, transcript, [prev])[0] ?? null : null });
+          }
+          let name: string;
+          try { name = cleanPersonName(body.name); } catch (e) { if (e instanceof NamesError) return send(res, 400, { error: e.message }); throw e; }
+          setLine(dir, { start: seg.start, end: typeof seg.end === "number" ? seg.end : seg.start, was, name, by: actor.label, at: new Date().toISOString() });
+          audit.record(actor, "speakers.line", { type: "recording", id, label: id }, { start: seg.start, name: prev }, { start: seg.start, name });
+          syncSearch(true);
+          const trained = trainLines(id, dir, transcript, prev && prev !== name ? [name, prev] : [name]);
+          return send(res, 200, { start: seg.start, name, training: trained[0] ?? null });
+        }
+        if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach-lines" && method === "POST" && id && SLUG_RE.test(id)) {
+          // Learn a person from the lines an admin named one by one: their longest runs become samples (voices.ts lineTurns). Never from a voice's name.
+          const body = await jsonBody();
+          if (!body) return;
+          const dir = path.join(o.out, id), tf = path.join(dir, `${id}.transcript.json`);
+          if (!existsSync(tf)) return send(res, 404, { error: "that recording has no transcript" });
+          if (body.scope !== undefined && !voiceScopes(id).all.includes(String(body.scope))) return send(res, 400, { error: "that isn't a municipality this recording can be taught under" });
+          const scope = voiceScope(id, body.scope);
+          if (!scope) return send(res, 409, { error: "can't tell which municipality this recording belongs to" });
+          let transcript: unknown;
+          try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
+          const named = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
+          const own = readLines(dir);
+          if (!named || !own.some((l) => l.name === named)) return send(res, 400, { error: "no lines are named that on their own" });
+          const turns = lineTurns(transcript, own, named);
+          if (!turns.length) return send(res, 409, { error: "no run of corrected lines is 5 seconds or more: correct the lines next to it too, or use the time range" });
+          try {
+            const p = voices.person(scope, named);
+            let added = 0;
+            const skipped: string[] = [];
+            for (const t of turns) { try { voices.addSample(p.id, id, t.start, t.end, actor.label); added++; } catch (e) { if (e instanceof VoiceError) skipped.push(e.message); else throw e; } }
+            audit.record(actor, "voice.teach", { type: "voice", id: p.id, label: p.name }, null, { recording: id, lines: true, added, scope });
+            return send(res, added ? 201 : 409, added ? { person: p.name, added, skipped } : { error: skipped[0] ?? "nothing to learn from" });
+          } catch (e) { if (e instanceof VoiceError) return send(res, e.status, { error: e.message }); throw e; }
+        }
         if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach" && method === "POST" && id && SLUG_RE.test(id)) {
           // Learn a voice from this transcript: the voice's longest uninterrupted turns become samples for the named person.
           const body = await jsonBody();
@@ -1664,7 +1729,7 @@ export function createApp(o: ServeOpts, entry: string): App {
           try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
           const label = String(body.label ?? "");
           if (!labelsOf(transcript).some((l) => l.label === label)) return send(res, 400, { error: "that isn't a speaker in this transcript" });
-          const turns = bestTurns(transcript, label);
+          const turns = bestTurns(transcript, label, 3, readLines(dir));
           if (!turns.length) return send(res, 409, { error: "no stretch of 6 seconds or more where only this voice speaks: use the time range instead" });
           try {
             const p = voices.person(scope, body.name);
@@ -1689,7 +1754,10 @@ export function createApp(o: ServeOpts, entry: string): App {
             // ?lines=1: the transcriber's label of every segment, in order, so the page can rename a voice from any line (the served
             // transcript already has the names put in, so it can't tell a voice's own label).
             const lines = url.searchParams.get("lines") ? ((transcript as { segments?: { label?: string; zoom_speaker?: string }[] }).segments ?? []).map((s) => String(s.label || s.zoom_speaker || "")) : undefined;
-            return send(res, 200, { lines, labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, voices: sug.byLabel[l.label] ?? null })), names: before,
+            const own = readLines(dir), segsAll = (transcript as { segments?: { start?: number; label?: string; zoom_speaker?: string }[] }).segments ?? [];
+            const lineNames = url.searchParams.get("lines") ? segsAll.map((s) => lineNameFor(own, s.start, String(s.label || s.zoom_speaker || "")) ?? null) : undefined;
+            const overridden = (label: string) => own.filter((l) => l.was === label).length;
+            return send(res, 200, { lines, lineNames, lineNamed: own.map((l) => ({ start: l.start, name: l.name })), labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, overridden: overridden(l.label), voices: sug.byLabel[l.label] ?? null })), names: before,
               scope, scopes: voiceScopes(id).all, voices: { available: sug.available, reason: sug.reason ?? null }, people: scope ? voices.list(scope).map((p) => ({ name: p.name, ready: p.ready })) : [] });
           }
           if (method === "PUT") {

@@ -95,11 +95,14 @@ export function parseTime(v: unknown): number | null {
   return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3]);
 }
 
+import { lineNameFor, type LineName } from "./lines.js";
+
 interface Seg { start?: number; end?: number; label?: string; zoom_speaker?: string }
 
 /** Up to `n` of a voice's longest uninterrupted stretches in a transcript: 6-40 s each, the best clips to learn it from. */
-export function bestTurns(transcript: unknown, label: string, n = 3): { start: number; end: number }[] {
-  const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
+export function bestTurns(transcript: unknown, label: string, n = 3, lines: LineName[] = []): { start: number; end: number }[] {
+  // A line an admin named on its own (lines.ts) isn't evidence for the voice's name: it may be someone the voice was merged with.
+  const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)) && lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) === undefined);
   const runs: { start: number; end: number }[] = [];
   let cur: { start: number; end: number } | null = null;
   for (const s of segs) {
@@ -110,6 +113,23 @@ export function bestTurns(transcript: unknown, label: string, n = 3): { start: n
   }
   if (cur) runs.push(cur);
   return runs.filter((r) => r.end - r.start >= 6)
+    .sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n)
+    .map((r) => ({ start: Math.round(r.start * 10) / 10, end: Math.round(Math.min(r.end, r.start + 40) * 10) / 10 }))
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice. */
+export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5): { start: number; end: number }[] {
+  const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
+  const runs: { start: number; end: number }[] = [];
+  let cur: { start: number; end: number } | null = null;
+  for (const s of segs) {
+    if (lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
+    if (cur && Number(s.start) - cur.end < 1.5) cur.end = Number(s.end);
+    else { if (cur) runs.push(cur); cur = { start: Number(s.start), end: Number(s.end) }; }
+  }
+  if (cur) runs.push(cur);
+  return runs.filter((r) => r.end - r.start >= 5)
     .sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n)
     .map((r) => ({ start: Math.round(r.start * 10) / 10, end: Math.round(Math.min(r.end, r.start + 40) * 10) / 10 }))
     .sort((a, b) => a.start - b.start);
@@ -218,6 +238,32 @@ export class Voices {
     writeFileSync(`${f}.tmp`, JSON.stringify({ id, slug, start: s, end: e }));
     renameSync(`${f}.tmp`, f);
     return { id, start: s, end: e };
+  }
+
+  /** The person with this name (ignoring case) in this scope, if one was taught. Never made. */
+  find(scope: string, name: string): VoicePersonView | undefined {
+    const key = name.replace(/\s+/g, " ").trim().toLowerCase();
+    return this.list(scope).find((p) => p.name.toLowerCase() === key);
+  }
+
+  /**
+   * Keep the samples made from lines an admin named one by one (added_by "auto:lines") in step with those lines, for a person who is
+   * ALREADY taught in this scope (a new name needs the explicit "Teach from these lines", so a typo can't make a person). `runs` are
+   * the lineTurns now: a sample of this recording no longer inside any run goes (its line was renamed or cleared), a run no sample covers is added.
+   */
+  syncLineSamples(scope: string, name: string, slug: string, runs: { start: number; end: number }[]): { person: string | null; added: number; removed: number } {
+    const p = this.find(scope, name);
+    if (!p) return { person: null, added: 0, removed: 0 };
+    const overlap = (a: { start: number; end: number }, b: { start: number; end: number }) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
+    let added = 0, removed = 0;
+    const auto = this.db.prepare("SELECT id, start_s, end_s FROM voice_samples WHERE person_id = ? AND slug = ? AND added_by = 'auto:lines'").all(p.id, slug) as { id: string; start_s: number; end_s: number }[];
+    for (const a of auto) {
+      if (!runs.some((r) => overlap({ start: a.start_s, end: a.end_s }, r) > 0.5 * (a.end_s - a.start_s))) { this.removeSample(a.id); removed++; }
+    }
+    for (const r of runs) {
+      try { this.addSample(p.id, slug, r.start, r.end, "auto:lines"); added++; } catch (e) { if (!(e instanceof VoiceError)) throw e; }
+    }
+    return { person: p.name, added, removed };
   }
 
   removeSample(id: string): { personId: string; slug: string } {
