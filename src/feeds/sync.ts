@@ -48,7 +48,7 @@ import type { DetectedMeeting, MeetingDocument } from "./types.js";
 const log = logger("feeds");
 
 export type ChangeKind = "added" | "date_changed" | "time_changed" | "link_changed" | "cancelled" | "reinstated" | "removed" | "returned" |
-  "details_changed" | "document_added" | "document_removed" | "document_changed" | "link_detected" | "link_removed" | "recording_started" | "recording_ended" | "stitch_started" | "stitch_ended" | "encoding_started" | "encoding_ended" |
+  "details_changed" | "document_added" | "document_removed" | "document_changed" | "link_detected" | "link_removed" | "join_started" | "join_waiting" | "join_admitted" | "join_not_admitted" | "recording_started" | "recording_ended" | "stitch_started" | "stitch_ended" | "encoding_started" | "encoding_ended" |
   "transcript_started" | "transcript_done" | "transcript_failed" | "approved" | "rejected" | "unrejected" | "merged" | "split";
 
 /** Same documents, by URL, in the same order? */

@@ -21,7 +21,7 @@ const meeting = (o: Partial<Meeting> = {}): Meeting => ({ id: "m", title: "Counc
   status: "scheduled", visibility: "public", slug: "council", createdAt: "", updatedAt: "", ...o });
 const job = (status: Job["status"], o: Partial<Job> = {}): Job => ({ id: "j", meetingRef: "m", link: "", start: "", slug: "council", name: "", status, createdAt: "", ...o });
 const rec = (o: Partial<Recording> = {}): Recording => ({ slug: "council", title: "", public: true, scheduledStart: null, outcome: "", active: false, video: null,
-  videoBytes: null, audioOnly: false, audioGone: false, duration: null, parts: [], chapters: [], transcript: null, renditions: [], timeline: { recordingStarted: null, recordingEnded: null, stitchStarted: null, stitchEnded: null, encoding: null }, files: {}, ...o });
+  videoBytes: null, audioOnly: false, audioGone: false, duration: null, parts: [], chapters: [], transcript: null, renditions: [], timeline: { access: [], recordingStarted: null, recordingEnded: null, stitchStarted: null, stitchEnded: null, encoding: null }, files: {}, ...o });
 
 describe("stages", () => {
   const at = (hours: number) => new Date(NOW + hours * H).toISOString();

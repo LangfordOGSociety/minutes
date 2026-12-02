@@ -111,7 +111,7 @@
 import { execFile } from "node:child_process";
 import { pipeline } from "node:stream";
 import { Bucket, Throttle, paced } from "./throttle.js";
-import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -150,6 +150,8 @@ import { Registry, routeOf } from "./metrics.js";
 import { accessLine } from "./accesslog.js";
 import { AUDIO_DELETED, AUDIO_HOLD, FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
+import { LOGINS, LoginFileError, describeState, loginKind, sanitizeState, teamsLogin } from "./logins.js";
+import { saveStorageState } from "./login.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search, type Seg as SearchSeg } from "./search.js";
@@ -212,7 +214,9 @@ export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
   operatorEmail?: string;
   /** Who may frame /embed/<meeting> (net.ts embedAncestors): "*" (default), "none", or origins. */
   embedOrigins?: string;
-  session: Omit<KeeperOpts, "auth" | "out" | "leadMs">;
+  /** Where the optional Teams sign-in is kept (default <out>/.auth/teams-auth.json; env TEAMS_AUTH). */
+  teamsAuth?: string;
+  session: Omit<KeeperOpts, "auth" | "out" | "leadMs" | "kind">;
   /** Nightly backups; null = off. */
   backup: Omit<NightlyOpts, "auth" | "notifyUrl"> | null;
   /** Poll feeds on their schedule (off in tests: they use Run now). */
@@ -506,7 +510,10 @@ export function createApp(o: ServeOpts, entry: string): App {
     log.warn("no admin account yet: run `minutes user add --admin <email>` on the server to create one");
   }
 
-  const sched = new Scheduler({ ...o, entry }, db);
+  // Each platform's saved sign-in: Zoom's is --auth, Teams' (optional) lives on the recordings volume so the admin page can replace it.
+  const teamsAuth = o.teamsAuth ?? path.join(o.out, ".auth", "teams-auth.json");
+  const authFiles: Record<string, string | null> = { zoom: o.auth, teams: teamsAuth };
+  const sched = new Scheduler({ ...o, entry, authFor: (id) => (id === "teams" ? (existsSync(teamsAuth) ? teamsAuth : null) : o.auth) }, db);
   sched.start();
   const feeds = new Feeds(db);
   const sync = new Sync(db, sched, o.tz, o.session.notifyUrl);
@@ -544,6 +551,9 @@ export function createApp(o: ServeOpts, entry: string): App {
     intervalMin: f.intervalMin, enabled: f.enabled });
   const keeper = new SessionKeeper({ ...o.session, auth: o.auth, out: o.out, leadMs: o.leadMs }, () => sched.list());
   keeper.start();
+  const teamsKeeper = new SessionKeeper({ ...o.session, auth: teamsAuth, out: o.out, leadMs: o.leadMs, kind: teamsLogin }, () => sched.list());
+  teamsKeeper.start();
+  const keepers: Record<string, SessionKeeper> = { zoom: keeper, teams: teamsKeeper };
   const backups = o.backup
     ? new NightlyBackup({ ...o.backup, auth: o.auth, notifyUrl: o.session.notifyUrl }, db, (t) => notify(o.session.notifyUrl, t))
     : null;
@@ -1979,6 +1989,53 @@ export function createApp(o: ServeOpts, entry: string): App {
             actions: audit.actions(),
           });
         }
+        if (what === "sessions") {
+          // Saved sign-ins (Zoom, Teams): validity, a check now, replacing one with the file `minutes login` saved, removing one.
+          // The files are live credentials: only counts and dates are ever returned, and the audit log holds counts, never content.
+          const view = (k: (typeof LOGINS)[number]) => {
+            const s = keepers[k.id].get(), file = authFiles[k.id];
+            const flag = k.id === "zoom" ? "" : ` --platform ${k.id}`;
+            return { id: k.id, label: k.label, optional: k.optional, ...s, file: describeState(file), canUpload: !!file,
+              command: `minutes login${flag} --auth auth/${k.file}`,
+              usedBy: sched.list().filter((j) => platformFor(j.link)?.loginId === k.id && (j.status === "scheduled" || j.status === "running")).length };
+          };
+          if (parts.length === 3 && read) return send(res, 200, LOGINS.map(view));
+          const k = id ? loginKind(id) : undefined;
+          if (!k) return send(res, 404, { error: "no such sign-in" });
+          const file = authFiles[k.id];
+          const busy = () => sched.list().some((j) => j.status === "running" || j.status === "stopping");
+          if (sub === "check" && parts.length === 5 && method === "POST") {
+            if (busy()) return send(res, 409, { error: "a capture is running; the sign-in is checked after it ends" });
+            const s = await keepers[k.id].check("checked from the web page");
+            audit.record(actor, "login.check", { type: "login", id: k.id, label: k.label }, null, { state: s.state, detail: s.detail });
+            return send(res, 200, view(k));
+          }
+          if (sub === "upload" && parts.length === 5 && method === "POST") {
+            if (!file) return send(res, 409, { error: `${k.label} has no place to keep a sign-in: the server started without --auth` });
+            if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, "send JSON");
+            let body: { state?: unknown };
+            try { body = JSON.parse(await readBody(req, 1_500_000)); } catch (e) { if (e instanceof BadRequest) throw e; return send(res, 400, { error: "body must be JSON" }); }
+            try {
+              const { state, kept, dropped } = sanitizeState(k, typeof body?.state === "string" ? JSON.parse(body.state) : body?.state);
+              saveStorageState(file, state);
+              audit.record(actor, "login.upload", { type: "login", id: k.id, label: k.label }, null, { cookies: kept, ignored: dropped });
+              // Check it straight away (not while a capture runs: it is checked after).
+              if (!busy()) await keepers[k.id].check("uploaded from the web page");
+              return send(res, 200, view(k));
+            } catch (e) {
+              if (e instanceof LoginFileError) return send(res, 400, { error: e.message });
+              if (e instanceof SyntaxError) return send(res, 400, { error: "that file isn't JSON" });
+              throw e;
+            }
+          }
+          if (parts.length === 4 && method === "DELETE") {
+            if (!file || !existsSync(file)) return send(res, 404, { error: "there is no saved sign-in to remove" });
+            unlinkSync(file);
+            audit.record(actor, "login.remove", { type: "login", id: k.id, label: k.label }, { saved: true }, { saved: false });
+            if (!busy()) await keepers[k.id].check("removed from the web page");
+            return send(res, 200, view(k));
+          }
+        }
         if (what === "session") {
           if (parts.length === 3 && read) return send(res, 200, keeper.get());
           if (id === "check" && parts.length === 4 && method === "POST") {
@@ -2208,7 +2265,7 @@ export function createApp(o: ServeOpts, entry: string): App {
       bg.stop();
       closed = true;
       if (emailOperator) setOperatorSink(null);
-      keeper.stop();
+      keeper.stop(); teamsKeeper.stop();
       backups?.stop();
       poller.stop();
       docs.stop();

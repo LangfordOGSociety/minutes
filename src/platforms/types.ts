@@ -74,6 +74,8 @@ export interface Platform {
   methods: CaptureMethod[];           // first is the default
   /** Uses the saved login (auth/zoom-auth.json) kept alive by session.ts. */
   savedLogin: boolean;
+  /** Which saved sign-in (logins.ts) this platform can use, if any: "zoom" (needed) or "teams" (optional). */
+  loginId?: string;
   /** Does this link (or bare id) belong to this platform? Cheap, no I/O. */
   match(link: string): boolean;
   /** Validated, canonical link. Throws an Error with a user-facing message. */

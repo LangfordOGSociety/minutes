@@ -88,12 +88,21 @@ label.check[hidden] { display: none; }
   <a href="#captures">Captures</a>
   <a href="#recordings">Recordings</a>
   <a href="#people">People &amp; access</a>
+  <a href="#signins">Sign-ins<span class="badge n" id="b-sign" hidden></span></a>
   <a href="#webhooks">Webhooks</a>
   <a href="#audit">Audit log</a>
   <a href="/admin/feeds">Feeds<span class="badge n" id="b-review" hidden></span></a>
   <a href="/admin/flags">Reports<span class="badge n" id="b-flags" hidden></span></a>
 </nav>
 <div id="login" role="status"></div>
+
+<main id="t-signins" hidden>
+  <section>
+    <h2>Sign-ins</h2>
+    <p class="hint">Accounts the recorder can use to join meetings. A sign-in is a saved browser session, so treat the file like a password: it is kept private on the server and is never shown here, only whether it still works.</p>
+    <div id="signlist"><div class="empty">Loading...</div></div>
+  </section>
+</main>
 
 <main id="t-overview" class="ov">
   <div>
@@ -590,7 +599,9 @@ var MEETING_FIELDS = { title: "the title", body: "the body", start: "the start t
 function describeAudit(e) {
   var who = e.targetLabel || e.targetType || "", b = e.before || {}, a = e.after || {};
   switch (e.action) {
-    case "login.check": return "Checked the Zoom login";
+    case "login.check": return "Checked the " + (who || "Zoom") + " sign-in";
+    case "login.upload": return "Replaced the " + who + " sign-in with an uploaded file (" + (a.cookies || 0) + " cookies)";
+    case "login.remove": return "Removed the saved " + who + " sign-in";
     case "account.password": return "Changed the password of " + who;
     case "user.create": return "Created the account " + who;
     case "user.passwd": return "Set a new one-time password for " + who;
@@ -641,7 +652,7 @@ function describeAudit(e) {
   return e.action.replace(/\./g, " ") + (who ? ": " + who : "");
 }
 var AUDIT_ACTIONS = { "feed.update": "Feed changes", "feed.run": "Feed runs", "feed.create": "Feeds added", "feed.delete": "Feeds deleted", "user.update": "User changes", "user.create": "Accounts created",
-  "account.password": "Password changes", "login.check": "Zoom login checks", "meeting.edit": "Meeting edits", "meeting.delete": "Meetings deleted", "job.create": "Captures scheduled", "token.create": "API keys made", "token.revoke": "API keys revoked",
+  "account.password": "Password changes", "login.check": "Sign-in checks", "login.upload": "Sign-ins replaced", "login.remove": "Sign-ins removed", "meeting.edit": "Meeting edits", "meeting.delete": "Meetings deleted", "job.create": "Captures scheduled", "token.create": "API keys made", "token.revoke": "API keys revoked",
   "webhook.create": "Webhooks added", "webhook.update": "Webhook changes", "webhook.delete": "Webhooks deleted", "webhook.test": "Webhook tests" };
 function auditRow(e) {
   var b = e.before || {}, a = e.after || {}, keys = Object.keys(a).length ? Object.keys(a) : Object.keys(b);
@@ -742,7 +753,7 @@ document.getElementById("whform").addEventListener("submit", function (ev) {
 });
 
 // --- tabs: #overview (default), #captures, #recordings, #people, #webhooks, #audit ---
-var TABS = ["overview", "captures", "recordings", "people", "webhooks", "audit"];
+var TABS = ["overview", "captures", "recordings", "people", "signins", "webhooks", "audit"];
 function curTab() { var h = location.hash.slice(1); return TABS.indexOf(h) >= 0 ? h : "overview"; }
 function showTab() {
   var cur = curTab();
@@ -753,6 +764,61 @@ function showTab() {
   document.getElementById("login").hidden = cur !== "overview" && cur !== "captures";   // the Zoom login matters where captures are
   if (cur === "audit" && !document.getElementById("audit").childNodes.length) loadAudit();
   if (cur === "webhooks") loadWebhooks();
+  if (cur === "signins") loadSignins();
+}
+// --- sign-ins: Zoom and Teams. Validity, check now, replace with the file the minutes login command saved, remove ---
+var SIGN_STATE = { ok: "Signed in", expired: "Expired", missing: "Not set up", error: "Couldn't check", unchecked: "Not checked yet" };
+function signCard(s) {
+  var bad = s.state === "expired" || s.state === "error" || (s.state === "missing" && !s.optional);
+  var msg = el("div", { "class": "hint", role: "status" });
+  var line = [SIGN_STATE[s.state] || s.state];
+  if (s.checkedAt) line.push("checked " + ago(s.checkedAt));
+  if (s.file.present && s.file.updatedAt) line.push("saved " + ago(s.file.updatedAt));
+  if (s.file.expiresAt) line.push("cookies run to " + fmt(s.file.expiresAt));
+  var pick = el("input", { type: "file", accept: ".json,application/json", "aria-label": "Sign-in file for " + s.label });
+  var upload = el("button", { type: "button", text: "Use this file", disabled: "disabled" });
+  pick.addEventListener("change", function () { upload.disabled = !pick.files.length; });
+  upload.addEventListener("click", function () {
+    var f = pick.files[0]; if (!f) return;
+    if (f.size > 1400000) { msg.textContent = "That file is too large to be a sign-in."; return; }
+    upload.disabled = true; msg.textContent = "Uploading and checking...";
+    f.text().then(function (t) {
+      var st; try { st = JSON.parse(t); } catch (e) { throw new Error("That file isn't JSON."); }
+      return aapi("POST", "/api/admin/sessions/" + s.id + "/upload", { state: st });
+    }).then(function () { loadSignins(); }, function (e) { msg.textContent = e.message; upload.disabled = false; });
+  });
+  var check = el("button", { type: "button", text: "Check now", on: { click: function () {
+    check.disabled = true; msg.textContent = "Checking...";
+    aapi("POST", "/api/admin/sessions/" + s.id + "/check").then(function () { loadSignins(); }, function (e) { msg.textContent = e.message; check.disabled = false; });
+  } } });
+  if (s.checking) check.disabled = true;
+  var remove = s.file.present ? el("button", { type: "button", "class": "danger", text: "Remove", on: { click: function () {
+    if (!confirm("Remove the saved " + s.label + " sign-in? Captures will " + (s.optional ? "join as a guest." : "fail until a new one is added."))) return;
+    aapi("DELETE", "/api/admin/sessions/" + s.id).then(function () { loadSignins(); }, function (e) { msg.textContent = e.message; });
+  } } }) : null;
+  return el("div", { "class": "signcard" + (bad ? " bad" : "") },
+    el("div", { "class": "title" }, s.label, " ", el("span", { "class": "pill", text: SIGN_STATE[s.state] || s.state })),
+    el("div", { "class": "meta", text: line.join(" · ") }),
+    s.state === "ok" || !s.detail ? null : el("div", { "class": "hint", text: s.detail }),
+    s.optional ? el("div", { "class": "hint", text: "Optional. Without it the recorder joins as a guest and waits in the lobby." }) : null,
+    s.usedBy ? el("div", { "class": "hint", text: s.usedBy + " scheduled or running capture" + (s.usedBy === 1 ? "" : "s") + " use this." }) : null,
+    el("details", null,
+      el("summary", { text: s.file.present ? "Sign in again" : "Add a sign-in" }),
+      el("ol", { "class": "hint" },
+        el("li", null, "On a computer with a screen, run: ", el("code", { text: s.command })),
+        el("li", { text: "Sign in in the window that opens. It closes by itself and saves the file." }),
+        el("li", { text: "Choose that file here and use it. It is checked straight away." })),
+      s.canUpload ? el("div", { "class": "signrow" }, pick, upload) : el("div", { "class": "hint", text: "This server has no place to keep a sign-in (it started without --auth)." }),
+      el("p", { "class": "hint", text: "Pages on this site can't read your Microsoft or Zoom cookies, so the file has to come from the sign-in step above." })),
+    el("div", { "class": "signrow" }, check, remove), msg);
+}
+function loadSignins() {
+  var box = document.getElementById("signlist");
+  return aapi("GET", "/api/admin/sessions").then(function (list) {
+    fill.apply(null, [box].concat(list.map(signCard)));
+    var n = list.filter(function (s) { return s.state === "expired" || s.state === "error" || (s.state === "missing" && !s.optional); }).length;
+    var b = document.getElementById("b-sign"); b.hidden = !n; b.textContent = String(n);
+  }, function (e) { fill(box, el("div", { "class": "empty", text: e.message })); });
 }
 function goTab(t) { if (location.hash !== "#" + t) location.hash = "#" + t; else showTab(); }
 window.addEventListener("hashchange", showTab);

@@ -1,6 +1,6 @@
 /**
- * One-time interactive sign-in. Opens a real browser window at the Zoom
- * sign-in page; a human signs in (captcha, 2FA, SSO all work because it's a
+ * One-time interactive sign-in. Opens a real browser window at the platform's
+ * sign-in page (Zoom, or Teams with --platform teams); a human signs in (captcha, 2FA, SSO all work because it's a
  * person doing it). The session cookies are saved as Playwright storage state,
  * which the recorder loads into its own browser. No password is ever stored.
  *
@@ -12,13 +12,13 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
+import { ZOOM_SIGNED_IN, zoomLogin, type LoginKind } from "./logins.js";
 import { logger } from "./util.js";
 
 const log = logger("login");
 
-// Where Zoom lands after a successful sign-in. Best guess; if it doesn't
-// match, close the window yourself and the last periodic save is kept.
-export const SIGNED_IN = /^https:\/\/([a-z0-9-]+\.)?zoom\.us\/(myhome|profile|meeting|user|home)|^https:\/\/app\.zoom\.us\/wc\/home/i;
+// Kept here for older imports; the sign-ins themselves are in logins.ts.
+export const SIGNED_IN = ZOOM_SIGNED_IN;
 
 export function saveStorageState(file: string, state: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -39,7 +39,7 @@ export function replaceSavedLogin(signedIn: boolean): boolean {
   return signedIn;
 }
 
-export async function login(authFile: string): Promise<number> {
+export async function login(authFile: string, kind: LoginKind = zoomLogin): Promise<number> {
   let browser: Browser;
   try {
     // Prefer the installed Chrome: current version, and it's a normal browser
@@ -54,8 +54,8 @@ export async function login(authFile: string): Promise<number> {
   browser.on("disconnected", () => { open = false; });
   page.on("close", () => { open = false; });
 
-  await page.goto("https://zoom.us/signin");
-  log.info(`sign in to Zoom in the browser window; session will be saved to ${authFile}`);
+  await page.goto(kind.signInUrl);
+  log.info(`sign in to ${kind.label} in the browser window; session will be saved to ${authFile}`);
 
   // Don't call ctx.storageState() in this loop: in a headed browser it opens
   // a page per origin to read localStorage, which pops tabs and steals focus.
@@ -64,7 +64,7 @@ export async function login(authFile: string): Promise<number> {
   let signedIn = false;
   while (open) {
     try {
-      if (SIGNED_IN.test(page.url())) {
+      if (kind.signedIn(page.url())) {
         signedIn = true;
         await new Promise((r) => setTimeout(r, 2_000)); // let post-login cookies settle
         saveStorageState(authFile, await ctx.storageState());

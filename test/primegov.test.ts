@@ -106,15 +106,21 @@ describe("primegov", () => {
       [["Advisory Design Panel"], "2026-12-02", "l"],
     ]);
     const ms = toMeetings(upcoming, { baseUrl: SAANICH, tz: TZ, titles: [] });
-    assert.equal(attachTeams(ms, entries, TZ), 3);
+    const before = Date.parse("2026-11-29T00:00:00Z");
+    assert.equal(attachTeams(ms, entries, TZ, before), 3);
     const join = (id: string) => ms.find((m) => m.externalId === id)!.documents!.filter((d) => d.type === "Join link");
     // One entry for two names: both meetings of that day get it.
     assert.equal(join("921").length, 1);
     assert.equal(join("921")[0].title, "Join on Microsoft Teams");
     assert.equal(join("405").length, 1);
     assert.equal(join("905").length, 1);
-    assert.ok(ms.every((m) => !m.link), "Teams is not a capture platform: never the link");
-    assert.equal(attachTeams(ms, entries, TZ), 0, "twice adds nothing");
+    // Teams is a capture platform: a meeting that can still be joined gets the link (the feed's policy decides whether it is recorded).
+    assert.ok(ms.every((m) => m.link?.includes("teams.")), "the Teams link is the meeting's link");
+    assert.equal(attachTeams(ms, entries, TZ, before), 0, "twice adds nothing");
+    // A meeting that ended long ago keeps the document but gets no link: nothing to join.
+    const late = toMeetings(upcoming, { baseUrl: SAANICH, tz: TZ, titles: [] });
+    attachTeams(late, entries, TZ, Date.parse("2026-12-20T00:00:00Z"));
+    assert.ok(late.every((m) => !m.link));
     assert.deepEqual(parseTeamsLinks("<p>nothing</p>"), []);
   });
 

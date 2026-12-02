@@ -257,6 +257,9 @@ export class Capture {
     let troubleSince: number | null = null;
     let lastState: State | null = null;
     let inMeetingSince: number | null = null;
+    // The way in, noted once each per session for the log and the meeting's history: trying to join, held in a lobby / waiting room, let in.
+    const seen = { attempt: false, waiting: false, admitted: false };
+    let waitStarted = 0;
 
     while (!this.stopped) {
       const st = await session.state();
@@ -267,9 +270,13 @@ export class Capture {
         if (cfg.debug) await session.dump(path.join(this.dir, "debug"), `${String(++this.dumpSeq).padStart(3, "0")}-${st}`);
       }
       inMeetingSince = st === State.IN_MEETING ? (inMeetingSince ?? now) : null;
+      if (st === State.PREJOIN && !seen.attempt) { seen.attempt = true; this.event("join_attempt", { as: cfg.displayName }); }
+      if (st === State.WAITING && !seen.waiting) { seen.waiting = true; waitStarted = now; this.event("join_waiting", { hint: "waiting to be let in" }); }
+      if (st === State.IN_MEETING && !seen.admitted) { seen.admitted = true; this.event("join_admitted", seen.waiting ? { waitedMs: now - waitStarted } : {}); }
 
       if (st === State.ENDED) return "ended";
       if (st === State.BLOCKED) {
+        this.event("join_not_admitted", { refused: true });
         // Retrying won't help; it needs a (fresh) signed-in session.
         this.event("blocked", {
           hint: this.platform.id !== "zoom"
@@ -373,10 +380,12 @@ export class Capture {
           // rejoin that sits here for rejoinWait means it's over.
           waitingSince ??= now;
           if (now - waitingSince > cfg.rejoinWaitMs) {
+            if (seen.waiting && !seen.admitted) this.event("join_not_admitted", { waitedMs: now - waitStarted });
             this.event("rejoin_timeout");
             return "ended";
           }
         } else if (!cfg.archive && now > cfg.start.getTime() + cfg.noShowMs) {
+          if (seen.waiting && !seen.admitted) this.event("join_not_admitted", { waitedMs: now - waitStarted });
           return "not_started";
         }
       }

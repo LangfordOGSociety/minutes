@@ -19,7 +19,8 @@ import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import type { Job } from "./jobs.js";
 import { platformFor } from "./platforms/registry.js";
-import { SIGNED_IN, saveStorageState } from "./login.js";
+import { saveStorageState } from "./login.js";
+import { zoomLogin, type LoginKind } from "./logins.js";
 import { TIMEOUT, logger, notify, withTimeout } from "./util.js";
 
 const log = logger("session");
@@ -38,8 +39,9 @@ export interface SessionStatus {
 }
 
 /** One check. Exported for `minutes check-login`. */
-export async function checkLogin(authFile: string): Promise<CheckResult> {
-  if (!existsSync(authFile)) return { state: "missing", detail: `no saved login at ${authFile}: run minutes login` };
+export async function checkLogin(authFile: string, kind: LoginKind = zoomLogin): Promise<CheckResult> {
+  const flag = kind.id === "zoom" ? "" : ` --platform ${kind.id}`;
+  if (!existsSync(authFile)) return { state: "missing", detail: `no saved ${kind.label} login at ${authFile}: run minutes login${flag}` };
   let browser: Browser | undefined;
   try {
     browser = await chromium.launch({
@@ -50,12 +52,12 @@ export async function checkLogin(authFile: string): Promise<CheckResult> {
     });
     const ctx = await browser.newContext({ storageState: authFile, viewport: null });
     const page = await ctx.newPage();
-    await page.goto("https://zoom.us/profile", { waitUntil: "domcontentloaded", timeout: 45_000 });
+    await page.goto(kind.checkUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
     // The redirect to sign-in can be client-side.
     await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
     const u = new URL(page.url());
-    if (!SIGNED_IN.test(page.url())) {
-      return { state: "expired", detail: `zoom.us sent the saved login to ${u.host}${u.pathname}: run minutes login` };
+    if (!kind.signedIn(page.url())) {
+      return { state: "expired", detail: `${kind.label} sent the saved login to ${u.host}${u.pathname}: run minutes login${flag}` };
     }
     const st = await withTimeout(ctx.storageState(), 10_000);
     if (st === TIMEOUT) return { state: "ok", detail: "signed in (couldn't read refreshed cookies to save them)" };
@@ -75,6 +77,10 @@ export interface KeeperOpts {
   refreshMs: number;       // routine check interval (default 24h)
   preflightMs: number;     // check this long before a capture launches (default 2h)
   notifyUrl: string | null; // POST text/plain on trouble (ntfy-style), optional
+  /** Which sign-in this keeper looks after (default Zoom). Its state is in <out>/session.json (Zoom) or session-<id>.json. */
+  kind?: LoginKind;
+  /** How a check is done (default: a real browser, checkLogin). Tests inject a fake. */
+  checker?: (authFile: string, kind: LoginKind) => Promise<CheckResult>;
 }
 
 const RETRY_ERROR_MS = 30 * 60_000;
@@ -83,13 +89,15 @@ const TICK_MS = 60_000;
 export class SessionKeeper {
   private status: SessionStatus = { state: "unchecked", detail: "not checked yet", checkedAt: null, lastOkAt: null, reason: null, checking: false };
   private file: string;
+  readonly kind: LoginKind;
   private running: Promise<SessionStatus> | null = null;
   private preflighted = new Set<string>();
   private timer?: NodeJS.Timeout;
   private ticking = false;
 
   constructor(private o: KeeperOpts, private jobs: () => Job[]) {
-    this.file = path.join(o.out, "session.json");
+    this.kind = o.kind ?? zoomLogin;
+    this.file = path.join(o.out, this.kind.id === "zoom" ? "session.json" : `session-${this.kind.id}.json`);
     try {
       const s = JSON.parse(readFileSync(this.file, "utf8"));
       this.status = { ...this.status, ...s, checking: false };
@@ -118,8 +126,8 @@ export class SessionKeeper {
     }
     if (this.captureRunning()) return Promise.resolve(this.get());
     this.status.checking = true;
-    log.info(`checking Zoom login (${reason})`);
-    this.running = checkLogin(this.o.auth)
+    log.info(`checking ${this.kind.label} login (${reason})`);
+    this.running = (this.o.checker ?? checkLogin)(this.o.auth, this.kind)
       .then((r) => this.record(r, reason))
       .finally(() => { this.running = null; this.status.checking = false; });
     return this.running;
@@ -130,30 +138,33 @@ export class SessionKeeper {
     const now = new Date().toISOString();
     this.status = { ...this.status, state: r.state, detail: r.detail, checkedAt: now, reason, checking: false };
     if (r.state === "ok") this.status.lastOkAt = now;
-    (r.state === "ok" ? log.info : log.warn)(`Zoom login ${r.state}: ${r.detail}`);
+    (r.state === "ok" ? log.info : log.warn)(`${this.kind.label} login ${r.state}: ${r.detail}`);
     try {
       const tmp = `${this.file}.tmp`;
       writeFileSync(tmp, JSON.stringify(this.status, null, 2));
       renameSync(tmp, this.file);
     } catch (e) { log.warn("couldn't save session.json", e); }
     if (r.state !== before) {
-      if (r.state === "expired" || r.state === "missing") void this.notify(`Zoom login ${r.state}. Run minutes login before the next capture.`);
-      else if (r.state === "ok" && before !== "unchecked") void this.notify("Zoom login OK again.");
+      const flag = this.kind.id === "zoom" ? "" : ` --platform ${this.kind.id}`;
+      // An optional sign-in (Teams) that isn't there is normal; one that was good and now isn't is worth a message.
+      const worth = !this.kind.optional || before === "ok";
+      if ((r.state === "expired" || r.state === "missing") && worth) void this.notify(`${this.kind.label} login ${r.state}. Run minutes login${flag} before the next capture.`);
+      else if (r.state === "ok" && before !== "unchecked") void this.notify(`${this.kind.label} login OK again.`);
     }
     return this.get();
   }
 
   private notify(text: string): Promise<void> { return notify(this.o.notifyUrl, text); }
 
-  /** Only platforms that use the saved login (Zoom) need it kept alive. */
+  /** Only captures on the platform that uses this sign-in need it kept alive. */
   private loginJobs(): Job[] {
-    return this.jobs().filter((j) => platformFor(j.link)?.savedLogin);
+    return this.jobs().filter((j) => platformFor(j.link)?.loginId === this.kind.id);
   }
 
   private async tick(): Promise<void> {
     if (this.ticking || this.running || this.captureRunning()) return;
-    // No capture has ever used the login: nothing to keep alive.
-    if (!this.loginJobs().length) return;
+    // Nothing uses the login: nothing to keep alive, unless it is one we keep warm and there is a saved file to keep.
+    if (!this.loginJobs().length && !(this.kind.keepWarm && this.o.auth && existsSync(this.o.auth))) return;
     this.ticking = true;
     try {
       const now = Date.now();
@@ -169,7 +180,7 @@ export class SessionKeeper {
         this.preflighted.add(key);
         const s = ok && now - last < 10 * 60_000 ? this.status : await this.check(`before ${j.slug}`);
         if (s.state !== "ok") {
-          await this.notify(`Zoom login ${s.state} and ${j.slug} launches at ${new Date(launchAt).toISOString()}. ${s.detail}`);
+          if (!this.kind.optional) await this.notify(`${this.kind.label} login ${s.state} and ${j.slug} launches at ${new Date(launchAt).toISOString()}. ${s.detail}`);
         }
         return;
       }

@@ -65,6 +65,10 @@ button.danger { color: var(--bad); }
 .list { display: flex; flex-direction: column; gap: 8px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; align-items: center; }
 .row.selected { border-color: var(--accent); }
+.signcard { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; display: grid; gap: 8px; }
+.signcard.bad { border-color: var(--bad); }
+.signrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.signcard ol { margin: 4px 0; padding-left: 20px; }
 .row .title { font-weight: 600; overflow-wrap: anywhere; }
 .row .sub { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .row .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
@@ -1110,6 +1114,10 @@ function changeText(c) {
     case "document_added": return "Added " + d;
     case "document_changed": return "Updated " + d;
     case "document_removed": return "Removed " + d;
+    case "join_started": return "The recorder is joining the meeting";
+    case "join_waiting": return "Waiting to be let in";
+    case "join_admitted": return "Let into the meeting" + (c.detail ? " (" + c.detail + ")" : "");
+    case "join_not_admitted": return c.detail || "The recorder was not let in";
     case "recording_started": return "Recording started" + (c.detail ? " (" + c.detail + ")" : "");
     case "recording_ended": return "Recording ended" + (c.detail ? " (" + c.detail + ")" : "");
     case "stitch_started": return "Joining the recording's parts into one video";

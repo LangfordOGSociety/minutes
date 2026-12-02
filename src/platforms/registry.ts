@@ -6,9 +6,10 @@
 import type { Platform } from "./types.js";
 import { granicus } from "./granicus.js";
 import { youtube } from "./youtube.js";
+import { teams } from "./teams.js";
 import { zoom } from "./zoom.js";
 
-export const PLATFORMS: readonly Platform[] = [zoom, youtube, granicus];
+export const PLATFORMS: readonly Platform[] = [zoom, youtube, granicus, teams];
 
 export function platformFor(link: string): Platform | undefined {
   return PLATFORMS.find((p) => p.match(link));

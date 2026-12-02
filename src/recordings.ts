@@ -45,7 +45,7 @@ export interface Recording {
   parts: { index: number; started: string; ended: string | null }[];
   chapters: { title: string; at: number }[];
   /** When each stage of the recording's life happened, from the files (the manifest's events and parts, encode.status.json); null = not yet, or not recorded. */
-  timeline: { recordingStarted: string | null; recordingEnded: string | null; stitchStarted: string | null; stitchEnded: string | null;
+  timeline: { access: { kind: string; t: string; waitedMs?: number; refused?: boolean; as?: string }[]; recordingStarted: string | null; recordingEnded: string | null; stitchStarted: string | null; stitchEnded: string | null;
     encoding: { status: string; started: string | null; finished: string | null; heights: number[]; encoder: string | null; error: string | null } | null };
   /** From the transcriber's transcript.status.json, if it has seen this one. */
   transcript: { status: string; stage: string | null; progress: number | null; error: string | null; started: string | null; finished: string | null; updated: string | null } | null;
@@ -109,7 +109,14 @@ function readFolder(out: string, slug: string, clock: Intl.DateTimeFormat): Omit
   const at = (name: string) => { const e = ev.filter((x) => x.event === name && typeof x.t === "string").at(-1); return e?.t ?? null; };
   const enc = (() => { try { return JSON.parse(readFileSync(path.join(dir, ENCODE_STATUS), "utf8")); } catch { return null; } })();
   const lastPart = parts.at(-1);
+  // The way in, from the capture's own events: trying to join, held in the lobby, let in, or not let in (or refused).
+  const ACCESS: Record<string, string> = { join_attempt: "join_started", join_waiting: "join_waiting", join_admitted: "join_admitted", join_not_admitted: "join_not_admitted" };
+  const access = ev.flatMap((e: any) => ACCESS[e.event as string] && typeof e.t === "string"
+    ? [{ kind: ACCESS[e.event as string], t: e.t as string,
+         ...(typeof e.waitedMs === "number" ? { waitedMs: e.waitedMs as number } : {}), ...(e.refused ? { refused: true } : {}), ...(typeof e.as === "string" ? { as: e.as as string } : {}) }]
+    : []).slice(-40);
   const timeline: Recording["timeline"] = {
+    access,
     recordingStarted: parts[0]?.started ?? null,
     // Open until every part is closed: a capture that is still going, or one that died, has no end yet.
     recordingEnded: parts.length && parts.every((p: any) => p.ended) ? lastPart.ended : null,

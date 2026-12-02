@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Audit } from "./audit.js";
-import type { Sync } from "./feeds/sync.js";
+import type { ChangeKind, Sync } from "./feeds/sync.js";
 import type { Scheduler } from "./jobs.js";
 import type { Ops } from "./ops.js";
 import { deleteAudio, pruneAttempts, pruneParts } from "./parts.js";
@@ -111,6 +111,18 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
         transcriptsSeen.set(r.slug, sig);
         const rec = r.slug;
         // Recording: from the first part's start to the last part's end (not while a capture still runs).
+        // The way in: joining, held in a lobby, let in (or not). One entry per moment, at the time the capture noted it.
+        const WAYS: Record<string, [string, (a: { waitedMs?: number; refused?: boolean }) => string]> = {
+          join_started: ["recorder joining", () => ""],
+          join_waiting: ["waiting to be let in", () => ""],
+          join_admitted: ["let in", (a) => (a.waitedMs && a.waitedMs > 30_000 ? `after ${words(a.waitedMs / 1000)}` : "")],
+          join_not_admitted: ["not let in", (a) => (a.refused ? "The meeting refused the recorder" : a.waitedMs ? `The recorder was not let in after ${words(a.waitedMs / 1000)}` : "The recorder was not let in")],
+        };
+        for (const a of tl.access) {
+          const w = WAYS[a.kind], at = when(a.t);
+          if (!w || !at) continue;
+          sync.observedEvent(m, `${rec}:${a.kind}:${a.t}`, a.kind as ChangeKind, at, { recording: rec, detail: w[1](a) }, w[0]);
+        }
         const rs = when(tl.recordingStarted);
         if (rs) sync.observedEvent(m, `${rec}:recording_started:${tl.recordingStarted}`, "recording_started", rs, { recording: rec }, "recording started");
         const re = !r.active && job && !["running", "stopping", "queued", "scheduled"].includes(job.status) ? when(tl.recordingEnded) : null;
