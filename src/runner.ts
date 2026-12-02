@@ -113,6 +113,7 @@ export class Capture {
     this.writeManifest();
   }
 
+  private invalidSeen = false;   // the platform said "invalid" at least once with nothing recorded yet
   private audioOnly = false;   // the parts hold sound only (RecorderInput.audioOnly)
 
   private writeManifest(extra: Record<string, unknown> = {}): void {
@@ -202,7 +203,7 @@ export class Capture {
           break;
         }
       } else if (!cfg.archive && now > cfg.start.getTime() + cfg.noShowMs) {
-        this.outcome = "not_started";
+        this.outcome = this.invalidSeen ? "invalid_link" : "not_started";
         break;
       }
 
@@ -280,7 +281,17 @@ export class Capture {
         return "blocked";
       }
       if (st === State.INVALID) {
-        this.event("invalid_link", { hint: `${this.platform.label} says this meeting link or ID is invalid or unavailable; check it` });
+        // The host may not have opened the room yet (or the ID in the agenda is
+        // wrong). Before anything was recorded, keep trying until the no-show
+        // limit instead of giving up on the first answer; the scheduler emails
+        // the operator at the first one (an `invalid_link` event in the manifest).
+        const hint = `${this.platform.label} says this meeting link or ID is invalid or unavailable; check it`;
+        if (!this.parts.length && !cfg.archive && now < cfg.start.getTime() + cfg.noShowMs) {
+          if (!this.invalidSeen) this.event("invalid_link", { retrying: true, hint });
+          this.invalidSeen = true;
+          return "interrupted";
+        }
+        this.event("invalid_link", { hint });
         return "invalid_link";
       }
       if (st === State.DEAD) return "interrupted";

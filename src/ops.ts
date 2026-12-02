@@ -60,6 +60,8 @@ export class Ops {
     try {
       if (e.kind === "started") {
         if (this.once(`job:${job.id}:started`)) void this.o.notify(`Recording started: ${title}.`, { priority: "low", tags: "red_circle" });
+      } else if (e.kind === "invalid") {
+        if (this.once(`job:${job.id}:invalid`)) void this.o.notify(`Can't join yet: ${title}: ${this.o.platformOf(job)} says the meeting doesn't exist (a wrong link or ID, or the host hasn't opened it). Retrying until the no-show limit. Check the link in /admin.`, { priority: "high", tags: "warning" });
       } else if (e.kind === "overdue") {
         if (this.once(`job:${job.id}:overdue`)) {
           const late = minutes(job.start, new Date().toISOString());

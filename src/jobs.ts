@@ -62,7 +62,7 @@ export interface Job {
 }
 
 /** What happened to a capture, for whoever wants to tell the operator (ops.ts). */
-export type JobEvent = { kind: "started" | "finished" | "overdue"; job: Job };
+export type JobEvent = { kind: "started" | "finished" | "overdue" | "invalid"; job: Job };
 
 export interface NewJob { link?: unknown; start?: unknown; slug?: unknown; name?: unknown; email?: unknown; clearEmail?: unknown }
 
@@ -144,6 +144,7 @@ export class Scheduler {
   /** Called when a capture is put on the calendar (a new meeting, a feed's link, or another attempt). Must not throw. */
   onScheduled: (j: Job) => void = () => {};
   private overdueSeen = new Set<string>();
+  private invalidSeen = new Set<string>();
   private emit(kind: JobEvent["kind"], j: Job): void {
     try { this.onEvent({ kind, job: { ...j } }); } catch (e) { log.warn(`job event ${kind} for ${j.slug} failed`, e); }
   }
@@ -498,6 +499,14 @@ export class Scheduler {
         .filter((j) => (j.status === "scheduled" || j.status === "queued") &&
           new Date(j.start).getTime() - this.o.leadMs - 60_000 <= now)
         .sort((a, b) => a.start.localeCompare(b.start));
+      // A running capture the platform called "invalid" (it keeps trying until the no-show limit): tell once.
+      for (const j of this.jobs) {
+        if (j.status !== "running" || this.invalidSeen.has(j.id)) continue;
+        try {
+          const m = JSON.parse(readFileSync(path.join(this.o.out, j.slug, "manifest.json"), "utf8"));
+          if ((m.events ?? []).some((e: { event?: string }) => e.event === "invalid_link")) { this.invalidSeen.add(j.id); this.emit("invalid", j); }
+        } catch { /* no manifest yet */ }
+      }
       for (const j of due) {
         if (now > new Date(j.start).getTime() + OVERDUE_MS && !this.overdueSeen.has(j.id)) { this.overdueSeen.add(j.id); this.emit("overdue", j); }
         if (this.running.size >= this.o.maxConcurrent) {
