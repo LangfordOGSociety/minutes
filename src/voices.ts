@@ -95,11 +95,14 @@ export function parseTime(v: unknown): number | null {
   return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3]);
 }
 
+import { lineNameFor, type LineName } from "./lines.js";
+
 interface Seg { start?: number; end?: number; label?: string; zoom_speaker?: string }
 
 /** Up to `n` of a voice's longest uninterrupted stretches in a transcript: 6-40 s each, the best clips to learn it from. */
-export function bestTurns(transcript: unknown, label: string, n = 3): { start: number; end: number }[] {
-  const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
+export function bestTurns(transcript: unknown, label: string, n = 3, lines: LineName[] = []): { start: number; end: number }[] {
+  // A line an admin named on its own (lines.ts) isn't evidence for the voice's name: it may be someone the voice was merged with.
+  const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)) && lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) === undefined);
   const runs: { start: number; end: number }[] = [];
   let cur: { start: number; end: number } | null = null;
   for (const s of segs) {
@@ -110,6 +113,23 @@ export function bestTurns(transcript: unknown, label: string, n = 3): { start: n
   }
   if (cur) runs.push(cur);
   return runs.filter((r) => r.end - r.start >= 6)
+    .sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n)
+    .map((r) => ({ start: Math.round(r.start * 10) / 10, end: Math.round(Math.min(r.end, r.start + 40) * 10) / 10 }))
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice. */
+export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5): { start: number; end: number }[] {
+  const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
+  const runs: { start: number; end: number }[] = [];
+  let cur: { start: number; end: number } | null = null;
+  for (const s of segs) {
+    if (lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
+    if (cur && Number(s.start) - cur.end < 1.5) cur.end = Number(s.end);
+    else { if (cur) runs.push(cur); cur = { start: Number(s.start), end: Number(s.end) }; }
+  }
+  if (cur) runs.push(cur);
+  return runs.filter((r) => r.end - r.start >= 5)
     .sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n)
     .map((r) => ({ start: Math.round(r.start * 10) / 10, end: Math.round(Math.min(r.end, r.start + 40) * 10) / 10 }))
     .sort((a, b) => a.start - b.start);

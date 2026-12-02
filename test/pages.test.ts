@@ -303,6 +303,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.click(".tline:nth-child(1) .tw");
     await page.fill(".tline .tw .spkedit", "Marie Watmo");
     await page.press(".tline .tw .spkedit", "Enter");
+    await page.click(".spkchoose button:has-text('All 2 lines of Speaker 1')");                               // a voice with several lines asks: this line, or all of them
     await page.waitForSelector(".sstatus.ok");
     assert.match(await page.textContent(".sstatus") ?? "", /Speaker 1 is now Marie Watmo \(2 lines\)/);
     assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Marie Watmo", "Speaker 2"]);
@@ -338,6 +339,47 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await adm.click("#recs .row:has-text('council-a') button:has-text('Play')");
     await adm.waitForSelector("#player .tw.editable");
     assert.equal(await adm.locator("#recs button:has-text('Speakers')").count(), 0);                       // the old section is gone
+    assert.deepEqual(errors, []);
+  });
+  it("an admin can name just one line: the voice's other lines and earlier corrections stay as they were", async () => {
+    const d = path.join(out, "council-a");
+    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    rmSync(path.join(d, "speaker-lines.json"), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }, { start: 6, end: 9, text: "Roll call.", label: "Speaker 1" },
+      { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 1" }] }));
+    const errors: string[] = [];
+    const page = await signInTo("chair3@example.com", "chair password 32", "/m/council-a");
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".tw.editable");
+    // Line 1 is really somebody else: name just that line. The other two keep the voice's label.
+    await page.click(".tline:nth-child(1) .tw");
+    await page.fill(".tline .tw .spkedit", "Tanya Sunshine (caller)");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.click(".spkchoose button:has-text('Just this line')");
+    await page.waitForSelector(".sstatus:text-matches('This line is now Tanya')");
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Tanya Sunshine (caller)", "Speaker 1", "Speaker 1"]);
+    // Naming line 2 on its own must not change line 1 (the reported bug).
+    await page.click(".tline:nth-child(2) .tw");
+    await page.fill(".tline .tw .spkedit", "Clr. Dunnett");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.click(".spkchoose button:has-text('Just this line')");
+    await page.waitForSelector(".sstatus:text-matches('This line is now Clr')");
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Tanya Sunshine (caller)", "Clr. Dunnett", "Speaker 1"]);
+    // The pane lists them and offers to teach from them; clearing a line's name returns it to its voice.
+    await page.click(".spkpane > summary");
+    assert.match(await page.textContent(".spklines") ?? "", /Tanya Sunshine \(caller\) · 1 line/);
+    await page.click(".tline:nth-child(1) .tw");
+    await page.fill(".tline .tw .spkedit", "");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.waitForSelector(".sstatus:text-matches('follows its voice')");
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Speaker 1", "Clr. Dunnett", "Speaker 1"]);
+    // The public page shows each line's own name.
+    const pub = await (await browser.newContext()).newPage();
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector("#player .tline .tw");
+    assert.deepEqual(await pub.locator("#player .tline .tw").allTextContents(), ["Speaker 1", "Clr. Dunnett", "Speaker 1"]);
     assert.deepEqual(errors, []);
   });
   it("an admin on the internet-facing address (no /api/admin there) gets the plain transcript and a note, not an error", async () => {

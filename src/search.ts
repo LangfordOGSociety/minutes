@@ -19,6 +19,7 @@ import path from "node:path";
 import { tx, type DB } from "./db.js";
 import { editSegments, editsStamp, readEdits } from "./edits.js";
 import { nameSegments, readNames } from "./speakers.js";
+import { linesStamp, readLines } from "./lines.js";
 import { logger } from "./util.js";
 
 const log = logger("search");
@@ -145,12 +146,12 @@ export class Search {
       live.add(it.recSlug);
       const st = statSync(it.file), was = have.get(it.recSlug);
       // Speaker names and corrected words both change what is indexed: either file changing re-indexes.
-      const namesStamp = Math.max(it.namesFile && existsSync(it.namesFile) ? Math.round(statSync(it.namesFile).mtimeMs) : 0, it.namesFile ? editsStamp(path.dirname(it.namesFile)) : 0);
+      const namesStamp = Math.max(it.namesFile && existsSync(it.namesFile) ? Math.round(statSync(it.namesFile).mtimeMs) : 0, it.namesFile ? editsStamp(path.dirname(it.namesFile)) : 0, it.namesFile ? linesStamp(path.dirname(it.namesFile)) : 0);
       if (was && was.size === st.size && was.mtime_ms === Math.round(st.mtimeMs) && was.meeting_id === it.meetingId && was.names_mtime_ms === namesStamp) continue;
       let segs: Seg[];
       try { segs = (JSON.parse(readFileSync(it.file, "utf8")) as { segments?: Seg[] }).segments ?? []; }
       catch (e) { log.warn(`can't read ${it.recSlug}'s transcript for the index: ${(e as Error).message}`); continue; }   // half-written: next time
-      const ps = passages(editSegments(nameSegments(Array.isArray(segs) ? segs : [], it.namesFile ? readNames(path.dirname(it.namesFile)) : {}), it.namesFile ? readEdits(path.dirname(it.namesFile)) : []));
+      const ps = passages(editSegments(nameSegments(Array.isArray(segs) ? segs : [], it.namesFile ? readNames(path.dirname(it.namesFile)) : {}, it.namesFile ? readLines(path.dirname(it.namesFile)) : []), it.namesFile ? readEdits(path.dirname(it.namesFile)) : []));
       tx(this.db, () => {
         this.db.prepare("DELETE FROM transcript_search WHERE rec_slug = ?").run(it.recSlug);
         const ins = this.db.prepare("INSERT INTO transcript_search (text, speaker, meeting_id, rec_slug, start) VALUES (?, ?, ?, ?, ?)");
