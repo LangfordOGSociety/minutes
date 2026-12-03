@@ -54,6 +54,11 @@ export async function login(authFile: string, kind: LoginKind = zoomLogin): Prom
   browser.on("disconnected", () => { open = false; });
   page.on("close", () => { open = false; });
 
+  // Some sign-ins first load on the app's own address and redirect a moment later: only count a signed-in page once the sign-in page has been seen.
+  let sawSignIn = !kind.signInHost;
+  page.on("framenavigated", (f) => {
+    try { if (f === page.mainFrame() && kind.signInHost?.test(new URL(f.url()).hostname)) sawSignIn = true; } catch { /* not a URL */ }
+  });
   await page.goto(kind.signInUrl);
   log.info(`sign in to ${kind.label} in the browser window; session will be saved to ${authFile}`);
 
@@ -64,7 +69,7 @@ export async function login(authFile: string, kind: LoginKind = zoomLogin): Prom
   let signedIn = false;
   while (open) {
     try {
-      if (kind.signedIn(page.url())) {
+      if (sawSignIn && kind.signedIn(page.url())) {
         signedIn = true;
         await new Promise((r) => setTimeout(r, 2_000)); // let post-login cookies settle
         saveStorageState(authFile, await ctx.storageState());

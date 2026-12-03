@@ -21,6 +21,8 @@ export interface LoginKind {
   checkUrl: string;
   /** Is this URL one a signed-in browser lands on? */
   signedIn(url: string): boolean;
+  /** An interactive sign-in only counts after the window has been on one of these (the sign-in page itself): Teams first loads on its own address and redirects to sign-in a moment later. */
+  signInHost?: RegExp;
   /** Cookie / origin hosts that belong to this sign-in; everything else in an uploaded file is dropped. */
   host: RegExp;
   /** Default file name next to the other saved sign-ins. */
@@ -37,16 +39,17 @@ export const zoomLogin: LoginKind = {
   host: /(^|\.)zoom\.us$/i, file: "zoom-auth.json",
 };
 
-/** NOT VERIFIED LIVE: a signed-out browser is sent from teams.microsoft.com/v2/ to a Microsoft sign-in host (login.microsoftonline.com, login.live.com); a signed-in one stays. */
+/** Verified live (2026-12-03, signed out): teams.microsoft.com/v2/ loads, then redirects to login.microsoftonline.com within a second; teams.live.com/v2/ ends on teams.live.com/gather?source=RWCNotSignedIn. A signed-in browser stays in the app. */
 export const teamsLogin: LoginKind = {
   id: "teams", label: "Microsoft Teams", optional: true, keepWarm: true,
   signInUrl: "https://teams.microsoft.com/v2/", checkUrl: "https://teams.microsoft.com/v2/",
   signedIn(url) {
     try {
       const u = new URL(url);
-      return /^teams\.(microsoft|live)\.com$/i.test(u.hostname) && !/login|signin|oauth/i.test(u.pathname);
+      return /^teams\.(microsoft|live)\.com$/i.test(u.hostname) && !/login|signin|oauth|^\/gather/i.test(u.pathname);
     } catch { return false; }
   },
+  signInHost: /^(login\.(live|microsoftonline|microsoft)\.com|account\.live\.com)$/i,
   host: /(^|\.)(microsoft\.com|microsoftonline\.com|microsoftonline-p\.com|live\.com|office\.com|office365\.com|msauth\.net|msftauth\.net|sharepoint\.com)$/i,
   file: "teams-auth.json",
 };
