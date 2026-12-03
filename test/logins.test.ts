@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import { LoginCodes } from "../src/logincodes.js";
+import { sendSignIn, uploadBase } from "../src/loginupload.js";
 import { LoginFileError, describeState, loginKind, sanitizeState, teamsLogin, zoomLogin } from "../src/logins.js";
 import type { CheckResult } from "../src/session.js";
 import { tmpDir, type HasAfter } from "./helpers.js";
@@ -122,5 +124,85 @@ describe("the sign-ins in the admin area", () => {
     mkdirSync(path.dirname(teamsFile), { recursive: true });
     writeFileSync(teamsFile, "{}");
     assert.equal(authFor("teams"), teamsFile);
+  });
+});
+
+describe("handing a sign-in over with a one-time code", () => {
+  it("codes work once, only for their sign-in, and expire", () => {
+    const c = new LoginCodes();
+    const a = c.issue("teams", 1_000);
+    assert.match(a.code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    assert.equal(c.peek(a.code.toLowerCase().replace(/-/g, " "), 2_000), "teams", "case, dashes and spaces don't matter");
+    assert.equal(c.peek("AAAA-AAAA-AAAA", 2_000), null);
+    c.burn(a.code);
+    assert.equal(c.peek(a.code, 2_000), null, "used up");
+    const b = c.issue("zoom", 1_000);
+    assert.equal(c.peek(b.code, 1_000 + 10 * 60_000 + 1), null, "ten minutes");
+  });
+
+  it("only https addresses (or this computer) receive a session", () => {
+    assert.equal(uploadBase("https://minutes.emc2.build/admin"), "https://minutes.emc2.build");
+    assert.equal(uploadBase("http://localhost:8080"), "http://localhost:8080");
+    for (const bad of ["http://minutes.emc2.build", "ftp://x.example", "nope", "https://u:p@minutes.emc2.build"]) assert.throws(() => uploadBase(bad), bad);
+  });
+
+  async function world(t: TestContext) {
+    const cleanups: (() => unknown)[] = [];
+    t.after(async () => { for (const f of cleanups.reverse()) await f(); });
+    const hooks: HasAfter = { after: (fn) => cleanups.push(fn) };
+    const out = path.join(tmpDir(hooks), "rec");
+    mkdirSync(out, { recursive: true });
+    const checker = async (): Promise<CheckResult> => ({ state: "ok", detail: "signed in" });
+    const { app, base } = await startApp(hooks, out, { auth: path.join(tmpDir(hooks), "zoom-auth.json"), session: { refreshMs: 86_400_000, preflightMs: 0, notifyUrl: null, checker } });
+    await app.accounts.create({ email: "admin@example.com", role: "admin", password: "admin password 1" });
+    const admin = new Client(base);
+    await admin.login("admin@example.com", "admin password 1");
+    return { app, base, out, admin, teamsFile: path.join(out, ".auth", "teams-auth.json"), file: (name: string) => { const f = path.join(tmpDir(hooks), name); return f; } };
+  }
+
+  it("an admin asks for a code; the command posts the saved session with it; the code then stops working", async (t) => {
+    const { base, admin, teamsFile, file } = await world(t);
+    const made = await admin.post("/api/admin/sessions/teams/code");
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    assert.match(made.json.command, new RegExp(`^minutes login --platform teams --to ${base.replace(/[.]/g, "\\.")} --code ${made.json.code}$`));
+    const f = file("saved.json");
+    writeFileSync(f, JSON.stringify({ cookies: [cookie(".login.microsoftonline.com", "m"), cookie(".google.com", "g")], origins: [] }));
+    const sent = await sendSignIn(base, made.json.code, f);
+    assert.deepEqual([sent.ok, sent.message], [true, "Microsoft Teams sent: ok (signed in)"]);
+    assert.ok(!readFileSync(teamsFile, "utf8").includes("google"));
+    const again = await sendSignIn(base, made.json.code, f);
+    assert.equal(again.ok, false); assert.match(again.message, /wrong or has expired/);
+    const audit = JSON.stringify((await admin.get("/api/admin/audit")).json);
+    assert.match(audit, /one-time code/); assert.doesNotMatch(audit, /SECRET|google/);
+  });
+
+  it("a wrong code is refused, counted, and locks the address out after ten", async (t) => {
+    const { base, teamsFile, file } = await world(t);
+    const f = file("x.json");
+    writeFileSync(f, JSON.stringify({ cookies: [cookie(".microsoft.com")], origins: [] }));
+    for (let i = 0; i < 10; i++) assert.equal((await sendSignIn(base, `AAAA-AAAA-${String(1000 + i)}`, f)).ok, false);
+    const r = await fetch(base + "/api/sessions/upload", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "AAAA-AAAA-AAAA", state: {} }) });
+    assert.equal(r.status, 429);
+    assert.equal(existsSync(teamsFile), false);
+  });
+
+  it("a file for the wrong platform is refused and keeps the code usable", async (t) => {
+    const { base, admin, file } = await world(t);
+    const made = await admin.post("/api/admin/sessions/teams/code");
+    const bad = file("zoomy.json");
+    writeFileSync(bad, JSON.stringify({ cookies: [cookie(".zoom.us")], origins: [] }));
+    assert.match((await sendSignIn(base, made.json.code, bad)).message, /no Microsoft Teams cookies/);
+    const good = file("ok.json");
+    writeFileSync(good, JSON.stringify({ cookies: [cookie(".microsoft.com")], origins: [] }));
+    assert.equal((await sendSignIn(base, made.json.code, good)).ok, true);
+  });
+
+  it("only an admin can ask for a code", async (t) => {
+    const { base, app } = await world(t);
+    await app.accounts.create({ email: "u@example.com", role: "user", password: "user password 12" });
+    const u = new Client(base);
+    await u.login("u@example.com", "user password 12");
+    assert.equal((await u.post("/api/admin/sessions/teams/code")).status, 403);
+    assert.equal((await new Client(base).post("/api/admin/sessions/teams/code")).status, 401);
   });
 });

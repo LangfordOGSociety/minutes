@@ -600,7 +600,8 @@ function describeAudit(e) {
   var who = e.targetLabel || e.targetType || "", b = e.before || {}, a = e.after || {};
   switch (e.action) {
     case "login.check": return "Checked the " + (who || "Zoom") + " sign-in";
-    case "login.upload": return "Replaced the " + who + " sign-in with an uploaded file (" + (a.cookies || 0) + " cookies)";
+    case "login.upload": return "Replaced the " + who + " sign-in " + (a.via ? "(sent with a one-time code, " : "with an uploaded file (") + (a.cookies || 0) + " cookies)";
+    case "login.code": return "Made a one-time code to add the " + who + " sign-in";
     case "login.remove": return "Removed the saved " + who + " sign-in";
     case "account.password": return "Changed the password of " + who;
     case "user.create": return "Created the account " + who;
@@ -652,7 +653,7 @@ function describeAudit(e) {
   return e.action.replace(/\./g, " ") + (who ? ": " + who : "");
 }
 var AUDIT_ACTIONS = { "feed.update": "Feed changes", "feed.run": "Feed runs", "feed.create": "Feeds added", "feed.delete": "Feeds deleted", "user.update": "User changes", "user.create": "Accounts created",
-  "account.password": "Password changes", "login.check": "Sign-in checks", "login.upload": "Sign-ins replaced", "login.remove": "Sign-ins removed", "meeting.edit": "Meeting edits", "meeting.delete": "Meetings deleted", "job.create": "Captures scheduled", "token.create": "API keys made", "token.revoke": "API keys revoked",
+  "account.password": "Password changes", "login.check": "Sign-in checks", "login.upload": "Sign-ins replaced", "login.code": "Sign-in codes made", "login.remove": "Sign-ins removed", "meeting.edit": "Meeting edits", "meeting.delete": "Meetings deleted", "job.create": "Captures scheduled", "token.create": "API keys made", "token.revoke": "API keys revoked",
   "webhook.create": "Webhooks added", "webhook.update": "Webhook changes", "webhook.delete": "Webhooks deleted", "webhook.test": "Webhook tests" };
 function auditRow(e) {
   var b = e.before || {}, a = e.after || {}, keys = Object.keys(a).length ? Object.keys(a) : Object.keys(b);
@@ -768,7 +769,23 @@ function showTab() {
 }
 // --- sign-ins: Zoom and Teams. Validity, check now, replace with the file the minutes login command saved, remove ---
 var SIGN_STATE = { ok: "Signed in", expired: "Expired", missing: "Not set up", error: "Couldn't check", unchecked: "Not checked yet" };
+// A one-time command waiting to be run, per sign-in: shown with a copy button; the list is re-read every few seconds until the file changes.
+var SIGN_PENDING = {}, SIGN_FLASH = {}, signPoll = null;
+function signWatch() {
+  if (signPoll) return;
+  signPoll = setInterval(function () {
+    var ids = Object.keys(SIGN_PENDING);
+    if (!ids.length || curTab() !== "signins") { if (!ids.length) { clearInterval(signPoll); signPoll = null; } return; }
+    ids.forEach(function (id) { if (Date.parse(SIGN_PENDING[id].expiresAt) < Date.now()) delete SIGN_PENDING[id]; });
+    loadSignins();
+  }, 3000);
+}
 function signCard(s) {
+  var pend = SIGN_PENDING[s.id];
+  if (pend && (s.file.updatedAt || "") !== pend.since) {   // the file changed: it arrived
+    delete SIGN_PENDING[s.id]; pend = null;
+    SIGN_FLASH[s.id] = "Sign-in received. " + (SIGN_STATE[s.state] || s.state) + ".";
+  }
   var bad = s.state === "expired" || s.state === "error" || (s.state === "missing" && !s.optional);
   var msg = el("div", { "class": "hint", role: "status" });
   var line = [SIGN_STATE[s.state] || s.state];
@@ -787,6 +804,22 @@ function signCard(s) {
       return aapi("POST", "/api/admin/sessions/" + s.id + "/upload", { state: st });
     }).then(function () { loadSignins(); }, function (e) { msg.textContent = e.message; upload.disabled = false; });
   });
+  var cmdBox = null;
+  if (pend) {
+    var copy = el("button", { type: "button", text: "Copy", on: { click: function () {
+      try { navigator.clipboard.writeText(pend.command).then(function () { copy.textContent = "Copied"; }, function () { copy.textContent = "Select and copy"; }); } catch (e) { copy.textContent = "Select and copy"; }
+    } } });
+    cmdBox = el("div", { "class": "signcmd" }, el("code", { text: pend.command }), el("div", { "class": "signrow" }, copy,
+      el("span", { "class": "hint", text: "Run it on a computer with a screen and sign in. It works once and expires at " + fmt(pend.expiresAt) + ". Waiting for it..." })));
+  }
+  var getCmd = el("button", { type: "button", text: pend ? "Get a new command" : "Get a command", on: { click: function () {
+    msg.textContent = "Making a one-time command...";
+    aapi("POST", "/api/admin/sessions/" + s.id + "/code").then(function (c) {
+      SIGN_PENDING[s.id] = { command: c.command, expiresAt: c.expiresAt, since: s.file.updatedAt || "" };
+      delete SIGN_FLASH[s.id]; signWatch(); loadSignins();
+    }, function (e) { msg.textContent = e.message; });
+  } } });
+  var flash = SIGN_FLASH[s.id];
   var check = el("button", { type: "button", text: "Check now", on: { click: function () {
     check.disabled = true; msg.textContent = "Checking...";
     aapi("POST", "/api/admin/sessions/" + s.id + "/check").then(function () { loadSignins(); }, function (e) { msg.textContent = e.message; check.disabled = false; });
@@ -802,14 +835,16 @@ function signCard(s) {
     s.state === "ok" || !s.detail ? null : el("div", { "class": "hint", text: s.detail }),
     s.optional ? el("div", { "class": "hint", text: "Optional. Without it the recorder joins as a guest and waits in the lobby." }) : null,
     s.usedBy ? el("div", { "class": "hint", text: s.usedBy + " scheduled or running capture" + (s.usedBy === 1 ? "" : "s") + " use this." }) : null,
-    el("details", null,
+    flash ? el("div", { "class": "hint", role: "status", text: flash }) : null,
+    el("details", pend ? { open: "open" } : null,
       el("summary", { text: s.file.present ? "Sign in again" : "Add a sign-in" }),
-      el("ol", { "class": "hint" },
-        el("li", null, "On a computer with a screen, run: ", el("code", { text: s.command })),
-        el("li", { text: "Sign in in the window that opens. It closes by itself and saves the file." }),
-        el("li", { text: "Choose that file here and use it. It is checked straight away." })),
-      s.canUpload ? el("div", { "class": "signrow" }, pick, upload) : el("div", { "class": "hint", text: "This server has no place to keep a sign-in (it started without --auth)." }),
-      el("p", { "class": "hint", text: "Pages on this site can't read your Microsoft or Zoom cookies, so the file has to come from the sign-in step above." })),
+      s.canUpload ? el("div", null,
+        el("p", { "class": "hint", text: "Easiest: get a one-time command, run it on a computer with a screen, and sign in in the window that opens. The session is sent here when you finish, and nothing is left on that computer." }),
+        el("div", { "class": "signrow" }, getCmd), cmdBox,
+        el("p", { "class": "hint", text: "Or upload the file yourself (the same command without --to and --code saves one):" }),
+        el("div", { "class": "signrow" }, pick, upload))
+        : el("div", { "class": "hint", text: "This server has no place to keep a sign-in (it started without --auth)." }),
+      el("p", { "class": "hint", text: "Pages on this site can't read your Microsoft or Zoom cookies, which is why the sign-in happens in a window on your computer." })),
     el("div", { "class": "signrow" }, check, remove), msg);
 }
 function loadSignins() {

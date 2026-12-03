@@ -1133,7 +1133,16 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const teams = page.locator("#signlist .signcard", { hasText: "Microsoft Teams" });
     assert.match(await teams.textContent() ?? "", /Optional.*guest/);
     await teams.locator("summary").click();
-    assert.match(await teams.locator("code").textContent() ?? "", /^minutes login --platform teams/);
+    await teams.locator("button:has-text('Get a command')").click();
+    await teams.locator("code").waitFor();
+    assert.match(await teams.locator("code").textContent() ?? "", /^minutes login --platform teams --to http:\/\/127\.0\.0\.1:\d+ --code [A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    // Run "the command": the session is sent with the code, and the page notices on its own.
+    const code = /--code ([A-Z2-9-]{14})/.exec(await teams.locator("code").textContent() ?? "")![1];
+    const sent = await fetch(base + "/api/sessions/upload", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code, state: { cookies: [{ name: "m", value: "v", domain: ".microsoft.com", path: "/", expires: -1 }], origins: [] } }) });
+    assert.equal(sent.status, 200);
+    await page.waitForSelector("#signlist .signcard:has-text('Microsoft Teams') :text('Sign-in received')", { timeout: 15_000 });
+    assert.equal(await page.locator("#signlist code").count(), 0, "the used command is gone");
     assert.equal(await teams.locator("input[type=file]").count(), 1);
     assert.equal(await teams.locator("button:has-text('Use this file')").isDisabled(), true, "nothing chosen yet");
     // The tab bar is the same everywhere.
