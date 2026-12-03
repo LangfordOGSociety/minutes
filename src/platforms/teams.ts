@@ -62,6 +62,7 @@ export const MARKERS = {
 };
 const CONTINUE_IN_BROWSER = /continue on this browser|join on the web instead|use the web app instead/i;
 const JOIN_BUTTON = /^\s*join( now)?\s*$/i;
+const CONTINUE_WITHOUT_MEDIA = /continue without audio or video/i;
 // ---------------------------------------------------------------------------------
 
 type Parsed = { kind: "meetup"; rest: string; host: string } | { kind: "meet"; id: string; host: string; pass: string | null };
@@ -237,6 +238,9 @@ export class TeamsSession implements CaptureSession {
           await go.click();
         }
       } else if (state === State.PREJOIN) {
+        // With no camera or microphone (the recorder has none), Join asks "Are you sure you don't want audio or video?" and waits.
+        const noMedia = await this.button(CONTINUE_WITHOUT_MEDIA);
+        if (noMedia) { log.info("continuing without audio or video"); await noMedia.click(); return; }
         const name = await this.field(MARKERS.name);
         if (name) {
           try { if ((await name.inputValue()) !== this.displayName && (await name.isEditable())) await name.fill(this.displayName); } catch { /* detached */ }
