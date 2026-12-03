@@ -40,6 +40,9 @@ describe("what a sign-in file may hold", () => {
     assert.equal(teamsLogin.signedIn("https://teams.microsoft.com/v2/"), true);
     assert.equal(teamsLogin.signedIn("https://login.microsoftonline.com/common/oauth2/authorize"), false);
     assert.equal(teamsLogin.signedIn("https://teams.microsoft.com/login"), false);
+    assert.equal(teamsLogin.signedIn("https://teams.live.com/gather?source=RWCNotSignedIn"), false);   // what a signed-out teams.live.com ends on
+    assert.equal(teamsLogin.signInHost?.test("login.microsoftonline.com") && teamsLogin.signInHost?.test("login.live.com"), true);
+    assert.equal(teamsLogin.signInHost?.test("teams.microsoft.com"), false);
     assert.equal(loginKind("teams"), teamsLogin);
     assert.equal(loginKind("webex"), undefined);
   });
