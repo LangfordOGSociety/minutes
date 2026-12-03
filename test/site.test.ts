@@ -38,6 +38,8 @@ describe("stages", () => {
     assert.equal(stageOf(meeting({ start: at(-30) }), [job("done", { endedAt: at(-27) })], undefined, NOW), "failed");   // never stitched
     assert.equal(stageOf(meeting({ start: at(-2) }), [job("failed")], rec(), NOW), "failed");
     assert.equal(stageOf(meeting({ start: at(-30) }), [], undefined, NOW), "not_recorded");                // listed, never captured
+    assert.equal(stageOf(meeting({ start: at(-6), endEst: at(5) }), [], undefined, NOW), "not_recorded");   // an 11 h end from a feed is ignored
+    assert.equal(stageOf(meeting({ start: at(-1), endEst: at(5) }), [], undefined, NOW), "upcoming");        // a sane end (6 h) still holds it open
     assert.equal(stageOf(meeting({ start: at(-30) }), [job("scheduled")], undefined, NOW), "not_recorded");
     assert.equal(stageOf(meeting({ start: at(-2) }), [], undefined, NOW), "upcoming");                      // happening now, not ours
     assert.equal(stageOf(meeting({ status: "cancelled", start: at(5) }), [], undefined, NOW), "cancelled");
