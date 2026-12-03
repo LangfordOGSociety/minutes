@@ -30,8 +30,8 @@ const PRIORITY: Record<string, number> = {
 export const MARKERS = {
   // "You've left the meeting", "The meeting has ended", "You were removed from the meeting".
   ended: String.raw`meeting (has )?ended|(you.ve|you have) left the meeting|(you were|you.ve been) removed from the meeting|the organizer ended`,
-  // The lobby, seen live 2026-12-02 (Saanich ADP, guest join): "Hi, Recorder test. Someone will let you in shortly." Others are guesses.
-  waiting: String.raw`will let you in shortly|should let you in soon|let (the )?people in the meeting know|waiting for (someone|the organi[sz]er)|when the meeting starts, we.ll let you in|meeting hasn.t started`,
+  // The lobby, seen live 2026-12-02 (Saanich ADP, guest join): "Hi, Recorder test. Someone will let you in shortly."; 2026-12-03, same meeting after it was over: "Hi, Recorder. Someone will let you in when the meeting starts." Others are guesses.
+  waiting: String.raw`will let you in (shortly|when the meeting starts)|should let you in soon|let (the )?people in the meeting know|waiting for (someone|the organi[sz]er)|when the meeting starts, we.ll let you in|meeting hasn.t started`,
   reconnect: String.raw`reconnecting|trying to reconnect|you.re offline|connection (lost|was lost)|having trouble connecting`,
   // An org that doesn't allow guests: "Sign in to join", "Anonymous users can't join this meeting".
   blocked: String.raw`anonymous users can.t join|can.t join (this meeting )?anonymously|sign in to join|only people (in|with) .{0,40}can join|not allowed to join`,
