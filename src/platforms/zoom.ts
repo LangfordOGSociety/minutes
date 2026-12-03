@@ -119,7 +119,7 @@ type Markers = typeof MARKERS;
  * Runs inside every frame. Serialized by Playwright, so it must be fully
  * self-contained: no references to anything outside this function.
  */
-export function pageAgent(m: Markers): void {
+export function pageAgent(m: Markers & { prejoin?: string[] }): void {
   const w = window as any;
   if (w.__ccClassify) return;
 
@@ -160,7 +160,7 @@ export function pageAgent(m: Markers): void {
     if (invalid.test(text)) return "invalid";
     if (ended.test(text)) return "ended";
     if (waiting.test(text)) return "waiting";
-    if (has(m.name) || has(m.passcode)) return "prejoin";
+    if (has(m.name) || has(m.passcode) || has(m.prejoin ?? [])) return "prejoin";
     return "loading";
   };
 

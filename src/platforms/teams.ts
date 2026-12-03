@@ -50,6 +50,9 @@ export const MARKERS = {
   // [data-tid=prejoin-display-name-input] and [data-tid=prejoin-join-button] ("Join now", disabled until the name is valid).
   // Teams refuses ( ) and other symbols in the name: see teamsName().
   name: ["[data-tid='prejoin-display-name-input']", "input[placeholder*='name' i]"],
+  // Seen live 2026-12-03, signed in with a personal account on teams.live.com: no name box ("Meeting with <your name>", the account shown),
+  // just [data-tid=prejoin-join-button] "Join now" (enabled) next to [data-tid=prejoin-cancel-button].
+  prejoin: ["[data-tid='prejoin-join-button']"],
   email: [] as string[],
   passcode: [] as string[],
   overlays: ["[role='dialog']", "[role='alertdialog']", "[aria-modal='true']", "[role='alert']"],
