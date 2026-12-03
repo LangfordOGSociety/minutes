@@ -4,6 +4,7 @@ process.env.TZ ??= "America/Vancouver";
 
 import { parseRate } from "./throttle.js";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { login } from "./login.js";
@@ -15,7 +16,8 @@ import { platformFor } from "./platforms/registry.js";
 import type { CaptureMethod } from "./platforms/types.js";
 
 const USAGE = `usage: minutes --link <zoom link or id> --start <ISO datetime> [options]
-       minutes login [--platform zoom|teams] [--auth <file>]   sign in once in a browser window, save the session
+       minutes login [--platform zoom|teams] [--auth <file>] [--to <site> --code <code>]   sign in once in a browser window, save the session
+                                          (--to sends it to the server with a one-time code from its Sign-ins tab)
                                           (Teams is optional: without it the recorder joins as a guest)
        minutes check-login [--platform zoom|teams] [--auth <file>]   is the saved session still signed in? (refreshes it)
        minutes serve [--port 8080] [--auth <file>] [--max-jobs 2]
@@ -146,7 +148,7 @@ function parse(): Config {
 if (process.argv[2] === "login" || process.argv[2] === "check-login") {
   const { values } = parseArgs({
     args: process.argv.slice(3),
-    options: { auth: { type: "string" }, platform: { type: "string", default: "zoom" } },
+    options: { auth: { type: "string" }, platform: { type: "string", default: "zoom" }, to: { type: "string" }, code: { type: "string" } },
     strict: true,
   });
   const { loginKind } = await import("./logins.js");
@@ -154,6 +156,20 @@ if (process.argv[2] === "login" || process.argv[2] === "check-login") {
   if (!kind) fail(`--platform must be zoom or teams`);
   // Zoom's file is CAPTURE_AUTH (as ever); Teams' is TEAMS_AUTH, next to it by default.
   const file = values.auth ?? (kind!.id === "teams" ? process.env.TEAMS_AUTH ?? "auth/teams-auth.json" : process.env.CAPTURE_AUTH ?? "auth/zoom-auth.json");
+  if (process.argv[2] === "login" && values.to) {
+    // Sign in, then send the session to the server with its one-time code (made on the Sign-ins tab); no file is left behind.
+    if (!values.code) fail("--to needs --code (get one on the site's Sign-ins tab)");
+    const { sendSignIn, uploadBase } = await import("./loginupload.js");
+    try { uploadBase(values.to); } catch (e) { fail((e as Error).message); }
+    const { tmpdir } = await import("node:os");
+    const tmp = values.auth ?? path.join(tmpdir(), `minutes-login-${process.pid}-${Date.now()}.json`);
+    const rc = await login(tmp, kind);
+    if (rc !== 0 || !existsSync(tmp)) process.exit(rc || 1);
+    const r = await sendSignIn(values.to, values.code, tmp).catch((e) => ({ ok: false, message: String(e) }));
+    console.log(r.ok ? r.message : `not sent: ${r.message}. The session is saved in ${tmp}: upload it on the Sign-ins tab instead.`);
+    if (r.ok && !values.auth) { try { (await import("node:fs")).unlinkSync(tmp); } catch { /* already gone */ } }
+    process.exit(r.ok ? 0 : 1);
+  }
   if (process.argv[2] === "login") process.exit(await login(file, kind));
   const { checkLogin } = await import("./session.js");
   const r = await checkLogin(file, kind);

@@ -150,6 +150,7 @@ import { Registry, routeOf } from "./metrics.js";
 import { accessLine } from "./accesslog.js";
 import { AUDIO_DELETED, AUDIO_HOLD, FILE_RE, listRecordings, publicFiles, toPublic } from "./recordings.js";
 import { SessionKeeper, type KeeperOpts } from "./session.js";
+import { LoginCodes } from "./logincodes.js";
 import { LOGINS, LoginFileError, describeState, loginKind, sanitizeState, teamsLogin } from "./logins.js";
 import { saveStorageState } from "./login.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
@@ -554,6 +555,8 @@ export function createApp(o: ServeOpts, entry: string): App {
   const teamsKeeper = new SessionKeeper({ ...o.session, auth: teamsAuth, out: o.out, leadMs: o.leadMs, kind: teamsLogin }, () => sched.list());
   teamsKeeper.start();
   const keepers: Record<string, SessionKeeper> = { zoom: keeper, teams: teamsKeeper };
+  const loginCodes = new LoginCodes();
+  const codeByIp = new FailureLimiter(10, 60_000);   // wrong sign-in codes a minute per client
   const backups = o.backup
     ? new NightlyBackup({ ...o.backup, auth: o.auth, notifyUrl: o.session.notifyUrl }, db, (t) => notify(o.session.notifyUrl, t))
     : null;
@@ -1111,6 +1114,34 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (lim === null) return send(res, 200, all);
         const off = Math.max(Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0, 0);
         return send(res, 200, all.slice(off, off + int(lim, 50, 1, 500)), { "X-Total-Count": String(all.length) });
+      }
+      if (parts[0] === "api" && parts[1] === "sessions" && parts[2] === "upload" && parts.length === 3 && method === "POST") {
+        // `minutes login --to <site> --code <code>` hands over the session it just saved. The one-time code (made on the Sign-ins tab) is the
+        // only credential: no cookies, so it is exempt from nothing but the same-origin rule a browser's request would face (a CLI sends no Origin).
+        const wait = codeByIp.blockedFor(ip);
+        if (wait > 0) return send(res, 429, { error: "too many wrong codes; try again in a moment" }, { "Retry-After": String(Math.ceil(wait / 1000)) });
+        let body: { code?: unknown; state?: unknown };
+        try { body = JSON.parse(await readBody(req, 1_500_000)); } catch (e) { if (e instanceof BadRequest) throw e; return send(res, 400, { error: "body must be JSON" }); }
+        const kindId = typeof body?.code === "string" ? loginCodes.peek(body.code) : null;
+        const k = kindId ? loginKind(kindId) : undefined;
+        if (!k || typeof body.code !== "string") { codeByIp.fail(ip); return send(res, 403, { error: "that code is wrong or has expired: ask for a new one on the Sign-ins tab" }); }
+        const file = authFiles[k.id];
+        if (!file) return send(res, 409, { error: `${k.label} has no place to keep a sign-in: the server started without --auth` });
+        try {
+          const { state, kept, dropped } = sanitizeState(k, body.state);
+          saveStorageState(file, state);
+          loginCodes.burn(body.code);
+          audit.record({ id: "code", label: "one-time code", ip }, "login.upload", { type: "login", id: k.id, label: k.label }, null, { cookies: kept, ignored: dropped, via: "one-time code" });
+          // Check it now, but don't keep the command waiting on a slow sign-in page: it answers with what is known after a few seconds.
+          if (!sched.list().some((j) => j.status === "running" || j.status === "stopping")) {
+            await Promise.race([keepers[k.id].check("sent by minutes login"), new Promise((r) => setTimeout(r, 8_000).unref())]);
+          }
+          const s = keepers[k.id].get();
+          return send(res, 200, { label: k.label, state: s.state, detail: s.detail });
+        } catch (e) {
+          if (e instanceof LoginFileError) return send(res, 400, { error: e.message });
+          throw e;
+        }
       }
       if (parts[0] === "mcp" && parts.length === 1) {
         // The MCP endpoint (mcp.ts): read-only public data, but only for a signed-in person's API token, so every call is counted against a
@@ -2009,6 +2040,13 @@ export function createApp(o: ServeOpts, entry: string): App {
             const s = await keepers[k.id].check("checked from the web page");
             audit.record(actor, "login.check", { type: "login", id: k.id, label: k.label }, null, { state: s.state, detail: s.detail });
             return send(res, 200, view(k));
+          }
+          if (sub === "code" && parts.length === 5 && method === "POST") {
+            if (!file) return send(res, 409, { error: `${k.label} has no place to keep a sign-in: the server started without --auth` });
+            const c = loginCodes.issue(k.id);
+            audit.record(actor, "login.code", { type: "login", id: k.id, label: k.label }, null, { expiresAt: c.expiresAt });
+            const flag = k.id === "zoom" ? "" : ` --platform ${k.id}`;
+            return send(res, 200, { code: c.code, expiresAt: c.expiresAt, command: `minutes login${flag} --to ${base() || "https://<this site>"} --code ${c.code}` });
           }
           if (sub === "upload" && parts.length === 5 && method === "POST") {
             if (!file) return send(res, 409, { error: `${k.label} has no place to keep a sign-in: the server started without --auth` });

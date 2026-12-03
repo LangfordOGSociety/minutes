@@ -69,6 +69,8 @@ button.danger { color: var(--bad); }
 .signcard.bad { border-color: var(--bad); }
 .signrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .signcard ol { margin: 4px 0; padding-left: 20px; }
+.signcmd { display: grid; gap: 6px; }
+.signcmd code { display: block; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
 .row .title { font-weight: 600; overflow-wrap: anywhere; }
 .row .sub { grid-column: 1 / -1; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .row .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }

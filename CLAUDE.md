@@ -96,7 +96,7 @@ captures).
   `SessionKeeper` takes a `kind` (Teams is `keepWarm`: a saved file is checked and refreshed daily even with no Teams capture scheduled; Zoom only while a capture uses it; state in `session.json` / `session-teams.json`; an optional sign-in that is missing alerts nobody). Each capture
   gets its own platform's file (`Scheduler` `authFor`; Teams only when the file exists, else it joins as a guest; Teams writes refreshed cookies
   back after a meeting it got into). Admin `/admin#signins` (`/api/admin/sessions`, `GET` list with state + file counts/dates, `POST :id/check`,
-  `POST :id/upload {state}`, `DELETE :id`; audited login.check/upload/remove): a page can't read microsoft.com or zoom.us cookies, so the only
+  `POST :id/upload {state}`, `POST :id/code` -> a one-time code (`src/logincodes.ts`: 12 characters, 10 minutes, once, hashed in memory, wrong guesses limited per address) for `minutes login --platform teams --to <site> --code <code>`, which signs in on the admin's computer and posts the session to the credential-less `POST /api/sessions/upload` (`src/loginupload.ts`: https or localhost only, no file left behind; the Sign-ins tab notices the file arrive), `DELETE :id`; audited login.check/upload/remove): a page can't read microsoft.com or zoom.us cookies, so the only
   way into the app is the file `minutes login` saved, uploaded by an admin. Teams' signed-in check and the sign-in page URL are NOT verified live.
 - The way into a meeting is noted as it happens (runner events `join_attempt`, `join_waiting`, `join_admitted` with `waitedMs`,
   `join_not_admitted` after the wait ran out or when the platform refused): in the manifest and log, then in the meeting's history
