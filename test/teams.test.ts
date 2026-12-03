@@ -68,6 +68,7 @@ describe("teams page classifier (synthetic pages)", { skip: skip() }, () => {
   const cases: [string, string, string][] = [
     ["prejoin", `<input data-tid="prejoin-display-name-input"><button>Join now</button>`, "prejoin"],
     ["signed-in prejoin: no name box, just Join now (seen live)", `<h1>Meeting with Eric McNiece</h1><button data-tid="prejoin-cancel-button">Cancel</button><button data-tid="prejoin-join-button" aria-label="Join now">Join now</button><p>Teams doesn't have access to your mic</p>`, "prejoin"],
+    ["lobby before the meeting starts (seen live 2026-12-03)", `<h1>Hi, Recorder. Someone will let you in when the meeting starts.</h1><p>ADP Meeting</p>`, "waiting"],
     ["lobby (wording seen live 2026-12-02)", `<h1>Hi, Recorder test. Someone will let you in shortly.</h1><p>ADP Meeting</p>`, "waiting"],
     ["lobby (guess)", `<p>Someone in the meeting should let you in soon.</p>`, "waiting"],
     ["in the meeting", `<button id="hangup-button">Leave</button><div>chat: the meeting has ended, I think</div>`, "in_meeting"],
