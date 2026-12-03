@@ -113,7 +113,9 @@ export function stageOf(m: Meeting, jobs: readonly Job[], rec: Recording | undef
   // A later cancelled attempt must not hide an earlier failure when nothing is waiting and there is no video.
   if (jobs.some((j) => j.status === "failed" || j.status === "interrupted" || j.status === "stopped")) return "failed";
   // No capture at all (listed only, or its job was cancelled).
-  const end = m.endEst ? Date.parse(m.endEst) : start + OVER_AFTER_MS;
+  // A feed's end more than 8 h after the start is a mistake (PrimeGov once gave 11 h); rows saved before the parser ignored it still hold one.
+  const given = m.endEst ? Date.parse(m.endEst) : NaN;
+  const end = given - start <= 8 * 3_600_000 ? given : start + OVER_AFTER_MS;
   return now < Math.max(end, start + 2 * 3_600_000) ? "upcoming" : "not_recorded";
 }
 
