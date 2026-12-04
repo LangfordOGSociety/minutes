@@ -452,6 +452,16 @@ captures).
   speakers GET leaves dropped lines out (`shownSegments`) so the page's row index and `lines`/`lineNames` stay aligned. Audited speakers.lines /
   transcript.edit. "Teach from selected lines" in the same bar (`teach-lines {name, starts}`): learns the person from only the selected lines, which
   must all be named one by one as that person (`lineTurns(.., only)`, runs of 5 s or more).
+- `src/autoname.ts` automatic speaker names: every 2 min (`autoNames` in serve.ts, via background.ts; looks again only when a recording's embeddings,
+  transcript or its municipality's roster changed, `Voices.stamp`) a voice still called "Speaker N" whose match with a taught person is
+  `suggested` AND scores >= `AUTO_MIN` (0.8, `VOICE_AUTO_MIN`; same person measured 0.93-0.96, different <= 0.47, ONE meeting) gets that name in
+  `<slug>/speaker-auto.json` `{names: {label: {name, score, at}}, rejected: {label: [names]}}`, apart from `speaker-names.json`. `appliedNames(dir)`
+  (speakers.ts) = auto under typed (typed wins) and is what serving, search, flags and suggestions read; `readNames` stays the typed names only (the
+  PUT replaces those, so an auto name is never promoted by accident). The served JSON marks them `auto: true` per segment and `names_auto`; the page
+  shows a star after the name (`.tw.auto::after`) for everyone, with a note, and admins get a strip above the transcript (Hear it / Confirm / Reject,
+  Confirm all / Reject all): `POST .../speakers/auto {label|all, action}`. Confirm writes a typed name (audited speakers.update), reject removes it
+  and remembers the refusal (speakers.auto.reject). A match that goes away takes its unconfirmed auto name with it. Never for Zoom-named voices or lines
+  named one by one (those win). Not built: auto names from the agenda; training from confirmed names.
 - `src/suggestions.ts` names readers suggest for unnamed voices (migration 23 `speaker_suggestions`; on `/admin/flags` above the reports). A voice
   still called "Speaker N" (`isUnnamedLabel`: not a Zoom name, not named by hand) gets a "Who is this?" button on its lines on the meeting page
   (`addSuggest` in common.ts; admins don't see it, they rename in place): a name and how they know. `POST /api/meetings/:id/speakers {label, name,

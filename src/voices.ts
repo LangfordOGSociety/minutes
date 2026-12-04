@@ -333,6 +333,12 @@ export class Voices {
     return { available: true, byLabel };
   }
 
+  /** Changes whenever the roster or its samples do, so a pass that matched voices against it knows when to look again. */
+  stamp(scope: string): string {
+    const r = this.db.prepare("SELECT COUNT(*) n, COALESCE(SUM(s.status = 'ready'), 0) r, COALESCE(MAX(s.created_at), '') m FROM voice_samples s JOIN voice_people p ON p.id = s.person_id WHERE p.scope = ?").get(scope) as { n: number; r: number; m: string };
+    return `${r.n}|${r.r}|${r.m}|${(this.db.prepare("SELECT COUNT(*) n FROM voice_people WHERE scope = ?").get(scope) as { n: number }).n}`;
+  }
+
   /** Make sure tx is used for multi-step writes by callers. */
   tx<T>(fn: () => T): T { return tx(this.db, fn); }
 }

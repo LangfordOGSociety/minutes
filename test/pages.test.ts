@@ -381,6 +381,41 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.deepEqual(errors, []);
     for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });   // the next test shares this folder
   });
+  it("a name found automatically is starred for everyone; an admin reviews it above the transcript", async () => {
+    const d = path.join(out, "council-a");
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }, { start: 6, end: 9, text: "Roll call.", label: "Speaker 2" },
+      { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 1" }] }));
+    writeFileSync(path.join(d, "speaker-auto.json"), JSON.stringify({ names: { "Speaker 1": { name: "Marie Watmo", score: 0.93, at: "2026-12-04T00:00:00Z" } }, rejected: {} }));
+    const errors: string[] = [];
+    const pub = await (await browser.newContext()).newPage();
+    pub.on("pageerror", (e) => errors.push(e.message));
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector("#player .tline .tw");
+    assert.deepEqual(await pub.locator("#player .tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo"]);
+    assert.equal(await pub.locator("#player .tline .tw.auto").count(), 2);                                       // the star is a style on these names
+    assert.match(await pub.textContent("#player .transcript") ?? "", /matched automatically/);
+    assert.equal(await pub.locator(".autostrip:visible").count(), 0);                                             // only admins review
+
+    const page = await signInTo("autochair@example.com", "chair password 62", "/m/council-a");
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".autostrip:visible");
+    assert.match(await page.textContent(".autostrip") ?? "", /Speaker 1 → Marie Watmo \(93% match, 2 lines\)/);
+    assert.equal(await page.locator(".tline .tw.auto").count(), 2);
+    assert.match(await page.locator(".tline .tw.auto").first().evaluate((e) => getComputedStyle(e, "::after").content), /\u2731/);
+    await page.click(".autostrip button:has-text('Confirm')");
+    await page.waitForSelector(".sstatus.ok");
+    assert.equal(await page.locator(".tline .tw.auto").count(), 0);
+    assert.equal(await page.locator(".autostrip:visible").count(), 0);
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo"]);
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector("#player .tline .tw");
+    assert.equal(await pub.locator("#player .tline .tw.auto").count(), 0);                                       // confirmed: no star
+    assert.deepEqual(errors, []);
+    for (const f of ["speaker-names.json", "speaker-auto.json"]) rmSync(path.join(d, f), { force: true });
+  });
   it("speakers are renamed in the transcript by an admin (and only an admin); the public page shows the names", async () => {
     const d = path.join(out, "council-a");
     for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
