@@ -583,7 +583,7 @@ function loadTranscript(url, v, box, slug, flagId) {
         v.currentTime = sg.start; v.play();
       } } },
         el("button", { "class": "tt", type: "button", text: hms(sg.start), "aria-label": "Play from " + hms(sg.start) }),
-        w ? el("span", { "class": "tw" + (sg.auto ? " auto" : ""), text: w, style: "--h: " + hue(w), title: sg.auto ? "Named automatically because this voice sounds like a taught person. Not checked yet." : null }) : null,
+        el("span", { "class": "tw" + (sg.auto ? " auto" : ""), text: w, style: w ? "--h: " + hue(w) : null, title: sg.auto ? "Named automatically because this voice sounds like a taught person. Not checked yet." : null }),   // always there, even empty: it holds the speaker column, or the words slide into it
         el("span", { "class": "tx", text: (sg.text || "").trim() }));
       row.querySelector(".tt").addEventListener("click", function (ev) { ev.stopPropagation(); v.currentTime = sg.start; v.play(); });
       if (flagId) { addFlag(row, si, sg, flagId); if (/^Speaker \d{1,3}$/.test(w)) addSuggest(row, sg, w, flagId); }

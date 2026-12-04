@@ -386,14 +386,17 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
       { start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }, { start: 6, end: 9, text: "Roll call.", label: "Speaker 2" },
-      { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 1" }] }));
+      { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 1" }, { start: 20, end: 22, text: "Thank you." }] }));   // the last has no speaker at all
     writeFileSync(path.join(d, "speaker-auto.json"), JSON.stringify({ names: { "Speaker 1": { name: "Marie Watmo", score: 0.93, at: "2026-12-04T00:00:00Z" } }, rejected: {} }));
     const errors: string[] = [];
     const pub = await (await browser.newContext()).newPage();
     pub.on("pageerror", (e) => errors.push(e.message));
     await pub.goto(base + "/m/council-a");
     await pub.waitForSelector("#player .tline .tw");
-    assert.deepEqual(await pub.locator("#player .tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo"]);
+    assert.deepEqual(await pub.locator("#player .tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo", ""]);
+    // A line with no speaker keeps the speaker column empty: its words stay in the words column (they once slid into the narrow speaker column).
+    const xs = await pub.locator("#player .tline .tx").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+    assert.equal(new Set(xs).size, 1, JSON.stringify(xs));
     assert.equal(await pub.locator("#player .tline .tw.auto").count(), 2);                                       // the star is a style on these names
     assert.match(await pub.textContent("#player .transcript") ?? "", /matched automatically/);
     assert.equal(await pub.locator(".autostrip:visible").count(), 0);                                             // only admins review
@@ -409,7 +412,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector(".sstatus.ok");
     assert.equal(await page.locator(".tline .tw.auto").count(), 0);
     assert.equal(await page.locator(".autostrip:visible").count(), 0);
-    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo"]);
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo", ""]);
     await pub.goto(base + "/m/council-a");
     await pub.waitForSelector("#player .tline .tw");
     assert.equal(await pub.locator("#player .tline .tw.auto").count(), 0);                                       // confirmed: no star
