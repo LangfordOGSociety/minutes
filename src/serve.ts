@@ -1837,7 +1837,8 @@ export function createApp(o: ServeOpts, entry: string): App {
               // A confirmed name is a checked example of this voice: its longest turns join the person's samples (like "Teach this voice").
               if (scope && transcript) {
                 try {
-                  const p = voices.person(scope, name);
+                  const p = voices.list(scope).find((x) => x.name === name);   // never makes a person: the match was with one who exists
+                  if (!p) throw new VoiceError("that person is no longer taught");
                   let added = 0;
                   for (const t of bestTurns(transcript, label, 3, readLines(dir))) { try { voices.addSample(p.id, id, t.start, t.end, actor.label); added++; } catch (e) { if (!(e instanceof VoiceError)) throw e; } }
                   if (added) { learned[label] = added; audit.record(actor, "voice.teach", { type: "voice", id: p.id, label: p.name }, null, { recording: id, label, added, scope, from: "a confirmed automatic name" }); }
