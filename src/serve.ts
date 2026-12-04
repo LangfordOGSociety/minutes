@@ -92,7 +92,8 @@
  *   POST   /api/admin/voices/samples {personId | scope+name, slug, start, end}: learn a clip (seconds or mm:ss) | DELETE .../samples/:id
  *   POST   /api/admin/recordings/:slug/speakers/teach  {label, name}: learn that voice from its longest turns
  *   POST   /api/admin/recordings/:slug/speakers/line  {start, name}: name ONE line (empty name = take it away)
- *   POST   /api/admin/recordings/:slug/speakers/teach-lines  {name}: learn a person from the lines named one by one
+ *   POST   /api/admin/recordings/:slug/speakers/auto  {label|all, action: confirm|reject}: review the names found automatically (autoname.ts)
+ *   POST   /api/admin/recordings/:slug/speakers/teach-lines  {name, starts?}: learn a person from the lines named one by one (only the selected ones with starts)
  *   POST   /api/admin/recordings/:slug/lines/speaker  {starts: [..], name}: name SEVERAL lines at once (empty name = back to their voice's)
  *   POST   /api/admin/recordings/:slug/lines/text  {starts: [..], mode: one|each|restore, text}: the words of several lines at once
  *                                                  (one = the first gets them and the others are dropped; each = every line; restore = the original)
@@ -161,7 +162,8 @@ import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search, type Seg as SearchSeg } from "./search.js";
 import { readLines, setLine, setLinesMany, clearLine, lineNameFor } from "./lines.js";
 import { EditError, addEdit, addEdits, clearEdits, cleanText, editSegments, readEdits, shownSegments } from "./edits.js";
-import { NamesError, applyNames, nameSegments, cleanNames, cleanPersonName, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
+import { AUTO_MIN, autoName, confirmAuto, rejectAuto } from "./autoname.js";
+import { NamesError, applyNames, nameSegments, cleanNames, cleanPersonName, kindOf, labelsOf, namedFile, readNames, writeNames, readAuto, writeAuto, appliedNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
 import { VoiceError, Voices, bestTurns, lineTurns, moveEmbeddings } from "./voices.js";
@@ -450,6 +452,8 @@ export interface App {
   webhooks: Webhooks;
   /** Taught voices (voices.ts): admin only, never public. */
   voices: Voices;
+  /** One pass of automatic speaker names now (autoname.ts); the server runs it every 2 minutes. */
+  autoNames: () => void;
   /** Reports on transcript lines (flags.ts): readers make them, admins review them. */
   flags: Flags;
   /** Names readers suggest for voices nobody has named (suggestions.ts). */
@@ -769,11 +773,30 @@ export function createApp(o: ServeOpts, entry: string): App {
       text: `${text}\n\n-- \nminutes${site ? " · " + site : ""}${opts.priority === "high" || opts.priority === "urgent" ? "\nThis one needs a look." : ""}\n` }));
     log.info(`operator messages are also emailed to ${o.operatorEmail}`);
   }
+  /** Voices that match a taught person closely get their name automatically (autoname.ts), marked for review. Looks again only when the
+   *  recording's voices or the roster of its municipality changed. */
+  const autoSeen = new Map<string, string>();
+  const autoNames = (): void => {
+    for (const r of recordings()) {
+      if (!r.files.transcript) continue;
+      const dir = path.join(o.out, r.slug), scope = voiceScope(r.slug, null), ef = path.join(dir, `${r.slug}.embeddings.json`);
+      if (!scope || !existsSync(ef)) continue;
+      let stamp: string;
+      try { stamp = `${voices.stamp(scope)}|${statSync(ef).mtimeMs}|${statSync(path.join(dir, `${r.slug}.transcript.json`)).mtimeMs}`; } catch { continue; }
+      if (autoSeen.get(r.slug) === stamp) continue;
+      autoSeen.set(r.slug, stamp);
+      try {
+        const sug = voices.suggest(scope, dir, r.slug);
+        const done = autoName(dir, sug.byLabel);
+        if (done.added.length || done.changed.length || done.removed.length) log.info(`${r.slug}: automatic names: ${done.added.length} added, ${done.changed.length} changed, ${done.removed.length} removed`);
+      } catch (e) { log.warn(`automatic names for ${r.slug} failed`, e); }
+    }
+  };
   // The periodic passes (search index, transcript history, posters, copies, parts, failed attempts, sound): src/background.ts.
   const bg = startBackground({ out: o.out, thumbnails: o.thumbnails, renditions: o.renditions, keepPartsDays: o.keepPartsDays, keepFailedDays: o.keepFailedDays,
     keepAudioDays: o.keepAudioDays, notifyOperator: !!o.session.notifyUrl || emailOperator },
   { sched, sync, search, ops, audit, recordings, invalidate: () => { epoch++; }, indexed: () => void processAlerts(),
-    observe: observeRecordings, deliver: () => webhooks.pump(), voices: () => { if (voices.pending()) voices.ingest(); } });
+    observe: observeRecordings, deliver: () => webhooks.pump(), voices: () => { if (voices.pending()) voices.ingest(); }, autoNames });
   const { syncSearch, syncThumbs, checkTranscripts: opsTranscripts } = bg;
 
   /** The feed a meeting came from, by its name: what the public pages call its municipality. */
@@ -1193,7 +1216,7 @@ export function createApp(o: ServeOpts, entry: string): App {
             if (!e?.rec || !f) return null;
             try {
               const dir = path.join(o.out, e.rec.slug);
-              const segs = editSegments(nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], readNames(dir), readLines(dir)), readEdits(dir));
+              const segs = editSegments(nameSegments((JSON.parse(readFileSync(path.join(dir, f), "utf8")).segments ?? []) as SearchSeg[], appliedNames(dir).names, readLines(dir)), readEdits(dir));
               return segs.filter((s) => typeof s.start === "number" && typeof s.text === "string" && s.text.trim())
                 .map((s) => ({ start: s.start!, end: s.end ?? s.start!, speaker: s.label ?? "", text: s.text! }));
             } catch { return null; }
@@ -1251,7 +1274,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         const label = String(body.label ?? "");
         const segs = segmentsOf(e.rec.slug, file);
         if (!segs || !isUnnamedLabel(label) || !segs.some((x) => x.label === label)) return send(res, 400, { error: "that isn't a voice in this transcript" });
-        if (readNames(path.join(o.out, e.rec.slug))[label]) return send(res, 409, { error: "this voice has a name now: reload the page" });
+        if (appliedNames(path.join(o.out, e.rec.slug)).names[label]) return send(res, 409, { error: "this voice has a name now: reload the page" });
         try {
           const r = suggestions.create({ recSlug: e.rec.slug, meetingSlug: e.p.id, meetingTitle: e.p.title, label, name: body.name, note: body.note, userId: user?.id ?? null });
           suggestByIp.fail(ip);   // counted once it was a real suggestion: a typo in the form doesn't use up the hour
@@ -1277,7 +1300,7 @@ export function createApp(o: ServeOpts, entry: string): App {
         if (hit < 0) return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
         flagsByIp.fail(ip);
         const dir = path.join(o.out, e.rec.slug);
-        const shown = editSegments(nameSegments([{ start: segs[hit].start, text: segs[hit].text, label: segs[hit].label }], readNames(dir), readLines(dir)), readEdits(dir))[0];
+        const shown = editSegments(nameSegments([{ start: segs[hit].start, text: segs[hit].text, label: segs[hit].label }], appliedNames(dir).names, readLines(dir)), readEdits(dir))[0];
         try {
           const made = flags.create({ recSlug: e.rec.slug, meetingSlug: e.p.id, meetingTitle: e.p.title, index: hit, start: segs[hit].start, text: shown.text.trim(), speaker: shown.label || null,
             reason: body.reason, comment: body.comment, userId: user?.id ?? null });
@@ -1792,6 +1815,40 @@ export function createApp(o: ServeOpts, entry: string): App {
           syncSearch(true);
           return send(res, 200, { count: picked.length, mode, dropped: mode === "one" ? picked.length - 1 : 0 });
         }
+        if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "auto" && method === "POST" && id && SLUG_RE.test(id)) {
+          // Review the names found automatically (autoname.ts): confirm one (it becomes a typed name) or reject it (gone, and not offered again). `all` = every one.
+          const body = await jsonBody();
+          if (!body) return;
+          const dir = path.join(o.out, id);
+          if (body.action !== "confirm" && body.action !== "reject") return send(res, 400, { error: "action must be confirm or reject" });
+          const labels = body.all === true ? Object.keys(readAuto(dir).names) : typeof body.label === "string" ? [body.label] : [];
+          if (!labels.length) return send(res, body.all === true ? 200 : 400, body.all === true ? { count: 0 } : { error: "say which voice" });
+          const done: Record<string, string> = {}, learned: Record<string, number> = {};
+          let scope: string | null = null, transcript: unknown = null;
+          if (body.action === "confirm") { scope = voiceScope(id, null); try { transcript = JSON.parse(readFileSync(path.join(dir, `${id}.transcript.json`), "utf8")); } catch { /* the name is still confirmed */ } }
+          for (const label of labels) {
+            const before = readNames(dir);
+            const name = body.action === "confirm" ? confirmAuto(dir, label) : rejectAuto(dir, label);
+            if (!name) { if (labels.length === 1) return send(res, 409, { error: "this voice has no automatic name now: reload the page" }); continue; }
+            done[label] = name;
+            if (body.action === "confirm") {
+              writeNames(dir, { ...before, [label]: name });
+              audit.record(actor, "speakers.update", { type: "recording", id, label: id }, before, { [label]: name, from: "an automatic match" });
+              // A confirmed name is a checked example of this voice: its longest turns join the person's samples (like "Teach this voice").
+              if (scope && transcript) {
+                try {
+                  const p = voices.list(scope).find((x) => x.name === name);   // never makes a person: the match was with one who exists
+                  if (!p) throw new VoiceError("that person is no longer taught");
+                  let added = 0;
+                  for (const t of bestTurns(transcript, label, 3, readLines(dir))) { try { voices.addSample(p.id, id, t.start, t.end, actor.label); added++; } catch (e) { if (!(e instanceof VoiceError)) throw e; } }
+                  if (added) { learned[label] = added; audit.record(actor, "voice.teach", { type: "voice", id: p.id, label: p.name }, null, { recording: id, label, added, scope, from: "a confirmed automatic name" }); }
+                } catch (e) { log.warn(`couldn't learn ${name} from the confirmed voice ${label}`, e); }
+              }
+            } else audit.record(actor, "speakers.auto.reject", { type: "recording", id, label: id }, { [label]: name }, null);
+          }
+          syncSearch(true);
+          return send(res, 200, { count: Object.keys(done).length, names: done, learned: Object.values(learned).reduce((a, b) => a + b, 0) });
+        }
         if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach-lines" && method === "POST" && id && SLUG_RE.test(id)) {
           // Learn a person from the lines an admin named one by one: their longest runs become samples (voices.ts lineTurns). Never from a voice's name.
           const body = await jsonBody();
@@ -1806,8 +1863,22 @@ export function createApp(o: ServeOpts, entry: string): App {
           const named = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
           const own = readLines(dir);
           if (!named || !own.some((l) => l.name === named)) return send(res, 400, { error: "no lines are named that on their own" });
-          const turns = lineTurns(transcript, own, named);
-          if (!turns.length) return send(res, 409, { error: "no run of corrected lines is 5 seconds or more: correct the lines next to it too, or use the time range" });
+          let only: Set<number> | undefined;
+          if (body.starts !== undefined) {
+            // The lines picked in the page: each must be named (one by one) as this person, and only they are used.
+            const asked = Array.isArray(body.starts) ? body.starts.map(Number) : [];
+            if (!asked.length || asked.length > 1000 || asked.some((n) => !Number.isFinite(n))) return send(res, 400, { error: "select between 1 and 1000 lines" });
+            const segsAll = (transcript as { segments?: { start?: number; label?: string; zoom_speaker?: string }[] }).segments ?? [];
+            only = new Set();
+            for (const at of asked) {
+              const seg = segsAll.find((x) => typeof x.start === "number" && Math.abs(x.start - at) < 0.5);
+              if (!seg || typeof seg.start !== "number") return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
+              if (!own.some((l) => Math.abs(l.start - (seg.start as number)) < 0.01) || lineNameFor(own, seg.start, String(seg.label || seg.zoom_speaker || "")) !== named) return send(res, 400, { error: "every selected line must be named " + named + " on its own" });
+              only.add(seg.start);
+            }
+          }
+          const turns = lineTurns(transcript, own, named, 5, only);
+          if (!turns.length) return send(res, 409, { error: only ? "the selected lines don't make a stretch of 5 seconds or more: select the lines next to them too" : "no run of corrected lines is 5 seconds or more: correct the lines next to it too, or use the time range" });
           try {
             const p = voices.person(scope, named);
             let added = 0;
@@ -1859,7 +1930,8 @@ export function createApp(o: ServeOpts, entry: string): App {
             const lines = url.searchParams.get("lines") ? segsAll.map((s) => String(s.label || s.zoom_speaker || "")) : undefined;
             const lineNames = url.searchParams.get("lines") ? segsAll.map((s) => lineNameFor(own, s.start, String(s.label || s.zoom_speaker || "")) ?? null) : undefined;
             const overridden = (label: string) => own.filter((l) => l.was === label).length;
-            return send(res, 200, { lines, lineNames, lineNamed: own.map((l) => ({ start: l.start, name: l.name })), labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, overridden: overridden(l.label), voices: sug.byLabel[l.label] ?? null })), names: before,
+            return send(res, 200, { lines, lineNames, lineNamed: own.map((l) => ({ start: l.start, name: l.name })), auto: Object.fromEntries(Object.entries(readAuto(dir).names).filter(([l]) => !before[l]).map(([l, a]) => [l, { name: a.name, score: a.score }])), autoMin: AUTO_MIN,
+              labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, overridden: overridden(l.label), voices: sug.byLabel[l.label] ?? null })), names: before,
               scope, scopes: voiceScopes(id).all, voices: { available: sug.available, reason: sug.reason ?? null }, people: scope ? voices.list(scope).map((p) => ({ name: p.name, ready: p.ready })) : [] });
           }
           if (method === "PUT") {
@@ -2157,7 +2229,7 @@ export function createApp(o: ServeOpts, entry: string): App {
               };
               return send(res, 200, { voices: suggestions.openByVoice().map((v) => {
                 const l = ctx(v.recSlug).find((x) => x.label === v.label);
-                return { ...v, seconds: l?.seconds ?? 0, segments: l?.segments ?? 0, first: l?.first ?? null, named: readNames(path.join(o.out, v.recSlug))[v.label] ?? null };
+                return { ...v, seconds: l?.seconds ?? 0, segments: l?.segments ?? 0, first: l?.first ?? null, named: appliedNames(path.join(o.out, v.recSlug)).names[v.label] ?? null };
               }) });
             }
             if (id && parts.length === 5 && sub === "accept" && method === "POST") {
@@ -2355,7 +2427,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   });
 
   return {
-    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices, flags, suggestions,
+    server, metrics: reg, metricsServer, accounts, sched, audit, tokens, search, docs, syncSearch, syncThumbs, autoNames, alerts, processAlerts, checkTranscripts: opsTranscripts, webhooks, voices, flags, suggestions,
     async close() {
       server.close();
       server.closeAllConnections();

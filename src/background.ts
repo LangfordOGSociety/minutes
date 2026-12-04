@@ -57,6 +57,8 @@ export interface BackgroundDeps {
   deliver?: () => Promise<unknown>;
   /** Take in the clips the transcriber has turned into voices (cheap when none are waiting). */
   voices?: () => void;
+  /** Name voices that match a taught person closely (autoname.ts); cheap when nothing changed. */
+  autoNames?: () => void;
 }
 
 export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
@@ -163,8 +165,9 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
   };
   every(10_000, () => { try { d.voices?.(); } catch (e) { log.warn("reading taught voices failed", e); } });
   every(15_000, () => { void d.deliver?.().catch((e) => log.warn("sending webhooks failed", e)); });
-  every(120_000, () => { syncSearch(true); checkTranscripts(); });
-  setImmediate(() => { syncSearch(true); checkTranscripts(); });
+  const names = (): void => { try { d.autoNames?.(); } catch (e) { log.warn("naming voices automatically failed", e); } };
+  every(120_000, () => { names(); syncSearch(true); checkTranscripts(); });
+  setImmediate(() => { names(); syncSearch(true); checkTranscripts(); });
 
   // --- poster images ---
   const thumbs = new Thumbs();

@@ -122,6 +122,7 @@ a { color: var(--accent); }
 .flagform textarea { width: 100%; min-height: 64px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; }
 .flagtrap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .tline button.tt { border: 0; background: transparent; padding: 0; margin: 0; font: inherit; text-align: left; cursor: pointer; }
+.tline .tw.editable:empty::before { content: "+ speaker"; color: var(--muted); font-weight: 400; font-size: 12px; }
 .tline .tw.editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
 .tline .tw.editing { overflow: visible; text-decoration: none; position: relative; z-index: 3; }
 .tline .tw.lined { text-decoration: underline solid; text-underline-offset: 3px; }
@@ -154,6 +155,12 @@ a { color: var(--accent); }
 .tline .tx { overflow-wrap: anywhere; }
 /* A speaker's next lines don't repeat the name; a search shows every name again so a hit still says who spoke. */
 .tline.same .tw { visibility: hidden; }
+.tline .tw.auto::after { content: "\00a0\2731"; color: var(--accent); font-weight: 700; }
+.autostrip { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; }
+.autostrip .autorow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.autostrip .autorow .autowho { flex: 1 1 16em; min-width: 0; }
+.autostrip[hidden] { display: none; }
+.autostrip .star { color: var(--accent); font-weight: 700; }
 .selwrap { margin: 8px 0 0; }
 .tlist.selecting .tline { grid-template-columns: 1.8em 4.2em minmax(0, 9em) 1fr; cursor: default; }
 .tline .tsel { display: none; margin: 3px 0 0; }
@@ -577,7 +584,7 @@ function loadTranscript(url, v, box, slug, flagId) {
         v.currentTime = sg.start; v.play();
       } } },
         el("button", { "class": "tt", type: "button", text: hms(sg.start), "aria-label": "Play from " + hms(sg.start) }),
-        w ? el("span", { "class": "tw", text: w, style: "--h: " + hue(w) }) : null,
+        el("span", { "class": "tw" + (sg.auto ? " auto" : ""), text: w, style: w ? "--h: " + hue(w) : null, title: sg.auto ? "Named automatically because this voice sounds like a taught person. Not checked yet." : null }),   // always there, even empty: it holds the speaker column, or the words slide into it
         el("span", { "class": "tx", text: (sg.text || "").trim() }));
       row.querySelector(".tt").addEventListener("click", function (ev) { ev.stopPropagation(); v.currentTime = sg.start; v.play(); });
       if (flagId) { addFlag(row, si, sg, flagId); if (/^Speaker \d{1,3}$/.test(w)) addSuggest(row, sg, w, flagId); }
@@ -649,7 +656,8 @@ function loadTranscript(url, v, box, slug, flagId) {
       el("div", { "class": "thead" }, el("h4", { text: "Transcript" }), search, el("div", { "class": "snavbar" }, count, prevB, nextB), sstatus),
       segs.length ? list : el("div", { "class": "hint", text: "No speech was found." }),
       el("div", { "class": "hint", text: "Made automatically: words and speaker labels can be wrong, so check the video before quoting. Times in " + TZNAME + "." +
-        (t.names_applied ? " Some speaker names were added by hand." : "") }),
+        (t.names_applied ? " Some speaker names were added by hand." : "") +
+        (t.names_auto ? " Names marked \u2731 were matched automatically from the speaker's voice and have not been checked yet." : "") }),
       editHost,
       el("details", { "class": "techdetails" }, el("summary", { "class": "hint", text: "How it was made" }),
         el("div", { "class": "hint", text: "Whisper " + (t.model || "") + " transcript. " +
@@ -713,19 +721,22 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
   var pane = el("details", { "class": "spkpane", id: "speakers" }), body = el("div", { "class": "spkbody" });
   var summaryFn = function () {};   // updates the pane in place (a full redraw would swallow a click on Teach right after typing a name)
   var say = function (text, cls) { status.className = "sstatus" + (cls ? " " + cls : ""); status.textContent = text; };
-  function nameOf(orig) { return (D.names && D.names[orig]) || orig; }
+  function nameOf(orig) { return (D.names && D.names[orig]) || (D.auto && D.auto[orig] && D.auto[orig].name) || orig; }
+  function isAuto(orig) { return !!(D.auto && D.auto[orig] && !(D.names && D.names[orig])); }
   function shownAt(i) { return (D.lineNames && D.lineNames[i]) || nameOf(D.lines[i]); }
   function info(orig) { return D.labels.filter(function (l) { return l.label === orig; })[0]; }
 
   function refreshRows() {
     var prev = null;
     rows.forEach(function (row) {
-      if (row._orig) {
+      if (row._orig || (D.lineNames && D.lineNames[row._i])) {
         var name = shownAt(row._i), tw = row.querySelector(".tw"), own = !!(D.lineNames && D.lineNames[row._i]);
         row._seg.label = name;
         if (tw) {
+          var au = !own && isAuto(row._orig);
           tw.classList.toggle("lined", own);
-          tw.setAttribute("title", own ? "Named on its own: it keeps this name if its voice is renamed. Click to change." : "Rename this line, or its whole voice");
+          tw.classList.toggle("auto", au);
+          tw.setAttribute("title", own ? (row._orig ? "Named on its own: it keeps this name if its voice is renamed. Click to change." : "Named by hand: this line had no speaker. Click to change.") : !row._orig ? "No speaker was found for this line: click to name one" : au ? "Named automatically from the voice (not checked yet). Confirm or reject it above the transcript, or click to rename." : "Rename this line, or its whole voice");
         }
         if (tw && !tw.classList.contains("editing")) { tw.textContent = name; tw.style.setProperty("--h", hue(name)); }
       }
@@ -777,6 +788,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     var i = row._i, orig = row._orig, l = info(orig), tw = row.querySelector(".tw");
     var old = row.querySelector(".spkchoose"); if (old) old.remove();
     var n = l ? l.segments : 1;
+    if (!orig) { saveLine(i, val); return; }   // a line with no speaker has no voice to rename: only this line
     if (n <= 1) { save(orig, val); return; }
     var box = el("div", { "class": "spkchoose" });
     var first = el("button", { type: "button", text: "Just this line", on: { click: function () { box.remove(); saveLine(i, val); } } });
@@ -806,7 +818,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       var val = input.value.replace(/\s+/g, " ").trim();
       tw.textContent = shownAt(i0);
       if (!commit || val === here) return;
-      if (!val) { if (D.lineNames && D.lineNames[i0]) saveLine(i0, ""); else save(orig, ""); }
+      if (!val) { if (D.lineNames && D.lineNames[i0]) saveLine(i0, ""); else if (orig) save(orig, ""); }
       else choose(row, val);
     }
     input.addEventListener("keydown", function (e) {
@@ -820,7 +832,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       row._orig = D.lines[i] || ""; row._i = i;
       var tw = row.querySelector(".tw");
       var sb = row.querySelector(".suggestbtn"); if (sb) sb.remove();   // admins name voices directly
-      if (!row._orig || !tw || tw._editable) return;
+      if (!tw || tw._editable) return;
       tw._editable = true;
       tw.classList.add("editable");
       tw.setAttribute("tabindex", "0"); tw.setAttribute("role", "button"); tw.setAttribute("title", "Rename this line, or its whole voice");
@@ -893,7 +905,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     summaryFn = renderSummary;
     var table = el("div", { "class": "spkrows" });
     D.labels.slice().sort(function (a, b) { return b.seconds - a.seconds; }).forEach(function (l) {
-      var inp = el("input", { type: "text", maxlength: "60", value: D.names[l.label] || "", placeholder: l.label, list: dl.id, "aria-label": "Name for " + l.label });
+      var inp = el("input", { type: "text", maxlength: "60", value: D.names[l.label] || "", placeholder: isAuto(l.label) ? D.auto[l.label].name + " \u2731 (automatic, not confirmed)" : l.label, list: dl.id, "aria-label": "Name for " + l.label });
       var note = el("div", { "class": "msg" });
       inp.addEventListener("focus", function () { options(l.label); });
       inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } });
@@ -973,11 +985,41 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     pane.querySelector("summary").textContent = "Speakers in this meeting (" + D.labels.length + ")";
   }
 
+  // Names found automatically (autoname.ts): listed above the transcript for review, each with Confirm / Reject, and starred in the transcript.
+  var autoStrip = el("div", { "class": "autostrip", hidden: "hidden" });
+  function reviewAuto(orig, action) {
+    say("Saving...");
+    api("POST", base + "/auto", orig ? { label: orig, action: action } : { all: true, action: action }).then(function (r) {
+      Object.keys(r.names).forEach(function (k) { if (action === "confirm") D.names[k] = r.names[k]; delete D.auto[k]; });
+      say((action === "confirm" ? "Confirmed " : "Rejected ") + r.count + (r.count === 1 ? " name." : " names.") + (action === "confirm" ? " Shown on the public page without the star." + (r.learned ? " Learning " + r.learned + " clip" + (r.learned === 1 ? "" : "s") + " of the voice, so later meetings match it better." : "") : ""), "ok");
+      refreshRows(); renderAuto(); summaryFn();
+    }, function (e) { say(e.message, "err"); });
+  }
+  function renderAuto() {
+    var keys = Object.keys(D.auto || {}).filter(function (k) { return !D.names[k]; });
+    autoStrip.hidden = !keys.length;
+    if (!keys.length) { fill(autoStrip); return; }
+    var info1 = function (orig) { return D.labels.filter(function (l) { return l.label === orig; })[0]; };
+    var rowsEl = keys.map(function (orig) {
+      var a = D.auto[orig], l = info1(orig);
+      return el("div", { "class": "autorow" },
+        el("span", { "class": "autowho" }, el("span", { "class": "star", text: "\u2731 " }), orig + " \u2192 " + a.name + " (" + Math.round(a.score * 100) + "% match" + (l ? ", " + l.segments + (l.segments === 1 ? " line" : " lines") : "") + ")"),
+        l ? el("button", { type: "button", text: "Hear it", "aria-label": "Play " + orig, on: { click: function () { v.currentTime = l.first.t; v.play(); } } }) : null,
+        el("button", { type: "button", text: "Confirm", on: { click: function () { reviewAuto(orig, "confirm"); } } }),
+        el("button", { type: "button", text: "Reject", on: { click: function () { reviewAuto(orig, "reject"); } } }));
+    });
+    fill(autoStrip,
+      el("div", { "class": "hint", text: keys.length + (keys.length === 1 ? " voice was" : " voices were") + " named automatically because they sound like people you taught. They show a \u2731 in the transcript, here and on the public page, until you confirm them." }),
+      rowsEl.reduce(function (box, r) { box.appendChild(r); return box; }, el("div")),
+      keys.length > 1 ? el("div", { "class": "autorow" }, el("button", { type: "button", text: "Confirm all", on: { click: function () { if (confirm("Confirm all " + keys.length + " automatic names?")) reviewAuto(null, "confirm"); } } }), el("button", { type: "button", text: "Reject all", on: { click: function () { if (confirm("Reject all " + keys.length + " automatic names?")) reviewAuto(null, "reject"); } } })) : null);
+  }
+
   function load(scope) {
     return api("GET", base + "?lines=1" + (scope ? "&scope=" + encodeURIComponent(scope) : "")).then(function (d) {
       D = d;
       if (!D.lineNames) D.lineNames = D.lines.map(function () { return null; });
-      makeEditable(); refreshRows(); renderPane();
+      if (!D.auto) D.auto = {};
+      makeEditable(); refreshRows(); renderAuto(); renderPane();
     }, function (e) {
       // The internet-facing address has no /admin or /api/admin (the ingress answers "404 page not found", see deploy/k8s/public.yaml):
       // an admin looking at a meeting from there gets the plain transcript and a plain note, not a red error.
@@ -1032,6 +1074,19 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       setTimeout(function () { location.reload(); }, 700);
     }, function (e) { say(e.message, "err"); });
   }
+  function bulkTeach() {
+    var idx = pickedIdx(), names = {};
+    idx.forEach(function (i) { names[D.lineNames[i] || ""] = true; });
+    var ks = Object.keys(names);
+    if (!idx.length) return;
+    if (ks.length !== 1 || !ks[0]) { say("Select only lines that are named (one by one) as the same person. Name them first with Set speaker.", "err"); return; }
+    var who = ks[0];
+    if (!confirm("Learn " + who + " from the " + idx.length + " selected line" + (idx.length === 1 ? "" : "s") + "? Only these lines are used, and they need to run together for at least 5 seconds.")) return;
+    say("Saving...");
+    api("POST", base + "/teach-lines", { name: who, scope: D.scope, starts: bulkStarts() }).then(function (x) {
+      say("Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next. Open Speakers in this meeting to follow it.", "ok");
+    }, function (e) { say(e.message, "err"); });
+  }
   function buildBar() {
     selCount = el("span", { "class": "selcount", "aria-live": "polite" });
     var spk = el("input", { type: "text", maxlength: "60", placeholder: "Speaker name", list: dl.id, "aria-label": "Speaker name for the selected lines" });
@@ -1050,10 +1105,11 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     } } });
     var none = el("button", { type: "button", text: "Clear selection", on: { click: function () { picked = {}; lastPick = -1; paintPick(); } } });
     var all = el("button", { type: "button", text: "Select all", on: { click: function () { rows.forEach(function (r, i) { picked[i] = true; }); paintPick(); } } });
-    barBtns = [setSpk, voiceBtn, one, each, back, none];
+    var teach = el("button", { type: "button", text: "Teach from selected lines", title: "Learn how the person sounds from these lines (they must already be named, all the same name)", on: { click: bulkTeach } });
+    barBtns = [setSpk, voiceBtn, teach, one, each, back, none];
     bar = el("div", { "class": "selbar" },
       el("div", { "class": "selrow" }, selCount, all, none),
-      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn),
+      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn, teach),
       el("div", { "class": "selrow" }, el("label", { text: "Words" }), words, one, each, back));
     options(null);
     [spk, words].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); (inp === spk ? setSpk : one).click(); } }); });
@@ -1085,7 +1141,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     pickRow(row._i, ev.shiftKey);
   }, true);
   fill(pane, el("summary", { text: "Speakers in this meeting" }), body);
-  fill(host, dl, pane, el("div", { "class": "selwrap" }, selToggle));
+  fill(host, dl, autoStrip, pane, el("div", { "class": "selwrap" }, selToggle));
   load(null).then(function () { selToggle.removeAttribute("disabled"); });
 }
 `;

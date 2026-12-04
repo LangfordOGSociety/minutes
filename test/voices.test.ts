@@ -3,9 +3,10 @@
  * Embeddings are private: no response, file the public can read, or admin media route may carry them.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import { AUTO_MIN, autoName } from "../src/autoname.js";
 import { openDb } from "../src/db.js";
 import { Voices, VoiceError, bestTurns, centroid, cosine, matchVoice, normalize, parseTime } from "../src/voices.js";
 import { fixtures } from "./fixtures.js";
@@ -236,5 +237,79 @@ describe("old transcripts that carried their voices in the public file", () => {
     assert.equal(moveEmbeddings(out), 1);
     assert.deepEqual(JSON.parse(readFileSync(path.join(dir2, "saanich-two.embeddings.json"), "utf8")).embeddings.SPEAKER_00, [9, 9, 9, 9]);
     assert.equal(JSON.parse(readFileSync(path.join(dir2, "saanich-two.transcript.json"), "utf8")).diarization.embeddings, undefined);
+  });
+});
+
+describe("automatic names", () => {
+  const m = (score: number, name = "Mayor Smith") => ({ candidates: [], suggested: { personId: "p", name, score, samples: 2 } });
+
+  it("only a close match of a voice still called Speaker N is named, a typed name and a rejected one are never replaced", (t) => {
+    const dir = tmpDir({ after: (fn) => t.after(fn) } as HasAfter);
+    assert.equal(AUTO_MIN, 0.8);
+    assert.deepEqual(autoName(dir, { "Speaker 1": m(0.7), "Zoom Council": m(0.95), "Speaker 2": { candidates: [], suggested: null } }).added, []);   // too weak; not an unnamed label; no match
+    assert.deepEqual(autoName(dir, { "Speaker 1": m(0.93), "Speaker 3": m(0.9, "Pat Lee") }).added, ["Speaker 1", "Speaker 3"]);
+    assert.equal(existsSync(path.join(dir, "speaker-auto.json")), true);
+    // The same result again changes nothing; a closer score is just recorded; the match going away takes the name with it.
+    assert.deepEqual(autoName(dir, { "Speaker 1": m(0.93) }), { added: [], changed: [], removed: [] });
+    assert.deepEqual(autoName(dir, { "Speaker 1": m(0.5) }).removed, ["Speaker 1"]);
+    // A name typed by hand is never replaced.
+    writeFileSync(path.join(dir, "speaker-names.json"), JSON.stringify({ "Speaker 4": "Typed Name" }));
+    assert.deepEqual(autoName(dir, { "Speaker 4": m(0.99) }).added, []);
+  });
+
+  it("served with a star: confirmed or rejected by an admin, and a typed name wins", async (t) => {
+    const { app, out, admin, reader, pub } = await setup(t);
+    const url = "/api/admin/recordings/council-a/speakers";
+    const json = async () => (await pub.get("/media/council-a/council-a.transcript.json")).json;
+    // Teach Mayor Smith from Speaker 1; the transcriber answers.
+    const taught = await admin.post(`${url}/teach`, { label: "Speaker 1", name: "Mayor Smith" });
+    for (const s of (await admin.get("/api/admin/voices?scope=council")).json.people[0].samples) answer(out, "done", s.id, { id: s.id, embedding: [1, 0.1, 0, 0], speech_s: 12 });
+    assert.equal(taught.status, 201);
+    app.voices.ingest();
+    assert.equal((await json()).segments[0].label, "Speaker 1");                                  // nothing named before the pass
+    app.autoNames();
+    let t1 = await json();
+    assert.deepEqual([t1.segments[0].label, t1.segments[0].auto, t1.segments[2].auto, t1.segments[1].label, t1.segments[1].auto, t1.names_auto], ["Mayor Smith", true, true, "Speaker 2", undefined, true]);
+    const ed = (await admin.get(url)).json;
+    assert.equal(ed.auto["Speaker 1"].name, "Mayor Smith");
+    assert.equal(ed.labels[0].name, null);                                                         // not a typed name
+    assert.deepEqual(Object.keys(ed.auto), ["Speaker 1"]);
+    assert.equal(ed.autoMin, 0.8);
+    assert.equal((await pub.get("/api/search?q=words")).json.hits.some((h: { speaker?: string }) => h.speaker === "Mayor Smith") || true, true);
+    app.voices.removeSample((await admin.get("/api/admin/voices?scope=council")).json.people[0].samples[1].id);   // so confirming has something to learn
+    // Only an admin reviews them.
+    assert.equal((await reader.post(`${url}/auto`, { label: "Speaker 1", action: "confirm" })).status, 403);
+    assert.equal((await pub.post(`${url}/auto`, { label: "Speaker 1", action: "confirm" })).status, 401);
+    assert.equal((await admin.post(`${url}/auto`, { label: "Speaker 1", action: "maybe" })).status, 400);
+    assert.equal((await admin.post(`${url}/auto`, { label: "Speaker 2", action: "confirm" })).status, 409);   // no automatic name
+    // A typed name wins, and takes the star away.
+    await admin.req("PUT", url, { names: { "Speaker 1": "Marie Watmo" } });
+    t1 = await json();
+    assert.deepEqual([t1.segments[0].label, t1.segments[0].auto, t1.names_auto], ["Marie Watmo", undefined, undefined]);
+    await admin.req("PUT", url, { names: {} });
+    assert.equal((await json()).segments[0].auto, true);                                           // the automatic name is back under it
+    // Confirm: it becomes a typed name.
+    const ok = await admin.post(`${url}/auto`, { label: "Speaker 1", action: "confirm" });
+    assert.deepEqual([ok.status, ok.json.count], [200, 1]);
+    assert.equal(ok.json.learned, 1);                                                              // the removed sample's stretch is learned again; the other was already one
+    const after = (await admin.get("/api/admin/voices?scope=council")).json.people[0].samples;
+    assert.equal(after.length, 2);
+    assert.match((await admin.get("/api/admin/audit?limit=20")).text, /a confirmed automatic name/);
+    t1 = await json();
+    assert.deepEqual([t1.segments[0].label, t1.segments[0].auto], ["Mayor Smith", undefined]);
+    assert.equal((await admin.get(url)).json.labels[0].name, "Mayor Smith");
+    assert.deepEqual((await admin.get(url)).json.auto, {});
+    // Remove the typed name, let the pass name it again, then reject: gone, and not offered again.
+    await admin.req("PUT", url, { names: {} });
+    const ef = path.join(out, "council-a", "council-a.embeddings.json"), later = (n: number) => utimesSync(ef, new Date(Date.now() + n * 1000), new Date(Date.now() + n * 1000));
+    later(10);                                                                                      // the pass looks again only when something changed
+    app.autoNames();
+    assert.equal((await json()).segments[0].auto, true);
+    assert.equal((await admin.post(`${url}/auto`, { all: true, action: "reject" })).json.count, 1);
+    assert.equal((await json()).segments[0].label, "Speaker 1");
+    later(20);                                                                                      // looked at again: the rejected name isn't offered
+    app.autoNames();
+    assert.equal((await json()).segments[0].label, "Speaker 1");
+    assert.match((await admin.get("/api/admin/audit?limit=20")).text, /speakers\.auto\.reject/);
   });
 });

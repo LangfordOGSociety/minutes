@@ -220,6 +220,13 @@ describe("names for single lines", () => {
     assert.deepEqual([ed.labels[0].name, ed.labels[0].overridden], ["Marie Watmo", 2]);
     // Search finds the line by its own name.
     assert.equal((await pub.get("/api/search?q=Tanya")).json.hits.length > 0, true);
+    // A line the transcriber gave no speaker at all (start 50) can be given one too; it shows everywhere the page and API do.
+    assert.equal((await admin.post(`${url}/line`, { start: 50, name: "Clerk" })).status, 200);
+    assert.equal((await pub.get("/media/council-a/council-a.transcript.json")).json.segments[5].label, "Clerk");
+    assert.equal((await admin.post("/api/admin/recordings/council-a/lines/speaker", { starts: [40, 50], name: "Clerk" })).status, 200);   // and in a bulk selection
+    assert.deepEqual((await admin.get(`${url}?lines=1`)).json.lineNames.slice(4), ["Clerk", "Clerk"]);
+    assert.equal((await admin.post(`${url}/line`, { start: 50, name: "" })).status, 200);
+    assert.equal((await admin.post(`${url}/line`, { start: 40, name: "" })).status, 200);
     // Empty name = the line follows its voice again; unknown start = refused; bad names refused.
     assert.equal((await admin.post(`${url}/line`, { start: 0.03, name: "" })).status, 200);
     assert.equal((await pub.get("/media/council-a/council-a.transcript.json")).json.segments[0].label, "Marie Watmo");
@@ -251,6 +258,28 @@ describe("names for single lines", () => {
     assert.equal(voice.status, 201, voice.text);
     const marie = (await admin.get("/api/admin/voices?scope=council")).json.people.find((p: { name: string }) => p.name === "Marie");
     assert.deepEqual(marie.samples.map((s: { start: number; end: number }) => [s.start, s.end]), [[60, 80]]);
+  });
+
+  it("teaching from SELECTED lines uses only those, and only if they are all named as that person", async (t) => {
+    const { admin, reader, d } = await setup(t);
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: [
+      { start: 10, end: 22, text: "a", label: "Speaker 1" }, { start: 23, end: 30, text: "b", label: "Speaker 1" }, { start: 60, end: 80, text: "d", label: "Speaker 1" },
+      { start: 90, end: 92, text: "e", label: "Speaker 2" }] }));
+    await admin.post("/api/admin/recordings/council-a/lines/speaker", { starts: [10, 23, 60], name: "Pat Lee" });
+    assert.equal((await reader.post(`${url}/teach-lines`, { name: "Pat Lee", starts: [10] })).status, 403);
+    assert.equal((await admin.post(`${url}/teach-lines`, { name: "Pat Lee", starts: [10, 90] })).status, 400);        // 90 isn't named Pat Lee
+    const gone = await admin.post(`${url}/teach-lines`, { name: "Pat Lee", starts: [10, 777] });
+    assert.equal(gone.status, 409, gone.text);                                                                         // unknown line
+    assert.equal((await admin.post(`${url}/teach-lines`, { name: "Pat Lee", starts: [] })).status, 400);
+    const taught = await admin.post(`${url}/teach-lines`, { name: "Pat Lee", starts: [60] });                         // only the 20 s line
+    assert.equal(taught.status, 201, taught.text);
+    const roster = (await admin.get("/api/admin/voices?scope=council")).json.people;
+    assert.deepEqual(roster[0].samples.map((s: { start: number; end: number }) => [s.start, s.end]), [[60, 80]]);
+    // Selected lines that make no stretch of 5 s are refused with a reason.
+    await admin.post(`${url}/line`, { start: 90, name: "Pat Lee" });
+    const short = await admin.post(`${url}/teach-lines`, { name: "Pat Lee", starts: [90] });
+    assert.equal(short.status, 409);
+    assert.match(short.json.error, /selected lines/);
   });
 
   it("naming a line builds up a person who is already taught, follows a rename, and never makes a person from a typo", async (t) => {

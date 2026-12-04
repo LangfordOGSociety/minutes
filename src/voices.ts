@@ -118,13 +118,14 @@ export function bestTurns(transcript: unknown, label: string, n = 3, lines: Line
     .sort((a, b) => a.start - b.start);
 }
 
-/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice. */
-export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5): { start: number; end: number }[] {
+/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice.
+ *  `only` (segment start times) limits it to the lines an admin selected. */
+export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5, only?: Set<number>): { start: number; end: number }[] {
   const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
   const runs: { start: number; end: number }[] = [];
   let cur: { start: number; end: number } | null = null;
   for (const s of segs) {
-    if (lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
+    if ((only && !only.has(Number(s.start))) || lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
     if (cur && Number(s.start) - cur.end < 1.5) cur.end = Number(s.end);
     else { if (cur) runs.push(cur); cur = { start: Number(s.start), end: Number(s.end) }; }
   }
@@ -330,6 +331,12 @@ export class Voices {
       if (label && Array.isArray(emb)) byLabel[label] = matchVoice(emb, people);
     }
     return { available: true, byLabel };
+  }
+
+  /** Changes whenever the roster or its samples do, so a pass that matched voices against it knows when to look again. */
+  stamp(scope: string): string {
+    const r = this.db.prepare("SELECT COUNT(*) n, COALESCE(SUM(s.status = 'ready'), 0) r, COALESCE(MAX(s.created_at), '') m FROM voice_samples s JOIN voice_people p ON p.id = s.person_id WHERE p.scope = ?").get(scope) as { n: number; r: number; m: string };
+    return `${r.n}|${r.r}|${r.m}|${(this.db.prepare("SELECT COUNT(*) n FROM voice_people WHERE scope = ?").get(scope) as { n: number }).n}`;
   }
 
   /** Make sure tx is used for multi-step writes by callers. */

@@ -15,7 +15,7 @@
  * labels so a name that is also spoken in the talk isn't touched. The
  * search index is built from the named segments too (search.ts).
  */
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { applyEdits, readEdits, EDITS_FILE } from "./edits.js";
 import { LINES_FILE, applyLinesToCues, applyLinesToText, lineNameFor, readLines, type LineName } from "./lines.js";
@@ -45,6 +45,40 @@ export function writeNames(dir: string, names: Names): void {
   const f = path.join(dir, NAMES_FILE), tmp = `${f}.tmp`;
   writeFileSync(tmp, JSON.stringify(names, null, 1));
   renameSync(tmp, f);
+}
+
+// --- names found automatically (autoname.ts): a voice that matches a taught person closely. Kept apart from the names an admin typed, so
+// they can be told apart (the page marks them) and never become "typed" names by accident: an admin confirms one, which copies it into
+// speaker-names.json, or rejects it, which remembers not to offer that name for that voice again. A typed name always wins.
+export const AUTO_FILE = "speaker-auto.json";
+export interface AutoName { name: string; score: number; at: string }
+export interface Auto { names: Record<string, AutoName>; rejected: Record<string, string[]> }
+
+export function readAuto(dir: string): Auto {
+  const none: Auto = { names: {}, rejected: {} };
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dir, AUTO_FILE), "utf8")) as Partial<Auto> | null;
+    if (!raw || typeof raw !== "object") return none;
+    const names: Record<string, AutoName> = {}, rejected: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(raw.names ?? {})) if (k && v && typeof v.name === "string" && v.name.trim()) names[k] = { name: v.name, score: Number(v.score) || 0, at: String(v.at ?? "") };
+    for (const [k, v] of Object.entries(raw.rejected ?? {})) if (k && Array.isArray(v)) rejected[k] = v.filter((x) => typeof x === "string");
+    return { names, rejected };
+  } catch { return none; }
+}
+
+export function writeAuto(dir: string, auto: Auto): void {
+  const f = path.join(dir, AUTO_FILE), tmp = `${f}.tmp`;
+  if (!Object.keys(auto.names).length && !Object.keys(auto.rejected).length) { rmSync(f, { force: true }); return; }
+  writeFileSync(tmp, JSON.stringify(auto, null, 1));
+  renameSync(tmp, f);
+}
+
+/** The names as served: the automatic ones, under the ones typed by hand. `auto` is the labels whose shown name is an automatic one. */
+export function appliedNames(dir: string): { names: Names; auto: Set<string> } {
+  const typed = readNames(dir), found = readAuto(dir).names;
+  const names: Names = {}, auto = new Set<string>();
+  for (const [l, a] of Object.entries(found)) if (!typed[l]) { names[l] = a.name; auto.add(l); }
+  return { names: { ...names, ...typed }, auto };
 }
 
 export class NamesError extends Error {}
@@ -97,16 +131,19 @@ export function labelsOf(transcript: unknown): { label: string; segments: number
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** One of the readable files with the names put in (the voices' names, then the single lines' own). Unchanged when there are none. */
-export function applyNames(kind: NameKind, text: string, names: Names, lines: LineName[] = []): string {
+export function applyNames(kind: NameKind, text: string, names: Names, lines: LineName[] = [], auto?: Set<string>): string {
   const keys = Object.keys(names).sort((a, b) => b.length - a.length);
   if (!keys.length && !lines.length) return text;
   const voice = (l: string) => names[l] ?? l;
   if (kind === "json") {
-    const t = JSON.parse(text) as { segments?: Seg[]; names_applied?: boolean };
+    const t = JSON.parse(text) as { segments?: Seg[]; names_applied?: boolean; names_auto?: boolean };
     let any = false;
     for (const s of t.segments ?? []) {
-      const own = lineNameFor(lines, s.start, labelOf(s)), n = own ?? names[labelOf(s)];
-      if (n) { s.label = n; any = true; }
+      const was = labelOf(s), own = lineNameFor(lines, s.start, was), n = own ?? names[was];
+      if (n) {
+        s.label = n; any = true;
+        if (!own && auto?.has(was)) { (s as Seg & { auto?: boolean }).auto = true; t.names_auto = true; }
+      }
     }
     if (any) t.names_applied = true;
     return JSON.stringify(t, null, 1);
@@ -134,14 +171,14 @@ export function nameSegments<T extends Seg>(segs: T[], names: Names, lines: Line
 export function namedFile(dir: string, slug: string, file: string, cache: Map<string, string>): string | null {
   const kind = kindOf(slug, file);
   if (!kind) return null;
-  const names = readNames(dir), edits = readEdits(dir), lines = readLines(dir);
+  const { names, auto } = appliedNames(dir), edits = readEdits(dir), lines = readLines(dir);
   if (!Object.keys(names).length && !edits.length && !lines.length) return null;
-  const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE), ef = path.join(dir, EDITS_FILE), lf = path.join(dir, LINES_FILE);
+  const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE), ef = path.join(dir, EDITS_FILE), lf = path.join(dir, LINES_FILE), af = path.join(dir, AUTO_FILE);
   if (!existsSync(full)) return null;
-  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}|${statKey(lf)}`;
+  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}|${statKey(lf)}|${statKey(af)}`;
   let out = cache.get(key);
   if (out === undefined) {
-    try { out = applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names, lines), edits); } catch { return null; }
+    try { out = applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names, lines, auto), edits); } catch { return null; }
     if (cache.size > 24) cache.delete(cache.keys().next().value as string);
     cache.set(key, out);
   }
