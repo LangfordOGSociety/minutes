@@ -93,6 +93,9 @@
  *   POST   /api/admin/recordings/:slug/speakers/teach  {label, name}: learn that voice from its longest turns
  *   POST   /api/admin/recordings/:slug/speakers/line  {start, name}: name ONE line (empty name = take it away)
  *   POST   /api/admin/recordings/:slug/speakers/teach-lines  {name}: learn a person from the lines named one by one
+ *   POST   /api/admin/recordings/:slug/lines/speaker  {starts: [..], name}: name SEVERAL lines at once (empty name = back to their voice's)
+ *   POST   /api/admin/recordings/:slug/lines/text  {starts: [..], mode: one|each|restore, text}: the words of several lines at once
+ *                                                  (one = the first gets them and the others are dropped; each = every line; restore = the original)
  *   GET    /api/admin/webhooks       registered webhooks (no signing secret)
  *   POST   /api/admin/webhooks       {label, url, events} -> {webhook, secret (shown once)}
  *   PATCH  /api/admin/webhooks/:id   {label?, url?, events?, enabled?, rotateSecret?}
@@ -156,8 +159,8 @@ import { saveStorageState } from "./login.js";
 import { API_DOCS_PAGE, openApi } from "./apidocs.js";
 import { Tokens, TokenError, activeToken, type ApiToken } from "./tokens.js";
 import { Search, type Seg as SearchSeg } from "./search.js";
-import { readLines, setLine, clearLine, lineNameFor } from "./lines.js";
-import { EditError, addEdit, cleanText, editSegments, readEdits } from "./edits.js";
+import { readLines, setLine, setLinesMany, clearLine, lineNameFor } from "./lines.js";
+import { EditError, addEdit, addEdits, clearEdits, cleanText, editSegments, readEdits, shownSegments } from "./edits.js";
 import { NamesError, applyNames, nameSegments, cleanNames, cleanPersonName, kindOf, labelsOf, namedFile, readNames, writeNames } from "./speakers.js";
 import { Alerts, AlertError, type Alert } from "./alerts.js";
 import { Ops } from "./ops.js";
@@ -1732,6 +1735,63 @@ export function createApp(o: ServeOpts, entry: string): App {
           const trained = trainLines(id, dir, transcript, prev && prev !== name ? [name, prev] : [name]);
           return send(res, 200, { start: seg.start, name, training: trained[0] ?? null });
         }
+        if (what === "recordings" && parts.length === 6 && parts[4] === "lines" && (parts[5] === "speaker" || parts[5] === "text") && method === "POST" && id && SLUG_RE.test(id)) {
+          // SEVERAL lines at once: one speaker name for all of them (lines.ts), or their words (edits.ts). The lines are found by start time in the
+          // transcript on disk, like the single-line routes, so a transcript made again can't land a change on different words.
+          const body = await jsonBody();
+          if (!body) return;
+          const dir = path.join(o.out, id), tf = path.join(dir, `${id}.transcript.json`);
+          if (!existsSync(tf)) return send(res, 404, { error: "that recording has no transcript" });
+          let transcript: { segments?: { start?: number; end?: number; text?: string; label?: string; zoom_speaker?: string }[] };
+          try { transcript = JSON.parse(readFileSync(tf, "utf8")); } catch { return send(res, 409, { error: "the transcript can't be read right now; try again in a moment" }); }
+          const asked = Array.isArray(body.starts) ? body.starts.map(Number) : [];
+          if (!asked.length || asked.length > 1000 || asked.some((n) => !Number.isFinite(n))) return send(res, 400, { error: "select between 1 and 1000 lines" });
+          const segsAll = transcript.segments ?? [], picked: typeof segsAll = [];
+          for (const at of asked) {
+            const seg = segsAll.find((s) => typeof s.start === "number" && Math.abs(s.start - at) < 0.5);
+            if (!seg || typeof seg.start !== "number") return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
+            if (!picked.includes(seg)) picked.push(seg);
+          }
+          picked.sort((a, b) => (a.start as number) - (b.start as number));
+          const at = new Date().toISOString();
+          if (parts[5] === "speaker") {
+            const clear = body.name === "" || body.name === null;
+            let name = "";
+            if (!clear) { try { name = cleanPersonName(body.name); } catch (e) { if (e instanceof NamesError) return send(res, 400, { error: e.message }); throw e; } }
+            const own = readLines(dir);
+            const was = (s: (typeof picked)[number]) => String(s.label || s.zoom_speaker || "");
+            const before = [...new Set(picked.map((s) => lineNameFor(own, s.start, was(s))).filter((n): n is string => !!n))];
+            setLinesMany(dir, clear ? [] : picked.map((s) => ({ start: s.start as number, end: typeof s.end === "number" ? s.end : (s.start as number), was: was(s), name, by: actor.label, at })),
+              clear ? picked.map((s) => s.start as number) : []);
+            audit.record(actor, "speakers.lines", { type: "recording", id, label: id }, { lines: picked.length, names: before.length ? before : null }, { lines: picked.length, name: clear ? null : name });
+            syncSearch(true);
+            const trained = trainLines(id, dir, transcript, [...new Set([...(clear ? [] : [name]), ...before])]);
+            return send(res, 200, { count: picked.length, name: clear ? null : name, training: trained[0] ?? null });
+          }
+          const mode = body.mode;
+          if (mode !== "one" && mode !== "each" && mode !== "restore") return send(res, 400, { error: "mode must be one, each or restore" });
+          if (mode === "restore") {
+            // Restoring the line that stands for several ("Replace with one line") also brings back the lines it covered: they are hidden, so can't be selected.
+            const covered = readEdits(dir).filter((e) => !e.drop && typeof e.end === "number" && picked.some((s) => Math.abs((s.start as number) - e.start) < 0.01))
+              .flatMap((e) => readEdits(dir).filter((x) => x.drop && x.start > e.start && x.start <= (e.end as number) + 0.01).map((x) => x.start));
+            const n = clearEdits(dir, [...picked.map((s) => s.start as number), ...covered]);
+            audit.record(actor, "transcript.edit", { type: "recording", id, label: id }, { lines: picked.length, edited: n }, { lines: picked.length, restored: true });
+            syncSearch(true);
+            return send(res, 200, { count: picked.length, restored: n });
+          }
+          let text: string;
+          try { text = cleanText(body.text); } catch (e) { if (e instanceof EditError) return send(res, 400, { error: e.message }); throw e; }
+          const stamp = { by: actor.label, at };
+          const edits = mode === "each"
+            ? picked.map((s) => ({ start: s.start as number, was: s.text ?? "", text, ...stamp }))
+            : picked.map((s, k) => k === 0
+              ? { start: s.start as number, was: s.text ?? "", text, end: Math.max(...picked.map((x) => (typeof x.end === "number" ? x.end : (x.start as number)))), ...stamp }
+              : { start: s.start as number, was: s.text ?? "", text: "", drop: true, end: typeof s.end === "number" ? s.end : (s.start as number), ...stamp });
+          addEdits(dir, edits);
+          audit.record(actor, "transcript.edit", { type: "recording", id, label: id }, { lines: picked.length }, { lines: picked.length, mode, text });
+          syncSearch(true);
+          return send(res, 200, { count: picked.length, mode, dropped: mode === "one" ? picked.length - 1 : 0 });
+        }
         if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach-lines" && method === "POST" && id && SLUG_RE.test(id)) {
           // Learn a person from the lines an admin named one by one: their longest runs become samples (voices.ts lineTurns). Never from a voice's name.
           const body = await jsonBody();
@@ -1794,8 +1854,9 @@ export function createApp(o: ServeOpts, entry: string): App {
             const sug = scope ? voices.suggest(scope, dir, id) : { available: false, reason: "no municipality for this recording", byLabel: {} as Record<string, never> };
             // ?lines=1: the transcriber's label of every segment, in order, so the page can rename a voice from any line (the served
             // transcript already has the names put in, so it can't tell a voice's own label).
-            const lines = url.searchParams.get("lines") ? ((transcript as { segments?: { label?: string; zoom_speaker?: string }[] }).segments ?? []).map((s) => String(s.label || s.zoom_speaker || "")) : undefined;
-            const own = readLines(dir), segsAll = (transcript as { segments?: { start?: number; label?: string; zoom_speaker?: string }[] }).segments ?? [];
+            // Lines an admin dropped (edits.ts) are left out, as they are from the served transcript, so the page's rows and these line up.
+            const own = readLines(dir), segsAll = shownSegments((transcript as { segments?: { start?: number; text?: string; label?: string; zoom_speaker?: string }[] }).segments ?? [], readEdits(dir));
+            const lines = url.searchParams.get("lines") ? segsAll.map((s) => String(s.label || s.zoom_speaker || "")) : undefined;
             const lineNames = url.searchParams.get("lines") ? segsAll.map((s) => lineNameFor(own, s.start, String(s.label || s.zoom_speaker || "")) ?? null) : undefined;
             const overridden = (label: string) => own.filter((l) => l.was === label).length;
             return send(res, 200, { lines, lineNames, lineNamed: own.map((l) => ({ start: l.start, name: l.name })), labels: labels.map((l) => ({ ...l, name: before[l.label] ?? null, overridden: overridden(l.label), voices: sug.byLabel[l.label] ?? null })), names: before,

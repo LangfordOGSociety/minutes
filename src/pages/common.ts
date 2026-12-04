@@ -154,6 +154,17 @@ a { color: var(--accent); }
 .tline .tx { overflow-wrap: anywhere; }
 /* A speaker's next lines don't repeat the name; a search shows every name again so a hit still says who spoke. */
 .tline.same .tw { visibility: hidden; }
+.selwrap { margin: 8px 0 0; }
+.tlist.selecting .tline { grid-template-columns: 1.8em 4.2em minmax(0, 9em) 1fr; cursor: default; }
+.tline .tsel { display: none; margin: 3px 0 0; }
+.tlist.selecting .tline .tsel { display: block; }
+.tline.picked { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.selbar { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; background: var(--card, var(--bg)); }
+.selbar .selrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.selbar .selrow label { min-width: 4.5em; color: var(--muted); font-size: 13px; }
+.selbar .selrow input[type="text"] { flex: 1 1 14em; min-width: 0; }
+.selbar .selcount { flex: 1 1 auto; font-size: 13px; }
+@media (max-width: 600px) { .tlist.selecting .tline { grid-template-columns: 1.8em 3.6em 1fr; } .tlist.selecting .tline .tw { grid-column: 3; } .tlist.selecting .tline .tx { grid-column: 1 / -1; } }
 .tlist.filtered .tline.same .tw { visibility: visible; }
 .tlist details, .techdetails { margin-top: 6px; }
 .player-title .links { margin-left: auto; }
@@ -974,9 +985,108 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       else say("Can't load the speakers: " + e.message, "err");
     });
   }
+
+  // Several lines at once: "Select lines" puts a checkbox on every line (click a line, Shift-click for a range), and a bar above the
+  // transcript names them all, or replaces their words. Names show at once; words reload the page (lines can disappear).
+  var picked = {}, lastPick = -1, selecting = false, bar = null, selCount = null, barBtns = [];
+  var lbase = "/api/admin/recordings/" + encodeURIComponent(slug) + "/lines";
+  function pickedIdx() { var out = []; rows.forEach(function (r, i) { if (picked[i]) out.push(i); }); return out; }
+  function paintPick() {
+    rows.forEach(function (r, i) {
+      r.classList.toggle("picked", !!picked[i]);
+      var cb = r.querySelector(".tsel"); if (cb) cb.checked = !!picked[i];
+    });
+    var n = pickedIdx().length;
+    selCount.textContent = n ? n + (n === 1 ? " line selected" : " lines selected") : "Click lines to select them. Shift-click selects a range.";
+    barBtns.forEach(function (b) { b.disabled = !n; });
+  }
+  function pickRow(i, range) {
+    if (range && lastPick >= 0) {
+      var on = !picked[i], lo = Math.min(lastPick, i), hi = Math.max(lastPick, i);
+      for (var k = lo; k <= hi; k++) picked[k] = on;
+    } else picked[i] = !picked[i];
+    lastPick = i; paintPick();
+  }
+  function bulkStarts() { return pickedIdx().map(function (i) { return rows[i]._seg.start; }); }
+  function bulkSpeaker(name) {
+    var idx = pickedIdx();
+    if (!idx.length) return;
+    say("Saving...");
+    api("POST", lbase + "/speaker", { starts: bulkStarts(), name: name }).then(function (r) {
+      idx.forEach(function (i) { D.lineNames[i] = r.name; });
+      recount();
+      var tr = r.training, extra = "";
+      if (tr && tr.person) extra = " " + tr.person + "'s voice samples were updated from the lines named so.";
+      say((r.name ? r.count + (r.count === 1 ? " line is now " : " lines are now ") + r.name + "." : r.count + (r.count === 1 ? " line follows" : " lines follow") + " their voices again.") + extra, "ok");
+      refreshRows(); summaryFn();
+    }, function (e) { say(e.message, "err"); });
+  }
+  function bulkText(mode, text) {
+    var n = pickedIdx().length;
+    if (!n) return;
+    if (mode === "one" && n > 1 && !confirm("Replace these " + n + " lines with one line saying \u201c" + text + "\u201d? The other " + (n - 1) + " lines are left out of the transcript, here and on the public page. You can restore them.")) return;
+    if (mode === "each" && !confirm("Change the words of these " + n + " lines to \u201c" + text + "\u201d? This shows on the public page too. You can restore them.")) return;
+    say("Saving...");
+    api("POST", lbase + "/text", { starts: bulkStarts(), mode: mode, text: text }).then(function () {
+      say("Saved. Reloading the transcript...", "ok");
+      setTimeout(function () { location.reload(); }, 700);
+    }, function (e) { say(e.message, "err"); });
+  }
+  function buildBar() {
+    selCount = el("span", { "class": "selcount", "aria-live": "polite" });
+    var spk = el("input", { type: "text", maxlength: "60", placeholder: "Speaker name", list: dl.id, "aria-label": "Speaker name for the selected lines" });
+    var words = el("input", { type: "text", maxlength: "200", placeholder: "[crowd chatter]", "aria-label": "Words for the selected lines" });
+    var setSpk = el("button", { type: "button", text: "Set speaker", on: { click: function () {
+      var name = spk.value.replace(/\s+/g, " ").trim();
+      if (!name) { say("Type a speaker name first.", "err"); spk.focus(); return; }
+      bulkSpeaker(name);
+    } } });
+    var voiceBtn = el("button", { type: "button", text: "Back to voice names", title: "Take away the names set on these lines: each follows its own voice again", on: { click: function () { bulkSpeaker(""); } } });
+    function need() { var t = words.value.replace(/\s+/g, " ").trim(); if (!t) { say("Type the words first.", "err"); words.focus(); } return t; }
+    var one = el("button", { type: "button", text: "Replace with one line", title: "The first selected line gets these words; the others are left out of the transcript", on: { click: function () { var t = need(); if (t) bulkText("one", t); } } });
+    var each = el("button", { type: "button", text: "Same words on every line", on: { click: function () { var t = need(); if (t) bulkText("each", t); } } });
+    var back = el("button", { type: "button", text: "Restore original words", title: "Undo word changes and put back lines that were left out", on: { click: function () {
+      if (confirm("Restore the original words of the selected lines, and any of them that were left out?")) bulkText("restore", "");
+    } } });
+    var none = el("button", { type: "button", text: "Clear selection", on: { click: function () { picked = {}; lastPick = -1; paintPick(); } } });
+    var all = el("button", { type: "button", text: "Select all", on: { click: function () { rows.forEach(function (r, i) { picked[i] = true; }); paintPick(); } } });
+    barBtns = [setSpk, voiceBtn, one, each, back, none];
+    bar = el("div", { "class": "selbar" },
+      el("div", { "class": "selrow" }, selCount, all, none),
+      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn),
+      el("div", { "class": "selrow" }, el("label", { text: "Words" }), words, one, each, back));
+    options(null);
+    [spk, words].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); (inp === spk ? setSpk : one).click(); } }); });
+  }
+  var selToggle = el("button", { type: "button", "class": "seltoggle", "aria-pressed": "false", text: "Select lines to edit together", disabled: "disabled" });
+  function setSelecting(on) {
+    selecting = on;
+    if (on && !bar) buildBar();
+    if (on) {
+      rows.forEach(function (r) {
+        if (!r.querySelector(".tsel")) r.insertBefore(el("input", { type: "checkbox", "class": "tsel", "aria-label": "Select this line" }), r.firstChild);
+      });
+      list.parentNode.insertBefore(bar, list);
+    } else if (bar && bar.parentNode) { bar.parentNode.removeChild(bar); picked = {}; lastPick = -1; }
+    list.classList.toggle("selecting", on);
+    selToggle.setAttribute("aria-pressed", on ? "true" : "false");
+    selToggle.textContent = on ? "Done selecting" : "Select lines to edit together";
+    if (on) paintPick();
+    if (!on) rows.forEach(function (r) { r.classList.remove("picked"); });
+  }
+  selToggle.addEventListener("click", function () { setSelecting(!selecting); });
+  list.addEventListener("click", function (ev) {
+    if (!selecting) return;
+    var t = ev.target, row = t.closest && t.closest(".tline");
+    if (!row || row._i === undefined) return;
+    if (t.closest(".tt, input.spkedit, .spkchoose, .flagform")) return;   // the time still plays from there
+    ev.stopPropagation();
+    if (!(t.classList && t.classList.contains("tsel"))) ev.preventDefault();
+    pickRow(row._i, ev.shiftKey);
+  }, true);
   fill(pane, el("summary", { text: "Speakers in this meeting" }), body);
-  fill(host, dl, pane);
-  load(null);
+  fill(host, dl, pane, el("div", { "class": "selwrap" }, selToggle));
+  load(null).then(function () { selToggle.removeAttribute("disabled"); });
 }
 `;
 

@@ -37,6 +37,12 @@ export function setLine(dir: string, l: LineName): void {
   writeLines(dir, [...readLines(dir).filter((x) => !same(x.start, l.start)), l].sort((a, b) => a.start - b.start));
 }
 
+/** Name (or, with names cleared, un-name) several lines in one write. */
+export function setLinesMany(dir: string, set: LineName[], clear: number[]): void {
+  const keep = readLines(dir).filter((x) => !set.some((l) => same(l.start, x.start)) && !clear.some((c) => same(c, x.start)));
+  writeLines(dir, [...keep, ...set].sort((a, b) => a.start - b.start));
+}
+
 /** Remove the name of the line starting at `start`; whether there was one. */
 export function clearLine(dir: string, start: number): boolean {
   const all = readLines(dir), rest = all.filter((x) => !same(x.start, start));

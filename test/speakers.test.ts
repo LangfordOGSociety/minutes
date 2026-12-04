@@ -279,3 +279,114 @@ describe("names for single lines", () => {
     assert.deepEqual([cleared.json.training.removed, await samples("Pat Lee")], [1, [[10, 30]]]);             // the hand-taught sample stays
   });
 });
+
+describe("several lines at once", () => {
+  const url = "/api/admin/recordings/council-a";
+  // The opening is applause the speech recognition looped over, then a real speaker.
+  const SEGS = [
+    { start: 2, end: 2.5, text: " Mayor Goodmanson.", label: "Speaker 1" },
+    { start: 3, end: 3.5, text: "Mayor Goodmanson.", label: "Speaker 2" },
+    { start: 4, end: 4.5, text: "Mayor Goodmanson.", label: "Speaker 2" },
+    { start: 10, end: 14, text: "Welcome to the first meeting.", label: "Speaker 3" },
+    { start: 20, end: 22, text: "Thank you.", label: "Speaker 3" },
+    { start: 30, end: 32, text: "Thank you.", label: "Speaker 4" },
+  ];
+  const T_VTT = `WEBVTT\n\n1\n00:00:02.000 --> 00:00:02.500\n<v Speaker 1>Mayor Goodmanson.\n\n2\n00:00:03.000 --> 00:00:03.500\n<v Speaker 2>Mayor Goodmanson.\n\n3\n00:00:04.000 --> 00:00:04.500\n<v Speaker 2>Mayor Goodmanson.\n\n4\n00:00:10.000 --> 00:00:14.000\n<v Speaker 3>Welcome to the first meeting.\n`;
+  const T_SRT = `1\n00:00:02,000 --> 00:00:02,500\nSpeaker 1: Mayor Goodmanson.\n\n2\n00:00:03,000 --> 00:00:03,500\nSpeaker 2: Mayor Goodmanson.\n\n3\n00:00:04,000 --> 00:00:04,500\nSpeaker 2: Mayor Goodmanson.\n\n4\n00:00:10,000 --> 00:00:14,000\nSpeaker 3: Welcome to the first meeting.\n`;
+  const T_TXT = `[00:00:02] Speaker 1:\nMayor Goodmanson.\n\n[00:00:03] Speaker 2:\nMayor Goodmanson.\nMayor Goodmanson.\n\n[00:00:10] Speaker 3:\nWelcome to the first meeting.\n\n[00:00:20] Speaker 3:\nThank you.\n\n[00:00:30] Speaker 4:\nThank you.\n`;
+
+  async function arrange(t: TestContext) {
+    const s = await setup(t);
+    writeFileSync(path.join(s.d, "council-a.transcript.json"), JSON.stringify({ model: "m", segments: SEGS }));
+    writeFileSync(path.join(s.d, "council-a.vtt"), T_VTT); writeFileSync(path.join(s.d, "council-a.srt"), T_SRT); writeFileSync(path.join(s.d, "council-a.txt"), T_TXT);
+    return s;
+  }
+  const labels = async (c: Client) => ((await c.get("/media/council-a/council-a.transcript.json")).json.segments as { label?: string; text: string }[]);
+
+  it("one speaker name for many lines, one write; empty puts them back; nothing is changed for anyone else", async (t) => {
+    const { d, admin, reader, pub } = await arrange(t);
+    assert.equal((await reader.post(`${url}/lines/speaker`, { starts: [2], name: "X" })).status, 403);
+    assert.equal((await pub.post(`${url}/lines/speaker`, { starts: [2], name: "X" })).status, 401);
+    const r = await admin.post(`${url}/lines/speaker`, { starts: [3, 2, 4, 3.01], name: "Crowd" });   // order and a repeat don't matter
+    assert.deepEqual([r.status, r.json.count, r.json.name], [200, 3, "Crowd"]);
+    assert.deepEqual((await labels(pub)).map((s) => s.label), ["Crowd", "Crowd", "Crowd", "Speaker 3", "Speaker 3", "Speaker 4"]);
+    assert.match((await pub.get("/media/council-a/council-a.vtt")).text, /^<v Crowd>Mayor Goodmanson\.$/m);
+    assert.equal(JSON.parse(readFileSync(path.join(d, "speaker-lines.json"), "utf8")).lines.length, 3);
+    const ed = (await admin.get(`${url}/speakers?lines=1`)).json;
+    assert.deepEqual(ed.lineNames.slice(0, 4), ["Crowd", "Crowd", "Crowd", null]);
+    const back = await admin.post(`${url}/lines/speaker`, { starts: [2, 3], name: "" });
+    assert.deepEqual([back.status, back.json.count, back.json.name], [200, 2, null]);
+    assert.deepEqual((await labels(pub)).slice(0, 3).map((s) => s.label), ["Speaker 1", "Speaker 2", "Crowd"]);
+    // Refused: nothing selected, too many, an unknown line (the transcript changed), a bad name.
+    assert.equal((await admin.post(`${url}/lines/speaker`, { starts: [], name: "X" })).status, 400);
+    assert.equal((await admin.post(`${url}/lines/speaker`, { starts: Array.from({ length: 1001 }, (_, i) => i), name: "X" })).status, 400);
+    assert.equal((await admin.post(`${url}/lines/speaker`, { starts: [2, 777], name: "X" })).status, 409);
+    assert.equal((await admin.post(`${url}/lines/speaker`, { starts: [2], name: "<b>" })).status, 400);
+    assert.deepEqual((await labels(pub)).slice(0, 2).map((s) => s.label), ["Speaker 1", "Speaker 2"]);                     // a refused request changes nothing
+    assert.match((await admin.get("/api/admin/audit?limit=10")).text, /speakers\.lines/);
+  });
+
+  it("\"replace with one line\": the first line gets the words and covers the others, which are left out of every view", async (t) => {
+    const { d, app, admin, pub } = await arrange(t);
+    const r = await admin.post(`${url}/lines/text`, { starts: [2, 3, 4], mode: "one", text: "  [crowd   chatter] " });
+    assert.deepEqual([r.status, r.json.count, r.json.dropped], [200, 3, 2]);
+    const segs = (await pub.get("/media/council-a/council-a.transcript.json")).json.segments as { start: number; end: number; text: string; edited?: boolean }[];
+    assert.equal(segs.length, 4);
+    assert.deepEqual([segs[0].start, segs[0].end, segs[0].text, segs[0].edited], [2, 4.5, " [crowd chatter]", true]);   // covers the dropped lines, keeps its leading space
+    assert.equal(segs[1].text, "Welcome to the first meeting.");
+    const vtt = (await pub.get("/media/council-a/council-a.vtt")).text;
+    assert.equal((vtt.match(/Mayor Goodmanson/g) ?? []).length, 0);                                                        // the first cue's words were replaced, the others' cues left out
+    assert.match(vtt, /<v Speaker 1>\[crowd chatter\]/);
+    assert.match(vtt, /Welcome to the first meeting\./);
+    const srt = (await pub.get("/media/council-a/council-a.srt")).text;
+    assert.match(srt, /Speaker 1: \[crowd chatter\]/);
+    assert.doesNotMatch(srt, /Mayor Goodmanson/);
+    const txt = (await pub.get("/media/council-a/council-a.txt")).text;
+    assert.match(txt, /^\[00:00:02\] Speaker 1:\n\[crowd chatter\]\n/);
+    assert.doesNotMatch(txt, /Mayor/);
+    assert.doesNotMatch(txt, /\[00:00:03\] Speaker 2:/);                          // a turn with no lines left loses its header
+    assert.match(txt, /\[00:00:20\] Speaker 3:\nThank you\.\n\n\[00:00:30\] Speaker 4:\nThank you\./);   // the same words elsewhere are untouched
+    // The files on disk are as the transcriber wrote them; search finds the new words and not the old.
+    assert.equal(readFileSync(path.join(d, "council-a.txt"), "utf8"), T_TXT);
+    await app.syncSearch(true);
+    assert.equal((await pub.get("/api/search?q=goodmanson")).json.hits.length, 0);
+    assert.equal((await pub.get("/api/search?q=chatter")).json.hits.length > 0, true);
+    // The editor's lines line up with the page's rows: the dropped ones aren't in either.
+    const ed = (await admin.get(`${url}/speakers?lines=1`)).json;
+    assert.deepEqual(ed.lines, ["Speaker 1", "Speaker 3", "Speaker 3", "Speaker 4"]);
+    assert.match((await admin.get("/api/admin/audit?limit=10")).text, /transcript\.edit/);
+  });
+
+  it("the same words on every line, then restore the original words (and the lines that were left out)", async (t) => {
+    const { admin, pub } = await arrange(t);
+    assert.equal((await admin.post(`${url}/lines/text`, { starts: [20, 30], mode: "each", text: "Thanks." })).status, 200);
+    assert.deepEqual((await labels(pub)).slice(-2).map((s) => s.text), ["Thanks.", "Thanks."]);
+    await admin.post(`${url}/lines/text`, { starts: [2, 3, 4], mode: "one", text: "[applause]" });
+    assert.equal((await labels(pub)).length, 4);
+    const back = await admin.post(`${url}/lines/text`, { starts: [2, 3, 4, 20, 30], mode: "restore" });
+    assert.deepEqual([back.status, back.json.restored], [200, 5]);
+    const segs = await labels(pub);
+    assert.deepEqual(segs.map((s) => s.text), SEGS.map((s) => s.text));
+    // Restoring only the line that stands for several brings back the lines it covered (they are hidden, so can't be selected).
+    await admin.post(`${url}/lines/text`, { starts: [2, 3, 4], mode: "one", text: "[applause]" });
+    assert.equal((await labels(pub)).length, 4);
+    const lone = await admin.post(`${url}/lines/text`, { starts: [2], mode: "restore" });
+    assert.deepEqual([lone.status, lone.json.restored], [200, 3]);
+    assert.deepEqual((await labels(pub)).map((s) => s.text), SEGS.map((s) => s.text));
+    // A new correction on a restored line starts fresh; an edit whose words changed (a transcript made again) is ignored.
+    await admin.post(`${url}/lines/text`, { starts: [10], mode: "each", text: "Hello." });
+    assert.equal((await labels(pub))[3].text, "Hello.");
+  });
+
+  it("refusals: empty or bad words, an unknown mode, nobody but an admin", async (t) => {
+    const { admin, reader, pub } = await arrange(t);
+    assert.equal((await reader.post(`${url}/lines/text`, { starts: [2], mode: "each", text: "x" })).status, 403);
+    assert.equal((await pub.post(`${url}/lines/text`, { starts: [2], mode: "each", text: "x" })).status, 401);
+    assert.equal((await admin.post(`${url}/lines/text`, { starts: [2], mode: "each", text: "   " })).status, 400);
+    assert.equal((await admin.post(`${url}/lines/text`, { starts: [2], mode: "each", text: "a\u0001b" })).status, 400);
+    assert.equal((await admin.post(`${url}/lines/text`, { starts: [2], mode: "each", text: "x".repeat(1001) })).status, 400);
+    assert.equal((await admin.post(`${url}/lines/text`, { starts: [2], mode: "nope", text: "x" })).status, 400);
+    assert.equal((await admin.post(`${url}/lines/text`, { starts: [2, 777], mode: "each", text: "x" })).status, 409);
+    assert.equal((await labels(pub))[0].text, " Mayor Goodmanson.");                                                     // nothing changed
+  });
+});

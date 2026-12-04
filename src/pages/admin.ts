@@ -638,6 +638,8 @@ function describeAudit(e) {
     case "alert.stop": return "An email alert was stopped from its email link";
     case "transcript.redo": return "Asked for the transcript of " + who + " to be made again";
     case "speakers.update": return "Named the speakers of " + who;
+    case "speakers.lines": return a.name ? "Named " + a.lines + " lines of " + who + " as " + a.name : "Gave " + a.lines + " lines of " + who + " back to their voices' names";
+    case "transcript.edit": return a.restored ? "Restored the original words of " + a.lines + " lines of " + who : "Changed the words of " + (a.lines || "some") + " lines of " + who + (a.text ? " to \u201c" + a.text + "\u201d" : "");
     case "voice.teach": return "Taught the voice of " + who + " from " + (a.recording || "a recording");
     case "voice.person.add": return "Added " + who + " to the taught voices";
     case "voice.person.remove": return "Forgot the voice of " + who;
