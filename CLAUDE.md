@@ -667,6 +667,10 @@ captures).
   `<slug>.speakers.json` to label segments (`zoom_speaker`). Phase 2:
   pyannote diarization (HF_TOKEN in `.env`), voices shown as "Speaker N",
   and a voice gets a Zoom name only on a one-to-one match (`name_speakers`).
+  Repetition gate (`drop_repeats`, `REPEAT_RUN` 5): Whisper loops on applause and crowd noise, one phrase as a run of identical short
+  segments ("Mayor Goodmanson." x40, Langford 2 Nov 2026: 118 of 661 segments) or one segment that is a phrase repeated. A run of 5+ identical
+  segments keeps its first, a looped segment goes; dropped ones are listed in the JSON under `dropped_repeats` (like `dropped_quiet`). Three
+  councillors reading one oath (a run of 3) stay.
   Model large-v3-turbo: distil-large-v3 ignores the vocab prompt entirely.
   Vocab is `vocab/common.txt` + the council file matching the slug prefix;
   faster-whisper keeps only the last ~223 prompt tokens, so keep it short.
