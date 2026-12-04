@@ -443,6 +443,14 @@ captures).
   different words) and resolves; "Mark fixed" (e.g. a voice renamed: the card links to the transcript's speakers pane) and "Dismiss" resolve
   without editing; acting on one report acts on every open report of its line; "Reopen". Search re-indexes when the edits file changes.
   Not built: a per-line speaker override (a wrong speaker is fixed by renaming the voice), notifying the operator of new reports.
+- Several lines at once (admins, meeting page and /admin replay): "Select lines to edit together" in the speakers area puts a checkbox on every
+  transcript line (click, Shift-click for a range) and a bar above the list. `POST /api/admin/recordings/:slug/lines/speaker {starts, name}` names
+  them all in one write (`setLinesMany`, empty name = back to the voice's; one `trainLines` call), `.../lines/text {starts, mode, text}`: `each` =
+  the same words on every line, `one` = the first line gets the words and a longer `end`, the rest are DROPPED (`transcript-edits.json` entries
+  with `drop: true`, left out of the JSON, search, MCP, txt and vtt/srt cues), `restore` = delete the entries (restoring the covering line also
+  brings back the lines it covered). Up to 1000 lines, found by start time like the single-line routes (409 if the transcript changed). The
+  speakers GET leaves dropped lines out (`shownSegments`) so the page's row index and `lines`/`lineNames` stay aligned. Audited speakers.lines /
+  transcript.edit.
 - `src/suggestions.ts` names readers suggest for unnamed voices (migration 23 `speaker_suggestions`; on `/admin/flags` above the reports). A voice
   still called "Speaker N" (`isUnnamedLabel`: not a Zoom name, not named by hand) gets a "Who is this?" button on its lines on the meeting page
   (`addSuggest` in common.ts; admins don't see it, they rename in place): a name and how they know. `POST /api/meetings/:id/speakers {label, name,

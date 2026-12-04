@@ -314,9 +314,73 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.waitForURL(base + next);
     return page;
   }
+  it("an admin selects several lines and names them, or replaces their words with one line; the public sees both", async () => {
+    const d = path.join(out, "council-a");
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 2, text: "Mayor Goodmanson.", label: "Speaker 1" }, { start: 3, end: 4, text: "Mayor Goodmanson.", label: "Speaker 2" },
+      { start: 5, end: 6, text: "Mayor Goodmanson.", label: "Speaker 2" }, { start: 10, end: 14, text: "Call to order.", label: "Speaker 3" },
+      { start: 20, end: 24, text: "Roll call.", label: "Speaker 3" }, { start: 30, end: 34, text: "Quorum is present.", label: "Speaker 4" }] }));
+    const errors: string[] = [];
+    const pub = await (await browser.newContext()).newPage();
+    pub.on("pageerror", (e) => errors.push(e.message));
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector("#player .tline .tw");
+    await pub.waitForTimeout(400);
+    assert.equal(await pub.locator(".seltoggle, .tsel, .selbar").count(), 0);                                  // not for the public
+
+    const page = await signInTo("bulkchair@example.com", "chair password 52", "/m/council-a");
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/m/council-a");
+    await page.waitForSelector(".tw.editable");
+    await page.waitForFunction(() => !document.querySelector(".seltoggle")?.hasAttribute("disabled"));
+    assert.equal(await page.locator(".tsel").first().isVisible().catch(() => false), false);                    // no checkboxes until asked
+    await page.click(".seltoggle");
+    assert.equal(await page.locator(".tsel:visible").count(), 6);
+    assert.match(await page.textContent(".selcount") ?? "", /Click lines to select them/);
+    assert.equal(await page.locator(".selbar button:disabled").count() > 0, true);                              // nothing selected: nothing to apply
+    // A click selects (it does not play or rename); Shift-click selects a range.
+    await page.click(".tline:nth-child(1) .tx");
+    await page.click(".tline:nth-child(3) .tx", { modifiers: ["Shift"] });
+    assert.match(await page.textContent(".selcount") ?? "", /^3 lines selected/);
+    assert.equal(await page.locator(".tline.picked").count(), 3);
+    // Name them all.
+    await page.fill(".selbar input[aria-label='Speaker name for the selected lines']", "Crowd");
+    await page.click(".selbar button:has-text('Set speaker')");
+    await page.waitForSelector(".sstatus.ok");
+    assert.match(await page.textContent(".sstatus") ?? "", /3 lines are now Crowd/);
+    assert.deepEqual((await page.locator(".tline .tw").allTextContents()).slice(0, 4), ["Crowd", "Crowd", "Crowd", "Speaker 3"]);
+    assert.equal((await pub.goto(base + "/m/council-a"), await pub.waitForSelector("#player .tline .tw"), (await pub.locator("#player .tline .tw").first().textContent())), "Crowd");
+    // Replace the three with one line (a prompt to confirm is accepted); the page reloads with it.
+    await page.click(".selbar button:has-text('Clear selection')");
+    await page.click(".tline:nth-child(1) .tx");
+    await page.click(".tline:nth-child(3) .tx", { modifiers: ["Shift"] });
+    await page.fill(".selbar input[aria-label='Words for the selected lines']", "[crowd chatter]");
+    await Promise.all([page.waitForNavigation(), page.click(".selbar button:has-text('Replace with one line')")]);
+    await page.waitForSelector(".tw.editable");
+    assert.deepEqual(await page.locator(".tline .tx").allTextContents(), ["[crowd chatter]", "Call to order.", "Roll call.", "Quorum is present."]);
+    // Renaming still hits the right line after lines were left out (the editor's rows and the page's rows line up).
+    await page.click(".tline:nth-child(4) .tw");
+    await page.fill(".tline .tw .spkedit", "Clerk");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.waitForSelector(".sstatus.ok");
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Crowd", "Speaker 3", "Speaker 3", "Clerk"]);
+    // The public page has it.
+    await pub.goto(base + "/m/council-a");
+    await pub.waitForSelector("#player .tline .tw");
+    assert.deepEqual(await pub.locator("#player .tline .tx").allTextContents(), ["[crowd chatter]", "Call to order.", "Roll call.", "Quorum is present."]);
+    // Restore the original lines.
+    await page.click(".seltoggle");
+    await page.click(".tline:nth-child(1) .tx");
+    await Promise.all([page.waitForNavigation(), page.click(".selbar button:has-text('Restore original words')")]);
+    await page.waitForSelector(".tw.editable");
+    assert.equal(await page.locator(".tline").count(), 6);
+    assert.deepEqual(errors, []);
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });   // the next test shares this folder
+  });
   it("speakers are renamed in the transcript by an admin (and only an admin); the public page shows the names", async () => {
     const d = path.join(out, "council-a");
-    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
       { start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }, { start: 6, end: 9, text: "Roll call.", label: "Speaker 1" },
       { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 2" }] }));
