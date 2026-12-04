@@ -29,6 +29,7 @@
  *   Beautification Committee"). When the filter leaves nothing, the log
  *   lists the portal's types.
  */
+import { isilive } from "../../platforms/isilive.js";
 import { findLink } from "../../platforms/registry.js";
 import { registerParser } from "../registry.js";
 import { localDate, zonedTime } from "../time.js";
@@ -80,6 +81,13 @@ function streamOf(r: EscribeMeeting, docs: EscribeDoc[], abs: (u: string) => str
   if (r.HasLiveVideo && live) return abs(decodeEntities(live));
   const rec = docs.find((d) => d.Type === "Video" && d.Url)?.Url;
   return r.HasVideo && rec ? abs(rec) : undefined;
+}
+
+/** A finished meeting whose recorded video is published and that has no join link: the video is the link, so the capture is an import (platforms/isilive.ts). */
+export function archiveLinks(ms: DetectedMeeting[], now: Date): void {
+  for (const m of ms) {
+    if (!m.link && !m.cancelled && m.streamUrl && m.start.getTime() < now.getTime() && isilive.match(m.streamUrl)) m.link = isilive.normalize(m.streamUrl);
+  }
 }
 
 const CANCELLED_DOC = /\bcancell?ation notice\b|\bnotice of cancell?ation\b|\bmeeting cancell?ed\b/i;
@@ -173,6 +181,7 @@ export const escribe: FeedParser<Config> = {
         ctx.log(`agenda for ${m.title} ${ymd(m.start, ctx.tz)}: ${(e as Error).message}`);
       }
     }
+    archiveLinks(ms, ctx.now);
     ctx.log(`${ms.length} meeting(s)${c.meetingTypes.length ? " of the chosen types" : ""}, ${read} agenda(s) read`);
     return { meetings: ms.map(({ agendaHtml: _, ...m }) => m) };
   },
