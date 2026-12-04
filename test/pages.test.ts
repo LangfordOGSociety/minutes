@@ -408,16 +408,22 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.match(await page.textContent(".autostrip") ?? "", /Speaker 1 → Marie Watmo \(93% match, 2 lines\)/);
     assert.equal(await page.locator(".tline .tw.auto").count(), 2);
     assert.match(await page.locator(".tline .tw.auto").first().evaluate((e) => getComputedStyle(e, "::after").content), /\u2731/);
+    // The line with no speaker can be given one by clicking its empty speaker column.
+    await page.click(".tline:nth-child(4) .tw");
+    await page.fill(".tline .tw .spkedit", "Clerk");
+    await page.press(".tline .tw .spkedit", "Enter");
+    await page.waitForSelector(".sstatus:text-matches('This line is now Clerk')");
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo", "Clerk"]);
     await page.click(".autostrip button:has-text('Confirm')");
     await page.waitForSelector(".sstatus.ok");
     assert.equal(await page.locator(".tline .tw.auto").count(), 0);
     assert.equal(await page.locator(".autostrip:visible").count(), 0);
-    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo", ""]);
+    assert.deepEqual(await page.locator(".tline .tw").allTextContents(), ["Marie Watmo", "Speaker 2", "Marie Watmo", "Clerk"]);
     await pub.goto(base + "/m/council-a");
     await pub.waitForSelector("#player .tline .tw");
     assert.equal(await pub.locator("#player .tline .tw.auto").count(), 0);                                       // confirmed: no star
     assert.deepEqual(errors, []);
-    for (const f of ["speaker-names.json", "speaker-auto.json"]) rmSync(path.join(d, f), { force: true });
+    for (const f of ["speaker-names.json", "speaker-auto.json", "speaker-lines.json"]) rmSync(path.join(d, f), { force: true });
   });
   it("speakers are renamed in the transcript by an admin (and only an admin); the public page shows the names", async () => {
     const d = path.join(out, "council-a");

@@ -122,6 +122,7 @@ a { color: var(--accent); }
 .flagform textarea { width: 100%; min-height: 64px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; }
 .flagtrap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .tline button.tt { border: 0; background: transparent; padding: 0; margin: 0; font: inherit; text-align: left; cursor: pointer; }
+.tline .tw.editable:empty::before { content: "+ speaker"; color: var(--muted); font-weight: 400; font-size: 12px; }
 .tline .tw.editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
 .tline .tw.editing { overflow: visible; text-decoration: none; position: relative; z-index: 3; }
 .tline .tw.lined { text-decoration: underline solid; text-underline-offset: 3px; }
@@ -728,14 +729,14 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
   function refreshRows() {
     var prev = null;
     rows.forEach(function (row) {
-      if (row._orig) {
+      if (row._orig || (D.lineNames && D.lineNames[row._i])) {
         var name = shownAt(row._i), tw = row.querySelector(".tw"), own = !!(D.lineNames && D.lineNames[row._i]);
         row._seg.label = name;
         if (tw) {
           var au = !own && isAuto(row._orig);
           tw.classList.toggle("lined", own);
           tw.classList.toggle("auto", au);
-          tw.setAttribute("title", own ? "Named on its own: it keeps this name if its voice is renamed. Click to change." : au ? "Named automatically from the voice (not checked yet). Confirm or reject it above the transcript, or click to rename." : "Rename this line, or its whole voice");
+          tw.setAttribute("title", own ? (row._orig ? "Named on its own: it keeps this name if its voice is renamed. Click to change." : "Named by hand: this line had no speaker. Click to change.") : !row._orig ? "No speaker was found for this line: click to name one" : au ? "Named automatically from the voice (not checked yet). Confirm or reject it above the transcript, or click to rename." : "Rename this line, or its whole voice");
         }
         if (tw && !tw.classList.contains("editing")) { tw.textContent = name; tw.style.setProperty("--h", hue(name)); }
       }
@@ -787,6 +788,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     var i = row._i, orig = row._orig, l = info(orig), tw = row.querySelector(".tw");
     var old = row.querySelector(".spkchoose"); if (old) old.remove();
     var n = l ? l.segments : 1;
+    if (!orig) { saveLine(i, val); return; }   // a line with no speaker has no voice to rename: only this line
     if (n <= 1) { save(orig, val); return; }
     var box = el("div", { "class": "spkchoose" });
     var first = el("button", { type: "button", text: "Just this line", on: { click: function () { box.remove(); saveLine(i, val); } } });
@@ -816,7 +818,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       var val = input.value.replace(/\s+/g, " ").trim();
       tw.textContent = shownAt(i0);
       if (!commit || val === here) return;
-      if (!val) { if (D.lineNames && D.lineNames[i0]) saveLine(i0, ""); else save(orig, ""); }
+      if (!val) { if (D.lineNames && D.lineNames[i0]) saveLine(i0, ""); else if (orig) save(orig, ""); }
       else choose(row, val);
     }
     input.addEventListener("keydown", function (e) {
@@ -830,7 +832,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       row._orig = D.lines[i] || ""; row._i = i;
       var tw = row.querySelector(".tw");
       var sb = row.querySelector(".suggestbtn"); if (sb) sb.remove();   // admins name voices directly
-      if (!row._orig || !tw || tw._editable) return;
+      if (!tw || tw._editable) return;
       tw._editable = true;
       tw.classList.add("editable");
       tw.setAttribute("tabindex", "0"); tw.setAttribute("role", "button"); tw.setAttribute("title", "Rename this line, or its whole voice");

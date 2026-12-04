@@ -220,6 +220,13 @@ describe("names for single lines", () => {
     assert.deepEqual([ed.labels[0].name, ed.labels[0].overridden], ["Marie Watmo", 2]);
     // Search finds the line by its own name.
     assert.equal((await pub.get("/api/search?q=Tanya")).json.hits.length > 0, true);
+    // A line the transcriber gave no speaker at all (start 50) can be given one too; it shows everywhere the page and API do.
+    assert.equal((await admin.post(`${url}/line`, { start: 50, name: "Clerk" })).status, 200);
+    assert.equal((await pub.get("/media/council-a/council-a.transcript.json")).json.segments[5].label, "Clerk");
+    assert.equal((await admin.post("/api/admin/recordings/council-a/lines/speaker", { starts: [40, 50], name: "Clerk" })).status, 200);   // and in a bulk selection
+    assert.deepEqual((await admin.get(`${url}?lines=1`)).json.lineNames.slice(4), ["Clerk", "Clerk"]);
+    assert.equal((await admin.post(`${url}/line`, { start: 50, name: "" })).status, 200);
+    assert.equal((await admin.post(`${url}/line`, { start: 40, name: "" })).status, 200);
     // Empty name = the line follows its voice again; unknown start = refused; bad names refused.
     assert.equal((await admin.post(`${url}/line`, { start: 0.03, name: "" })).status, 200);
     assert.equal((await pub.get("/media/council-a/council-a.transcript.json")).json.segments[0].label, "Marie Watmo");
