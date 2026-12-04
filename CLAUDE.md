@@ -47,6 +47,14 @@ captures).
   lists); never twice (`scheduleMeeting` refuses if a job is done). The
   PrimeGov parser makes a finished meeting's published Granicus clip its
   link. NOT built: reading the Granicus ViewPublisher archive table.
+- `src/platforms/isilive.ts` eScribe recorded video (method `stream`, an ARCHIVE like a Granicus clip): the stand-alone player page
+  `https://pub-<city>.escribemeetings.com/Players/ISIStandAlonePlayer.aspx?Id=<guid>` (Langford's "Video" document / `streamUrl` once a meeting has
+  video) names the ISI Live client and file (`data-client_id`, `data-file_name`); the HLS is
+  `https://sp2hls.isilive.ca/hls/file/<client>/<file>/index.m3u8` (isi_player.js `buildVodUrl`; 307 to sp2vod.isilive.net), copied into MKV parts,
+  ends when read (`once`). VERIFIED 2026-12-04 from the cluster on Langford's 2 Nov 2026 inaugural meeting (1 h 3 min, h264 720p + aac, CDN accepts the
+  minutes User-Agent). Only an https sp2hls.isilive.ca address built from a strictly checked client and file name reaches ffmpeg. The escribe parser's
+  `archiveLinks` makes a finished meeting's published player link its `link` when it has no join link (Zoom meetings keep theirs), so with the feed's
+  "Days back" raised the existing archive rule (within 45 days, per policy) imports it. The live VideoStream is not handled.
 - YouTube video is EMBEDDED, not copied: a meeting whose link or stream page is
   a YouTube video gets `PublicMeeting.embed {provider, id}` (`site.ts embedOf`)
   and its page/`/embed/<slug>` show YouTube's player (`youtube-nocookie.com`
