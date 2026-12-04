@@ -329,7 +329,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await pub.waitForTimeout(400);
     assert.equal(await pub.locator(".seltoggle, .tsel, .selbar").count(), 0);                                  // not for the public
 
-    const page = await signInTo("chair3@example.com", "chair password 32", "/m/council-a");
+    const page = await signInTo("bulkchair@example.com", "chair password 52", "/m/council-a");
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(base + "/m/council-a");
     await page.waitForSelector(".tw.editable");
@@ -376,10 +376,11 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector(".tw.editable");
     assert.equal(await page.locator(".tline").count(), 6);
     assert.deepEqual(errors, []);
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });   // the next test shares this folder
   });
   it("speakers are renamed in the transcript by an admin (and only an admin); the public page shows the names", async () => {
     const d = path.join(out, "council-a");
-    rmSync(path.join(d, "speaker-names.json"), { force: true });
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
       { start: 1, end: 5, text: "Call to order.", label: "Speaker 1" }, { start: 6, end: 9, text: "Roll call.", label: "Speaker 1" },
       { start: 10, end: 14, text: "Quorum is present.", label: "Speaker 2" }] }));
