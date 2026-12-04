@@ -92,7 +92,7 @@
  *   POST   /api/admin/voices/samples {personId | scope+name, slug, start, end}: learn a clip (seconds or mm:ss) | DELETE .../samples/:id
  *   POST   /api/admin/recordings/:slug/speakers/teach  {label, name}: learn that voice from its longest turns
  *   POST   /api/admin/recordings/:slug/speakers/line  {start, name}: name ONE line (empty name = take it away)
- *   POST   /api/admin/recordings/:slug/speakers/teach-lines  {name}: learn a person from the lines named one by one
+ *   POST   /api/admin/recordings/:slug/speakers/teach-lines  {name, starts?}: learn a person from the lines named one by one (only the selected ones with starts)
  *   POST   /api/admin/recordings/:slug/lines/speaker  {starts: [..], name}: name SEVERAL lines at once (empty name = back to their voice's)
  *   POST   /api/admin/recordings/:slug/lines/text  {starts: [..], mode: one|each|restore, text}: the words of several lines at once
  *                                                  (one = the first gets them and the others are dropped; each = every line; restore = the original)
@@ -1806,8 +1806,22 @@ export function createApp(o: ServeOpts, entry: string): App {
           const named = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
           const own = readLines(dir);
           if (!named || !own.some((l) => l.name === named)) return send(res, 400, { error: "no lines are named that on their own" });
-          const turns = lineTurns(transcript, own, named);
-          if (!turns.length) return send(res, 409, { error: "no run of corrected lines is 5 seconds or more: correct the lines next to it too, or use the time range" });
+          let only: Set<number> | undefined;
+          if (body.starts !== undefined) {
+            // The lines picked in the page: each must be named (one by one) as this person, and only they are used.
+            const asked = Array.isArray(body.starts) ? body.starts.map(Number) : [];
+            if (!asked.length || asked.length > 1000 || asked.some((n) => !Number.isFinite(n))) return send(res, 400, { error: "select between 1 and 1000 lines" });
+            const segsAll = (transcript as { segments?: { start?: number; label?: string; zoom_speaker?: string }[] }).segments ?? [];
+            only = new Set();
+            for (const at of asked) {
+              const seg = segsAll.find((x) => typeof x.start === "number" && Math.abs(x.start - at) < 0.5);
+              if (!seg || typeof seg.start !== "number") return send(res, 409, { error: "this transcript has changed: reload the page and try again" });
+              if (!own.some((l) => Math.abs(l.start - (seg.start as number)) < 0.01) || lineNameFor(own, seg.start, String(seg.label || seg.zoom_speaker || "")) !== named) return send(res, 400, { error: "every selected line must be named " + named + " on its own" });
+              only.add(seg.start);
+            }
+          }
+          const turns = lineTurns(transcript, own, named, 5, only);
+          if (!turns.length) return send(res, 409, { error: only ? "the selected lines don't make a stretch of 5 seconds or more: select the lines next to them too" : "no run of corrected lines is 5 seconds or more: correct the lines next to it too, or use the time range" });
           try {
             const p = voices.person(scope, named);
             let added = 0;

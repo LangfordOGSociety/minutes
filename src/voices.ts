@@ -118,13 +118,14 @@ export function bestTurns(transcript: unknown, label: string, n = 3, lines: Line
     .sort((a, b) => a.start - b.start);
 }
 
-/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice. */
-export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5): { start: number; end: number }[] {
+/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice.
+ *  `only` (segment start times) limits it to the lines an admin selected. */
+export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5, only?: Set<number>): { start: number; end: number }[] {
   const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
   const runs: { start: number; end: number }[] = [];
   let cur: { start: number; end: number } | null = null;
   for (const s of segs) {
-    if (lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
+    if ((only && !only.has(Number(s.start))) || lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
     if (cur && Number(s.start) - cur.end < 1.5) cur.end = Number(s.end);
     else { if (cur) runs.push(cur); cur = { start: Number(s.start), end: Number(s.end) }; }
   }

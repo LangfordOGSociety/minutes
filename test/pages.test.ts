@@ -345,6 +345,9 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.match(await page.textContent(".selcount") ?? "", /^3 lines selected/);
     assert.equal(await page.locator(".tline.picked").count(), 3);
     // Name them all.
+    // Teaching needs lines named as one person: these three are not named yet.
+    await page.click(".selbar button:has-text('Teach from selected lines')");
+    assert.match(await page.textContent(".sstatus") ?? "", /Select only lines that are named/);
     await page.fill(".selbar input[aria-label='Speaker name for the selected lines']", "Crowd");
     await page.click(".selbar button:has-text('Set speaker')");
     await page.waitForSelector(".sstatus.ok");

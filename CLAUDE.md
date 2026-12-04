@@ -450,7 +450,8 @@ captures).
   with `drop: true`, left out of the JSON, search, MCP, txt and vtt/srt cues), `restore` = delete the entries (restoring the covering line also
   brings back the lines it covered). Up to 1000 lines, found by start time like the single-line routes (409 if the transcript changed). The
   speakers GET leaves dropped lines out (`shownSegments`) so the page's row index and `lines`/`lineNames` stay aligned. Audited speakers.lines /
-  transcript.edit.
+  transcript.edit. "Teach from selected lines" in the same bar (`teach-lines {name, starts}`): learns the person from only the selected lines, which
+  must all be named one by one as that person (`lineTurns(.., only)`, runs of 5 s or more).
 - `src/suggestions.ts` names readers suggest for unnamed voices (migration 23 `speaker_suggestions`; on `/admin/flags` above the reports). A voice
   still called "Speaker N" (`isUnnamedLabel`: not a Zoom name, not named by hand) gets a "Who is this?" button on its lines on the meeting page
   (`addSuggest` in common.ts; admins don't see it, they rename in place): a name and how they know. `POST /api/meetings/:id/speakers {label, name,

@@ -1032,6 +1032,19 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
       setTimeout(function () { location.reload(); }, 700);
     }, function (e) { say(e.message, "err"); });
   }
+  function bulkTeach() {
+    var idx = pickedIdx(), names = {};
+    idx.forEach(function (i) { names[D.lineNames[i] || ""] = true; });
+    var ks = Object.keys(names);
+    if (!idx.length) return;
+    if (ks.length !== 1 || !ks[0]) { say("Select only lines that are named (one by one) as the same person. Name them first with Set speaker.", "err"); return; }
+    var who = ks[0];
+    if (!confirm("Learn " + who + " from the " + idx.length + " selected line" + (idx.length === 1 ? "" : "s") + "? Only these lines are used, and they need to run together for at least 5 seconds.")) return;
+    say("Saving...");
+    api("POST", base + "/teach-lines", { name: who, scope: D.scope, starts: bulkStarts() }).then(function (x) {
+      say("Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next. Open Speakers in this meeting to follow it.", "ok");
+    }, function (e) { say(e.message, "err"); });
+  }
   function buildBar() {
     selCount = el("span", { "class": "selcount", "aria-live": "polite" });
     var spk = el("input", { type: "text", maxlength: "60", placeholder: "Speaker name", list: dl.id, "aria-label": "Speaker name for the selected lines" });
@@ -1050,10 +1063,11 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     } } });
     var none = el("button", { type: "button", text: "Clear selection", on: { click: function () { picked = {}; lastPick = -1; paintPick(); } } });
     var all = el("button", { type: "button", text: "Select all", on: { click: function () { rows.forEach(function (r, i) { picked[i] = true; }); paintPick(); } } });
-    barBtns = [setSpk, voiceBtn, one, each, back, none];
+    var teach = el("button", { type: "button", text: "Teach from selected lines", title: "Learn how the person sounds from these lines (they must already be named, all the same name)", on: { click: bulkTeach } });
+    barBtns = [setSpk, voiceBtn, teach, one, each, back, none];
     bar = el("div", { "class": "selbar" },
       el("div", { "class": "selrow" }, selCount, all, none),
-      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn),
+      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn, teach),
       el("div", { "class": "selrow" }, el("label", { text: "Words" }), words, one, each, back));
     options(null);
     [spk, words].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); (inp === spk ? setSpk : one).click(); } }); });
