@@ -309,6 +309,58 @@ def drop_quiet(segs: list[dict], audio) -> tuple[list[dict], list[dict]]:
     return keep, dropped
 
 
+# Whisper also loops on applause and crowd noise: one phrase over and over, as
+# a run of identical short segments ("Mayor Goodmanson." x40 at an inauguration)
+# or one segment that is one phrase repeated. Seen 2026-12-04 on Langford's
+# 2 Nov 2026 meeting: 130 of 661 segments. A run of this many identical
+# segments in a row is dropped but its first (a few real people do repeat
+# a line, three councillors reading one oath, so the bar is high).
+REPEAT_RUN = int(os.environ.get("REPEAT_RUN", "5"))
+REPEAT_WORDS = 8  # one phrase repeated this many times in a segment, covering most of it
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", text.lower())).strip()
+
+
+def loops_inside(text: str) -> bool:
+    """Is this segment mostly one word or short phrase said again and again?"""
+    w = _norm(text).split()
+    if len(w) < REPEAT_WORDS:
+        return False
+    for n in range(1, 7):
+        i = 0
+        while i + n <= len(w):
+            unit, k = w[i:i + n], 1
+            while w[i + k * n:i + (k + 1) * n] == unit:
+                k += 1
+            if k >= max(4, REPEAT_WORDS // n + 1) and k * n >= 0.6 * len(w):
+                return True
+            i += max(k * n, 1)
+    return False
+
+
+def drop_repeats(segs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(kept, dropped): segments that are one phrase looped, and all but the
+    first of every run of REPEAT_RUN or more identical segments in a row."""
+    kept, dropped = [], []
+    for s in segs:
+        (dropped if loops_inside(s.get("text", "")) else kept).append(s)
+    out, i = [], 0
+    while i < len(kept):
+        j = i
+        while j + 1 < len(kept) and _norm(kept[j + 1].get("text", "")) == _norm(kept[i].get("text", "")) != "":
+            j += 1
+        if j - i + 1 >= REPEAT_RUN:
+            out.append(kept[i])
+            dropped.extend(kept[i + 1:j + 1])
+        else:
+            out.extend(kept[i:j + 1])
+        i = j + 1
+    dropped.sort(key=lambda x: x.get("start", 0))
+    return out, dropped
+
+
 def label_speakers(segs: list[dict], spans: list[dict] | None) -> None:
     """Attach Zoom's active speaker (by most overlap) to each segment."""
     if not spans:
@@ -833,6 +885,9 @@ def transcribe(d: Path) -> None:
             result["segments"], dropped = drop_quiet(result["segments"], audio)
         if dropped:
             log(f"{slug}: dropped {len(dropped)} segment(s) quieter than {SILENCE_DB} dB (likely invented on silence)")
+        result["segments"], repeats = drop_repeats(result["segments"])
+        if repeats:
+            log(f"{slug}: dropped {len(repeats)} repeated segment(s) (a phrase looped over applause or noise)")
         label_speakers(result["segments"], read_json(d / f"{slug}.speakers.json"))
         labels = name_speakers(result["segments"])
         if diar_meta is not None:
@@ -844,7 +899,8 @@ def transcribe(d: Path) -> None:
                 "vocab": vocab_files,
                 "diarization": diar_meta, "diarization_note": None if diar_meta else diarizer(),
                 "dropped_quiet": [{"start": x.get("start"), "end": x.get("end"), "level_db": x["level_db"],
-                                   "text": x.get("text", "").strip()} for x in dropped]}
+                                   "text": x.get("text", "").strip()} for x in dropped],
+                "dropped_repeats": [{"start": x.get("start"), "end": x.get("end"), "text": x.get("text", "").strip()} for x in repeats]}
         write_outputs(d, slug, result, meta)
         if embeddings:
             write_atomic(d / f"{slug}.embeddings.json", json.dumps({"embeddings": embeddings}))
@@ -854,7 +910,7 @@ def transcribe(d: Path) -> None:
             timings["after_end"] = total  # wall time from capture end to transcript
         set_status(d, status="done", stage=None, progress=100, finished=now(), timings=timings, elapsed_seconds=total,
                    realtime_factor=round(work / audio_s, 3) if audio_s else None,
-                   segments=len(result["segments"]), dropped_quiet=len(dropped), source_mtime=video.stat().st_mtime,
+                   segments=len(result["segments"]), dropped_quiet=len(dropped), dropped_repeats=len(repeats), source_mtime=video.stat().st_mtime,
                    speakers=(diar_meta or {}).get("speakers_found"),
                    outputs=[f"{slug}.vtt", f"{slug}.srt", f"{slug}.txt", f"{slug}.transcript.json"])
         log(f"{slug}: done, {audio_s:.0f}s of audio in {total:.0f}s "
