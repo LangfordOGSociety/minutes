@@ -989,7 +989,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     say("Saving...");
     api("POST", base + "/auto", orig ? { label: orig, action: action } : { all: true, action: action }).then(function (r) {
       Object.keys(r.names).forEach(function (k) { if (action === "confirm") D.names[k] = r.names[k]; delete D.auto[k]; });
-      say((action === "confirm" ? "Confirmed " : "Rejected ") + r.count + (r.count === 1 ? " name." : " names.") + (action === "confirm" ? " Shown on the public page without the star." : ""), "ok");
+      say((action === "confirm" ? "Confirmed " : "Rejected ") + r.count + (r.count === 1 ? " name." : " names.") + (action === "confirm" ? " Shown on the public page without the star." + (r.learned ? " Learning " + r.learned + " clip" + (r.learned === 1 ? "" : "s") + " of the voice, so later meetings match it better." : "") : ""), "ok");
       refreshRows(); renderAuto(); summaryFn();
     }, function (e) { say(e.message, "err"); });
   }

@@ -1823,7 +1823,9 @@ export function createApp(o: ServeOpts, entry: string): App {
           if (body.action !== "confirm" && body.action !== "reject") return send(res, 400, { error: "action must be confirm or reject" });
           const labels = body.all === true ? Object.keys(readAuto(dir).names) : typeof body.label === "string" ? [body.label] : [];
           if (!labels.length) return send(res, body.all === true ? 200 : 400, body.all === true ? { count: 0 } : { error: "say which voice" });
-          const done: Record<string, string> = {};
+          const done: Record<string, string> = {}, learned: Record<string, number> = {};
+          let scope: string | null = null, transcript: unknown = null;
+          if (body.action === "confirm") { scope = voiceScope(id, null); try { transcript = JSON.parse(readFileSync(path.join(dir, `${id}.transcript.json`), "utf8")); } catch { /* the name is still confirmed */ } }
           for (const label of labels) {
             const before = readNames(dir);
             const name = body.action === "confirm" ? confirmAuto(dir, label) : rejectAuto(dir, label);
@@ -1832,10 +1834,19 @@ export function createApp(o: ServeOpts, entry: string): App {
             if (body.action === "confirm") {
               writeNames(dir, { ...before, [label]: name });
               audit.record(actor, "speakers.update", { type: "recording", id, label: id }, before, { [label]: name, from: "an automatic match" });
+              // A confirmed name is a checked example of this voice: its longest turns join the person's samples (like "Teach this voice").
+              if (scope && transcript) {
+                try {
+                  const p = voices.person(scope, name);
+                  let added = 0;
+                  for (const t of bestTurns(transcript, label, 3, readLines(dir))) { try { voices.addSample(p.id, id, t.start, t.end, actor.label); added++; } catch (e) { if (!(e instanceof VoiceError)) throw e; } }
+                  if (added) { learned[label] = added; audit.record(actor, "voice.teach", { type: "voice", id: p.id, label: p.name }, null, { recording: id, label, added, scope, from: "a confirmed automatic name" }); }
+                } catch (e) { log.warn(`couldn't learn ${name} from the confirmed voice ${label}`, e); }
+              }
             } else audit.record(actor, "speakers.auto.reject", { type: "recording", id, label: id }, { [label]: name }, null);
           }
           syncSearch(true);
-          return send(res, 200, { count: Object.keys(done).length, names: done });
+          return send(res, 200, { count: Object.keys(done).length, names: done, learned: Object.values(learned).reduce((a, b) => a + b, 0) });
         }
         if (what === "recordings" && parts.length === 6 && parts[4] === "speakers" && parts[5] === "teach-lines" && method === "POST" && id && SLUG_RE.test(id)) {
           // Learn a person from the lines an admin named one by one: their longest runs become samples (voices.ts lineTurns). Never from a voice's name.

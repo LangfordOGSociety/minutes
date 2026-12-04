@@ -459,9 +459,9 @@ captures).
   (speakers.ts) = auto under typed (typed wins) and is what serving, search, flags and suggestions read; `readNames` stays the typed names only (the
   PUT replaces those, so an auto name is never promoted by accident). The served JSON marks them `auto: true` per segment and `names_auto`; the page
   shows a star after the name (`.tw.auto::after`) for everyone, with a note, and admins get a strip above the transcript (Hear it / Confirm / Reject,
-  Confirm all / Reject all): `POST .../speakers/auto {label|all, action}`. Confirm writes a typed name (audited speakers.update), reject removes it
+  Confirm all / Reject all): `POST .../speakers/auto {label|all, action}`. Confirm writes a typed name (audited speakers.update) and learns the voice (its 3 longest clean turns become samples of that person, like "Teach this voice"; audited voice.teach), reject removes it
   and remembers the refusal (speakers.auto.reject). A match that goes away takes its unconfirmed auto name with it. Never for Zoom-named voices or lines
-  named one by one (those win). Not built: auto names from the agenda; training from confirmed names.
+  named one by one (those win). Not built: auto names from the agenda.
 - `src/suggestions.ts` names readers suggest for unnamed voices (migration 23 `speaker_suggestions`; on `/admin/flags` above the reports). A voice
   still called "Speaker N" (`isUnnamedLabel`: not a Zoom name, not named by hand) gets a "Who is this?" button on its lines on the meeting page
   (`addSuggest` in common.ts; admins don't see it, they rename in place): a name and how they know. `POST /api/meetings/:id/speakers {label, name,

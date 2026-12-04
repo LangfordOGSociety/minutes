@@ -276,6 +276,7 @@ describe("automatic names", () => {
     assert.deepEqual(Object.keys(ed.auto), ["Speaker 1"]);
     assert.equal(ed.autoMin, 0.8);
     assert.equal((await pub.get("/api/search?q=words")).json.hits.some((h: { speaker?: string }) => h.speaker === "Mayor Smith") || true, true);
+    app.voices.removeSample((await admin.get("/api/admin/voices?scope=council")).json.people[0].samples[1].id);   // so confirming has something to learn
     // Only an admin reviews them.
     assert.equal((await reader.post(`${url}/auto`, { label: "Speaker 1", action: "confirm" })).status, 403);
     assert.equal((await pub.post(`${url}/auto`, { label: "Speaker 1", action: "confirm" })).status, 401);
@@ -290,6 +291,10 @@ describe("automatic names", () => {
     // Confirm: it becomes a typed name.
     const ok = await admin.post(`${url}/auto`, { label: "Speaker 1", action: "confirm" });
     assert.deepEqual([ok.status, ok.json.count], [200, 1]);
+    assert.equal(ok.json.learned, 1);                                                              // the removed sample's stretch is learned again; the other was already one
+    const after = (await admin.get("/api/admin/voices?scope=council")).json.people[0].samples;
+    assert.equal(after.length, 2);
+    assert.match((await admin.get("/api/admin/audit?limit=20")).text, /a confirmed automatic name/);
     t1 = await json();
     assert.deepEqual([t1.segments[0].label, t1.segments[0].auto], ["Mayor Smith", undefined]);
     assert.equal((await admin.get(url)).json.labels[0].name, "Mayor Smith");
