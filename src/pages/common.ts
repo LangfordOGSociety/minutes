@@ -1096,15 +1096,19 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     [spk, words].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); (inp === spk ? setSpk : one).click(); } }); });
     list.parentNode.insertBefore(bar, list);
   }
-  // What a click on a line's body does for an admin. The time still plays, the speaker column still renames, buttons and inputs are left alone.
-  var KEEP = ".tt, .tw.editable, .tw.editing, .spkchoose, .flagform, .suggestform, button, input, textarea, select, a";
+  // What a click on a line does for an admin. A plain click on the time (plays) or the speaker column (renames) keeps doing that; a Shift-,
+  // Ctrl- or Cmd-click is always a selection, wherever on the line it lands, so a range can be dragged out over named and unnamed lines alike.
+  // Inputs, links and other buttons (report, suggest) are never taken over.
+  var HARD = ".tw.editing, .spkchoose, .flagform, .suggestform, input, textarea, select, a, button:not(.tt)", SOFT = ".tt, .tw.editable";
+  var modified = function (ev) { return ev.shiftKey || ev.ctrlKey || ev.metaKey; };
+  var skipPick = function (ev) { var t = ev.target; return !t.closest || t.closest(HARD) || (!modified(ev) && t.closest(SOFT)); };
   list.addEventListener("mousedown", function (ev) {
-    if (pickable && (ev.shiftKey || ev.ctrlKey || ev.metaKey) && ev.target.closest && ev.target.closest(".tline") && !ev.target.closest(KEEP)) ev.preventDefault();   // no text highlight while selecting
+    if (pickable && modified(ev) && ev.target.closest && ev.target.closest(".tline") && !skipPick(ev)) ev.preventDefault();   // no text highlight while selecting
   }, true);
   list.addEventListener("click", function (ev) {
     if (!pickable) return;
     var t = ev.target, row = t.closest && t.closest(".tline");
-    if (!row || row._i === undefined || t.closest(KEEP)) return;
+    if (!row || row._i === undefined || skipPick(ev)) return;
     ev.stopPropagation();
     var i = row._i, add = ev.ctrlKey || ev.metaKey;
     if (ev.shiftKey) {
@@ -1127,7 +1131,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     clearPick();
   });
   fill(pane, el("summary", { text: "Speakers in this meeting" }), body);
-  fill(host, dl, autoStrip, pane, el("div", { "class": "hint selhint", text: "Click a line to select it. Shift-click selects a range, Ctrl-click (Cmd on a Mac) adds or removes single lines. Then name or edit the selected lines together." }));
+  fill(host, dl, autoStrip, pane, el("div", { "class": "hint selhint", text: "Click a line's words to select it. Shift-click anywhere on a line selects a range, Ctrl-click (Cmd on a Mac) adds or removes single lines. Then name or edit the selected lines together." }));
   load(null).then(function () { buildBar(); pickable = true; list.classList.add("pickable"); });
 }
 `;
