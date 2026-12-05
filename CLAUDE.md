@@ -445,7 +445,7 @@ captures).
   Not built: a per-line speaker override (a wrong speaker is fixed by renaming the voice), notifying the operator of new reports.
 - Several lines at once (admins, meeting page and /admin replay), built into the transcript list itself (no mode, no checkboxes): a click selects a line,
   Shift-click selects from the last plain click to this one, Ctrl/Cmd-click adds or removes single lines until a plain click starts over, Esc clears
-  (a plain click no longer seeks: the time button plays). Selected lines (`.tline.picked`) have their own purple background and a bar (`.selbar`,
+  (a plain click no longer seeks: the time button plays; a plain click on the time or a name still plays / renames, but a Shift-, Ctrl- or Cmd-click selects from ANYWHERE on a line, so ranges run over named and unnamed lines alike). Selected lines (`.tline.picked`) have their own purple background and a bar (`.selbar`,
   sticky) appears above the list while any are selected. The bar: `POST /api/admin/recordings/:slug/lines/speaker {starts, name}` names
   them all in one write (`setLinesMany`, empty name = back to the voice's; one `trainLines` call), `.../lines/text {starts, mode, text}`: `each` =
   the same words on every line, `one` = the first line gets the words and a longer `end`, the rest are DROPPED (`transcript-edits.json` entries

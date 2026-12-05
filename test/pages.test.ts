@@ -405,6 +405,46 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     noVoices();
     for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });   // the next test shares this folder
   });
+  it("every kind of line can be selected: named, unnamed, repeating the speaker above, Zoom-named, and with no speaker", async () => {
+    const d = path.join(out, "council-a");
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 1, end: 4, text: "One.", label: "Speaker 1" }, { start: 5, end: 8, text: "Two.", label: "Speaker 1" }, { start: 9, end: 12, text: "Three.", label: "Speaker 2" },
+      { start: 13, end: 16, text: "Four.", zoom_speaker: "Eric McNiece" }, { start: 17, end: 20, text: "Five." }, { start: 21, end: 24, text: "Six.", label: "Speaker 3" }] }));
+    writeFileSync(path.join(d, "speaker-names.json"), JSON.stringify({ names: { "Speaker 1": "Pat Chair" } }));
+    const page = await signInTo("selectall@example.com", "chair password 82", "/m/council-a");
+    await page.waitForSelector(".tlist.pickable");
+    const rowsPicked = async () => (await page.locator(".tline").evaluateAll((r) => r.map((x, i) => (x.classList.contains("picked") ? i + 1 : 0)).filter(Boolean)));
+    for (let i = 1; i <= 6; i++) {
+      await page.click(`.tline:nth-child(${i}) .tx`);
+      assert.deepEqual(await rowsPicked(), [i], `row ${i} by its words`);
+    }
+    await page.click(".tline:nth-child(1) .tx");
+    await page.click(".tline:nth-child(6) .tx", { modifiers: ["Shift"] });
+    assert.deepEqual(await rowsPicked(), [1, 2, 3, 4, 5, 6]);
+    await page.keyboard.press("Escape");
+    // Shift- and Ctrl-clicks select from the speaker and time columns too (a plain click there renames / plays).
+    await page.click(".tline:nth-child(1) .tx");
+    await page.click(".tline:nth-child(3) .tw", { modifiers: ["Shift"] });
+    assert.deepEqual(await rowsPicked(), [1, 2, 3]);
+    await page.click(".tline:nth-child(5) .tt", { modifiers: ["ControlOrMeta"] });
+    assert.deepEqual(await rowsPicked(), [1, 2, 3, 5]);
+    await page.click(".tline:nth-child(4) .tw", { modifiers: ["ControlOrMeta"] });
+    assert.deepEqual(await rowsPicked(), [1, 2, 3, 4, 5]);
+    await page.keyboard.press("Escape");
+    await page.click(".tline:nth-child(1) .tw");                                                              // plain: renames, doesn't select
+    assert.equal(await page.locator(".tline:nth-child(1) .spkedit").isVisible(), true);
+    assert.deepEqual(await rowsPicked(), []);
+    await page.press(".tline:nth-child(1) .spkedit", "Escape");
+    // The time column is a target too (a gap of text beside it), and the whole row width.
+    for (let i = 1; i <= 6; i++) {
+      const box = (await page.locator(`.tline:nth-child(${i})`).boundingBox())!;
+      await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
+      assert.deepEqual(await rowsPicked(), [i], `row ${i} at its right edge`);
+    }
+    noVoices();
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
+  });
   it("the training page lists the clips named lines made, filters them, and removes one", async () => {
     noVoices();
     const d = path.join(out, "council-a");
