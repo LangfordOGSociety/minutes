@@ -64,6 +64,8 @@
  *   GET    /api/admin/audit          audit log, newest first (?action, actor, target, before, limit)
  *   GET    /admin/feeds              feeds: where meetings are found (pages/feeds.ts)
  *   GET    /admin/flags              reports on transcript lines, to review (pages/flags.ts)
+ *   GET    /admin/training           the lines that train voices, to review and hear (pages/training.ts)
+ *   GET    /api/admin/training?meeting=&speaker=&from=&to=&source=&limit=&offset=  every training sample with its meeting, words and a media address to hear it
  *   POST   /api/meetings/:id/flags   {index, start, reason, comment}: a reader reports a transcript line (public, 10 an hour per client)
  *   POST   /api/meetings/:id/speakers {label, name, note}: a reader suggests a name for a voice still called Speaker N (public, 10 an hour per client)
  *   GET    /api/admin/speaker-suggestions   the open suggestions by voice; POST .../:id/accept {name?} | .../:id/reject
@@ -170,6 +172,7 @@ import { VoiceError, Voices, bestTurns, lineTurns, moveEmbeddings } from "./voic
 import { FlagError, Flags, REASONS, type Action } from "./flags.js";
 import { SuggestionError, Suggestions, cleanSuggestedName, isUnnamedLabel } from "./suggestions.js";
 import { FLAGS_PAGE } from "./pages/flags.js";
+import { TRAINING_PAGE } from "./pages/training.js";
 import { WebhookError, Webhooks, type DeliveryResult, type WebhookEvent } from "./webhooks.js";
 import { prepareVocab } from "./agendavocab.js";
 import { STOP_PAGE } from "./pages/stop.js";
@@ -574,11 +577,11 @@ export function createApp(o: ServeOpts, entry: string): App {
     log.warn("no BACKUP_DIR: nightly backups are off");
   }
 
-  const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, flags: FLAGS_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, developers: DEVELOPERS_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
+  const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, flags: FLAGS_PAGE, training: TRAINING_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, developers: DEVELOPERS_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
     const body = html.replace("__TZ__", JSON.stringify(o.tz)).replace("__CONTACT__", () => JSON.stringify(o.contactUrl ?? "").replace(/</g, "\\u003c"));
     // The account page previews the embeds it builds, in a frame of our own /embed pages.
     return [k, { body, csp: pageCsp(body, "'none'", k === "login" ? "'self'" : "") }];
-  })) as Record<"public" | "admin" | "login" | "feeds" | "flags" | "meeting" | "embed" | "embedlist" | "search" | "developers" | "stop", { body: string; csp: string }>;
+  })) as Record<"public" | "admin" | "login" | "feeds" | "flags" | "training" | "meeting" | "embed" | "embedlist" | "search" | "developers" | "stop", { body: string; csp: string }>;
   const sendPage = (res: http.ServerResponse, p: { body: string; csp: string }) =>
     send(res, 200, p.body, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": p.csp });
 
@@ -692,14 +695,14 @@ export function createApp(o: ServeOpts, entry: string): App {
     const { derived, all } = voiceScopes(slug);
     return typeof wanted === "string" && all.includes(wanted) ? wanted : derived;
   };
-  /** Lines named by hand build up the voice of a person who is already taught (voices.syncLineSamples); a name nobody taught yet is only told so. */
-  const trainLines = (slug: string, dir: string, transcript: unknown, names: string[]): { name: string; person: string | null; added: number; removed: number }[] => {
+  /** Every name an admin gives a line trains that person (voices.syncLineSamples), made if nobody has the name yet; /admin/training lists what was learned. */
+  const trainLines = (slug: string, dir: string, transcript: unknown, names: string[]): { name: string; person: string | null; added: number; removed: number; created: boolean }[] => {
     const scope = voiceScope(slug, null);
     if (!scope) return [];
     const own = readLines(dir);
     return names.map((n) => {
-      try { return { name: n, ...voices.syncLineSamples(scope, n, slug, lineTurns(transcript, own, n)) }; }
-      catch (e) { log.warn(`couldn't update the voice samples of ${n}`, e); return { name: n, person: null, added: 0, removed: 0 }; }
+      try { return { name: n, ...voices.syncLineSamples(scope, n, slug, lineTurns(transcript, own, n, 10)) }; }
+      catch (e) { log.warn(`couldn't update the voice samples of ${n}`, e); return { name: n, person: null, added: 0, removed: 0, created: false }; }
     });
   };
   /** What a webhook may say about a meeting: the public page, never the join link. */
@@ -1106,6 +1109,9 @@ export function createApp(o: ServeOpts, entry: string): App {
       if (read && (url.pathname === "/login" || url.pathname === "/account")) return sendPage(res, pages.login);
       if (read && url.pathname === "/admin/flags") {
         return allow("admin.view", true) ? sendPage(res, pages.flags) : undefined;
+      }
+      if (read && url.pathname === "/admin/training") {
+        return allow("admin.view", true) ? sendPage(res, pages.training) : undefined;
       }
       if (read && url.pathname === "/admin/feeds") {
         return allow("admin.view", true) ? sendPage(res, pages.feeds) : undefined;
@@ -1878,7 +1884,7 @@ export function createApp(o: ServeOpts, entry: string): App {
             }
           }
           const turns = lineTurns(transcript, own, named, 5, only);
-          if (!turns.length) return send(res, 409, { error: only ? "the selected lines don't make a stretch of 5 seconds or more: select the lines next to them too" : "no run of corrected lines is 5 seconds or more: correct the lines next to it too, or use the time range" });
+          if (!turns.length) return send(res, 409, { error: only ? "the selected lines don't make a stretch of 3 seconds or more: select the lines next to them too" : "no run of corrected lines is 3 seconds or more: correct the lines next to it too, or use the time range" });
           try {
             const p = voices.person(scope, named);
             let added = 0;
@@ -2296,6 +2302,41 @@ export function createApp(o: ServeOpts, entry: string): App {
             throw err;
           }
         }
+        if (what === "training" && parts.length === 3 && read) {
+          // Every sample that trains a voice, with where it came from (meeting, date), what was said and where to hear it (the smallest copy of the
+          // recording: its sound is played without the picture). Filters: meeting (title or folder), speaker (the person), from/to (the meeting's
+          // day, YYYY-MM-DD), source (lines = made from lines named one by one, hand = taught). Never an embedding.
+          const q = (k: string) => (url.searchParams.get(k) ?? "").trim().toLowerCase();
+          const fMeeting = q("meeting"), fSpeaker = q("speaker"), fFrom = q("from"), fTo = q("to"), fSource = q("source");
+          const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("sv-SE", { timeZone: o.tz }) : "";
+          const recs = new Map(recordings().map((r) => [r.slug, r]));
+          const people = voices.list();
+          const all = people.flatMap((p) => p.samples.map((sm) => {
+            const r = recs.get(sm.slug), date = day(r?.scheduledStart ?? null);
+            return { sm, p, r, date, meeting: r?.title ?? sm.slug };
+          })).filter((x) =>
+            (!fMeeting || x.meeting.toLowerCase().includes(fMeeting) || x.sm.slug.toLowerCase().includes(fMeeting))
+            && (!fSpeaker || x.p.name.toLowerCase().includes(fSpeaker))
+            && (!fFrom || (x.date && x.date >= fFrom)) && (!fTo || (x.date && x.date <= fTo))
+            && (!fSource || x.sm.source === fSource))
+            .sort((a, b) => (b.date || "").localeCompare(a.date || "") || a.sm.slug.localeCompare(b.sm.slug) || a.sm.start - b.sm.start);
+          const limit = int(url.searchParams.get("limit"), 30, 1, 100), offset = int(url.searchParams.get("offset"), 0, 0, 1_000_000);
+          const seen = new Map<string, { start: number; end: number; text?: string }[]>();
+          const wordsOf = (slug: string, start: number, end: number): string => {
+            if (!seen.has(slug)) {
+              try { seen.set(slug, ((JSON.parse(readFileSync(path.join(o.out, slug, `${slug}.transcript.json`), "utf8")) as { segments?: { start?: number; end?: number; text?: string }[] }).segments ?? [])
+                .filter((g): g is { start: number; end: number; text?: string } => typeof g.start === "number" && typeof g.end === "number")); }
+              catch { seen.set(slug, []); }
+            }
+            return (seen.get(slug) ?? []).filter((g) => Math.min(g.end, end) - Math.max(g.start, start) > 0.5 * (g.end - g.start)).map((g) => (g.text ?? "").trim()).filter(Boolean).join(" ");
+          };
+          const items = all.slice(offset, offset + limit).map(({ sm, p, r, date, meeting }) => {
+            const file = r?.renditions.length ? r.renditions[r.renditions.length - 1].file : r?.video && !r.audioGone ? r.video : null;
+            return { id: sm.id, personId: p.id, person: p.name, scope: p.scope, slug: sm.slug, meeting, date: date || null, start: sm.start, end: sm.end, status: sm.status, error: sm.error,
+              source: sm.source, similarity: sm.similarity, addedAt: sm.addedAt, text: wordsOf(sm.slug, sm.start, sm.end), audio: file && /^[A-Za-z0-9._-]+$/.test(file) ? `/admin/media/${encodeURIComponent(sm.slug)}/${encodeURIComponent(file)}` : null };
+          });
+          return send(res, 200, { items, total: all.length, speakers: [...new Set(people.filter((p) => p.samples.length).map((p) => p.name))].sort(), limit, offset });
+        }
         if (what === "voices") {
           // The roster of taught voices and their samples. Embeddings are never returned.
           try {
@@ -2325,7 +2366,7 @@ export function createApp(o: ServeOpts, entry: string): App {
               return send(res, 201, { sample: made, person: voices.get(person.id) });
             }
             if (id === "samples" && parts.length === 5 && method === "DELETE" && parts[4]) {
-              const s = voices.removeSample(parts[4]);
+              const s = voices.excludeSample(parts[4]);
               audit.record(actor, "voice.sample.remove", { type: "voice", id: s.personId, label: s.slug }, null, null);
               return send(res, 200, { ok: true });
             }

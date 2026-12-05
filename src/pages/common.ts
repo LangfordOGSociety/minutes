@@ -161,17 +161,19 @@ a { color: var(--accent); }
 .autostrip .autorow .autowho { flex: 1 1 16em; min-width: 0; }
 .autostrip[hidden] { display: none; }
 .autostrip .star { color: var(--accent); font-weight: 700; }
-.selwrap { margin: 8px 0 0; }
-.tlist.selecting .tline { grid-template-columns: 1.8em 4.2em minmax(0, 9em) 1fr; cursor: default; }
-.tline .tsel { display: none; margin: 3px 0 0; }
-.tlist.selecting .tline .tsel { display: block; }
-.tline.picked { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.selbar { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; background: var(--card, var(--bg)); }
+.selhint { margin: 8px 0 0; }
+.tlist.pickable .tline { cursor: default; }
+.tline.picked, .tline.picked:hover, .tline.picked.now { background: color-mix(in srgb, #7c5cff 20%, transparent); box-shadow: inset 3px 0 0 #7c5cff; }
+.selbar { position: sticky; top: 0; z-index: 6; border: 1px solid #7c5cff; border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; background: var(--panel, var(--bg)); box-shadow: 0 2px 8px #0002; }
+.selbar[hidden] { display: none; }
 .selbar .selrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .selbar .selrow label { min-width: 4.5em; color: var(--muted); font-size: 13px; }
 .selbar .selrow input[type="text"] { flex: 1 1 14em; min-width: 0; }
-.selbar .selcount { flex: 1 1 auto; font-size: 13px; }
-@media (max-width: 600px) { .tlist.selecting .tline { grid-template-columns: 1.8em 3.6em 1fr; } .tlist.selecting .tline .tw { grid-column: 3; } .tlist.selecting .tline .tx { grid-column: 1 / -1; } }
+.selbar .selcount { flex: 1 1 auto; font-size: 13px; font-weight: 600; }
+/* A line under the same speaker hides its name, but an admin can still click where it would be to name that line. */
+.tlist:not(.filtered) .tline.same .tw.editable { visibility: visible; color: transparent; }
+.tlist:not(.filtered) .tline.same .tw.editable:hover, .tlist:not(.filtered) .tline.same .tw.editable:focus-visible { color: var(--muted); }
+.tline.same .tw.auto::after { content: none; }
 .tlist.filtered .tline.same .tw { visibility: visible; }
 .tlist details, .techdetails { margin-top: 6px; }
 .player-title .links { margin-left: auto; }
@@ -777,10 +779,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     say("Saving...");
     return api("POST", base + "/line", { start: row._seg.start, name: val }).then(function (r) {
       D.lineNames[i] = r.name; recount();
-      var tr = r.training, extra = "";
-      if (tr && tr.person) extra = " " + tr.person + "'s voice samples were updated from the lines named so" + (tr.added || tr.removed ? " (" + tr.added + " added, " + tr.removed + " removed)." : ".");
-      else if (tr && val) extra = " " + val + " isn't a taught voice yet: use Teach from these lines to start one.";
-      say((val ? "This line is now " + val + ". Other lines of " + D.lines[i] + " are unchanged." : "This line follows its voice again.") + extra, "ok");
+      say((val ? "This line is now " + val + ". Other lines of " + D.lines[i] + " are unchanged." : "This line follows its voice again.") + trainNote(r.training, "the lines named so"), "ok");
       refreshRows(); summaryFn();
     }, function (e) { say(e.message, "err"); refreshRows(); summaryFn(); });
   }
@@ -1028,28 +1027,26 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     });
   }
 
-  // Several lines at once: "Select lines" puts a checkbox on every line (click a line, Shift-click for a range), and a bar above the
-  // transcript names them all, or replaces their words. Names show at once; words reload the page (lines can disappear).
-  var picked = {}, lastPick = -1, selecting = false, bar = null, selCount = null, barBtns = [];
+  // Several lines at once, built into the list: a click selects a line, Shift-click everything from the last click to this one, Ctrl- (or
+  // Cmd-) click adds or removes single lines until a plain click starts over. A bar above the transcript then names them all, or replaces
+  // their words. Names show at once; words reload the page (lines can disappear). Plain clicks no longer seek: the time does that.
+  var picked = {}, anchor = -1, bar = null, selCount = null, barBtns = [], pickable = false;
   var lbase = "/api/admin/recordings/" + encodeURIComponent(slug) + "/lines";
   function pickedIdx() { var out = []; rows.forEach(function (r, i) { if (picked[i]) out.push(i); }); return out; }
   function paintPick() {
-    rows.forEach(function (r, i) {
-      r.classList.toggle("picked", !!picked[i]);
-      var cb = r.querySelector(".tsel"); if (cb) cb.checked = !!picked[i];
-    });
+    rows.forEach(function (r, i) { r.classList.toggle("picked", !!picked[i]); });
     var n = pickedIdx().length;
-    selCount.textContent = n ? n + (n === 1 ? " line selected" : " lines selected") : "Click lines to select them. Shift-click selects a range.";
+    if (!bar) return;
+    bar.hidden = !n;
+    selCount.textContent = n + (n === 1 ? " line selected" : " lines selected") + ". Shift-click adds a range, Ctrl-click adds or removes one, Esc clears.";
     barBtns.forEach(function (b) { b.disabled = !n; });
   }
-  function pickRow(i, range) {
-    if (range && lastPick >= 0) {
-      var on = !picked[i], lo = Math.min(lastPick, i), hi = Math.max(lastPick, i);
-      for (var k = lo; k <= hi; k++) picked[k] = on;
-    } else picked[i] = !picked[i];
-    lastPick = i; paintPick();
-  }
+  function clearPick() { picked = {}; anchor = -1; paintPick(); }
   function bulkStarts() { return pickedIdx().map(function (i) { return rows[i]._seg.start; }); }
+  function trainNote(tr, what) {
+    if (!tr || !tr.person) return "";
+    return " " + (tr.created ? tr.person + " is a new voice, made from " + what + ". " : tr.person + "'s voice was updated from " + what + ". ") + (tr.added || tr.removed ? "(" + tr.added + " clip" + (tr.added === 1 ? "" : "s") + " added, " + tr.removed + " removed.) " : "") + "Check them under Training.";
+  }
   function bulkSpeaker(name) {
     var idx = pickedIdx();
     if (!idx.length) return;
@@ -1057,9 +1054,7 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     api("POST", lbase + "/speaker", { starts: bulkStarts(), name: name }).then(function (r) {
       idx.forEach(function (i) { D.lineNames[i] = r.name; });
       recount();
-      var tr = r.training, extra = "";
-      if (tr && tr.person) extra = " " + tr.person + "'s voice samples were updated from the lines named so.";
-      say((r.name ? r.count + (r.count === 1 ? " line is now " : " lines are now ") + r.name + "." : r.count + (r.count === 1 ? " line follows" : " lines follow") + " their voices again.") + extra, "ok");
+      say((r.name ? r.count + (r.count === 1 ? " line is now " : " lines are now ") + r.name + "." : r.count + (r.count === 1 ? " line follows" : " lines follow") + " their voices again.") + trainNote(r.training, "the lines named so"), "ok");
       refreshRows(); summaryFn();
     }, function (e) { say(e.message, "err"); });
   }
@@ -1072,19 +1067,6 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     api("POST", lbase + "/text", { starts: bulkStarts(), mode: mode, text: text }).then(function () {
       say("Saved. Reloading the transcript...", "ok");
       setTimeout(function () { location.reload(); }, 700);
-    }, function (e) { say(e.message, "err"); });
-  }
-  function bulkTeach() {
-    var idx = pickedIdx(), names = {};
-    idx.forEach(function (i) { names[D.lineNames[i] || ""] = true; });
-    var ks = Object.keys(names);
-    if (!idx.length) return;
-    if (ks.length !== 1 || !ks[0]) { say("Select only lines that are named (one by one) as the same person. Name them first with Set speaker.", "err"); return; }
-    var who = ks[0];
-    if (!confirm("Learn " + who + " from the " + idx.length + " selected line" + (idx.length === 1 ? "" : "s") + "? Only these lines are used, and they need to run together for at least 5 seconds.")) return;
-    say("Saving...");
-    api("POST", base + "/teach-lines", { name: who, scope: D.scope, starts: bulkStarts() }).then(function (x) {
-      say("Learning " + x.added + " clip(s) of " + x.person + ". The transcriber reads them next. Open Speakers in this meeting to follow it.", "ok");
     }, function (e) { say(e.message, "err"); });
   }
   function buildBar() {
@@ -1103,46 +1085,50 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     var back = el("button", { type: "button", text: "Restore original words", title: "Undo word changes and put back lines that were left out", on: { click: function () {
       if (confirm("Restore the original words of the selected lines, and any of them that were left out?")) bulkText("restore", "");
     } } });
-    var none = el("button", { type: "button", text: "Clear selection", on: { click: function () { picked = {}; lastPick = -1; paintPick(); } } });
+    var none = el("button", { type: "button", text: "Clear selection", on: { click: clearPick } });
     var all = el("button", { type: "button", text: "Select all", on: { click: function () { rows.forEach(function (r, i) { picked[i] = true; }); paintPick(); } } });
-    var teach = el("button", { type: "button", text: "Teach from selected lines", title: "Learn how the person sounds from these lines (they must already be named, all the same name)", on: { click: bulkTeach } });
-    barBtns = [setSpk, voiceBtn, teach, one, each, back, none];
-    bar = el("div", { "class": "selbar" },
+    barBtns = [setSpk, voiceBtn, one, each, back, none];
+    bar = el("div", { "class": "selbar", hidden: "hidden" },
       el("div", { "class": "selrow" }, selCount, all, none),
-      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn, teach),
+      el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn),
       el("div", { "class": "selrow" }, el("label", { text: "Words" }), words, one, each, back));
     options(null);
     [spk, words].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); (inp === spk ? setSpk : one).click(); } }); });
+    list.parentNode.insertBefore(bar, list);
   }
-  var selToggle = el("button", { type: "button", "class": "seltoggle", "aria-pressed": "false", text: "Select lines to edit together", disabled: "disabled" });
-  function setSelecting(on) {
-    selecting = on;
-    if (on && !bar) buildBar();
-    if (on) {
-      rows.forEach(function (r) {
-        if (!r.querySelector(".tsel")) r.insertBefore(el("input", { type: "checkbox", "class": "tsel", "aria-label": "Select this line" }), r.firstChild);
-      });
-      list.parentNode.insertBefore(bar, list);
-    } else if (bar && bar.parentNode) { bar.parentNode.removeChild(bar); picked = {}; lastPick = -1; }
-    list.classList.toggle("selecting", on);
-    selToggle.setAttribute("aria-pressed", on ? "true" : "false");
-    selToggle.textContent = on ? "Done selecting" : "Select lines to edit together";
-    if (on) paintPick();
-    if (!on) rows.forEach(function (r) { r.classList.remove("picked"); });
-  }
-  selToggle.addEventListener("click", function () { setSelecting(!selecting); });
-  list.addEventListener("click", function (ev) {
-    if (!selecting) return;
-    var t = ev.target, row = t.closest && t.closest(".tline");
-    if (!row || row._i === undefined) return;
-    if (t.closest(".tt, input.spkedit, .spkchoose, .flagform")) return;   // the time still plays from there
-    ev.stopPropagation();
-    if (!(t.classList && t.classList.contains("tsel"))) ev.preventDefault();
-    pickRow(row._i, ev.shiftKey);
+  // What a click on a line's body does for an admin. The time still plays, the speaker column still renames, buttons and inputs are left alone.
+  var KEEP = ".tt, .tw.editable, .tw.editing, .spkchoose, .flagform, .suggestform, button, input, textarea, select, a";
+  list.addEventListener("mousedown", function (ev) {
+    if (pickable && (ev.shiftKey || ev.ctrlKey || ev.metaKey) && ev.target.closest && ev.target.closest(".tline") && !ev.target.closest(KEEP)) ev.preventDefault();   // no text highlight while selecting
   }, true);
+  list.addEventListener("click", function (ev) {
+    if (!pickable) return;
+    var t = ev.target, row = t.closest && t.closest(".tline");
+    if (!row || row._i === undefined || t.closest(KEEP)) return;
+    ev.stopPropagation();
+    var i = row._i, add = ev.ctrlKey || ev.metaKey;
+    if (ev.shiftKey) {
+      var from = anchor >= 0 ? anchor : i, lo = Math.min(from, i), hi = Math.max(from, i);
+      if (!add) picked = {};
+      for (var k = lo; k <= hi; k++) picked[k] = true;
+      if (anchor < 0) anchor = i;
+    } else if (add) { picked[i] = !picked[i]; anchor = i; }
+    else {
+      var only = pickedIdx().length === 1 && picked[i];
+      picked = {}; if (!only) picked[i] = true;
+      anchor = i;
+    }
+    paintPick();
+  }, true);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape" || !pickable || !pickedIdx().length) return;
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    clearPick();
+  });
   fill(pane, el("summary", { text: "Speakers in this meeting" }), body);
-  fill(host, dl, autoStrip, pane, el("div", { "class": "selwrap" }, selToggle));
-  load(null).then(function () { selToggle.removeAttribute("disabled"); });
+  fill(host, dl, autoStrip, pane, el("div", { "class": "hint selhint", text: "Click a line to select it. Shift-click selects a range, Ctrl-click (Cmd on a Mac) adds or removes single lines. Then name or edit the selected lines together." }));
+  load(null).then(function () { buildBar(); pickable = true; list.classList.add("pickable"); });
 }
 `;
 
