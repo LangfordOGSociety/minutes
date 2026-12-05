@@ -428,7 +428,7 @@ captures).
   the speakers pane loads: suggestions only (name + score, `VOICE_MATCH_MIN` 0.6 / `_MARGIN`; measured on one real meeting: same person 0.93-0.96, different people <= 0.47), never applied by themselves.
   Needs the transcript's `<slug>.embeddings.json` (`moveEmbeddings` moved the old ones out of the public transcript file at startup, once). The municipality (`scope`) of a recording is its meeting's feed's slug prefix (`voiceScopes` in serve.ts; a hand-scheduled recording may not start with it), else the folder's prefix; the pane has a picker (`?scope=`). Embeddings are voice biometrics:
   never in an API response, public file or admin media (`adminMediaOk` refuses `.embeddings.json`); a test greps for it.
-  Lines named one by one (`src/lines.ts`, `<slug>/speaker-lines.json` `[{start,end,was,name}]`, APPLIED WHEN SERVING after the voice names, a line's own name wins): diarization sometimes merges several people into one voice, so renaming a line asks "Just this line" or "All N lines of <voice>" (`POST .../speakers/line {start, name}`, empty name = back to the voice's name; matched by start time AND the voice it was, so a transcript made again never lands a name on someone else). The page, search, MCP, VTT/SRT and (where the line starts a turn) the text file take it. Lines named by hand are also clean examples of who spoke: `POST .../speakers/teach-lines {name}` learns a person from the longest runs of the lines named that (`lineTurns`, 5-40 s), and "Teach this voice" (`bestTurns`) leaves such lines out. For a person ALREADY taught in the recording's municipality, naming a line keeps their samples in step on its own (`Voices.syncLineSamples`, samples `added_by` "auto:lines": the line's run is added, a sample whose lines were renamed or cleared is removed, hand-taught samples never touched); a name nobody taught is only told so ("Teach from these lines" starts one), so a typo can't make a person. Never trained from a voice's name or a suggestion.
+  Lines named one by one (`src/lines.ts`, `<slug>/speaker-lines.json` `[{start,end,was,name}]`, APPLIED WHEN SERVING after the voice names, a line's own name wins): diarization sometimes merges several people into one voice, so renaming a line asks "Just this line" or "All N lines of <voice>" (`POST .../speakers/line {start, name}`, empty name = back to the voice's name; matched by start time AND the voice it was, so a transcript made again never lands a name on someone else). The page, search, MCP, VTT/SRT and (where the line starts a turn) the text file take it. Lines named by hand are also clean examples of who spoke: `POST .../speakers/teach-lines {name}` learns a person from the longest runs of the lines named that (`lineTurns`, 3-40 s), and "Teach this voice" (`bestTurns`) leaves such lines out. Naming a line keeps the person's samples in step on its own (`Voices.syncLineSamples`, samples `added_by` "auto:lines": the line's run is added, a sample whose lines were renamed or cleared is removed, hand-taught samples never touched); every name given to a line now trains that person (see "Training from named lines" below). Never trained from a voice's name or a suggestion.
   Not built: names from the agenda (roster, delegations), automatic naming. Python test: `transcriber/test_voices.py`.
 - `src/flags.ts` + `src/edits.ts` + `src/pages/flags.ts` reports on transcript lines (migration 22 `transcript_flags`). ANYONE (no account) reports a
   line from the meeting page (not an embed; `o.flag` -> `addFlag` in common.ts): a reason (Incorrect speaker / Incorrect transcription /
@@ -443,15 +443,27 @@ captures).
   different words) and resolves; "Mark fixed" (e.g. a voice renamed: the card links to the transcript's speakers pane) and "Dismiss" resolve
   without editing; acting on one report acts on every open report of its line; "Reopen". Search re-indexes when the edits file changes.
   Not built: a per-line speaker override (a wrong speaker is fixed by renaming the voice), notifying the operator of new reports.
-- Several lines at once (admins, meeting page and /admin replay): "Select lines to edit together" in the speakers area puts a checkbox on every
-  transcript line (click, Shift-click for a range) and a bar above the list. `POST /api/admin/recordings/:slug/lines/speaker {starts, name}` names
+- Several lines at once (admins, meeting page and /admin replay), built into the transcript list itself (no mode, no checkboxes): a click selects a line,
+  Shift-click selects from the last plain click to this one, Ctrl/Cmd-click adds or removes single lines until a plain click starts over, Esc clears
+  (a plain click no longer seeks: the time button plays). Selected lines (`.tline.picked`) have their own purple background and a bar (`.selbar`,
+  sticky) appears above the list while any are selected. The bar: `POST /api/admin/recordings/:slug/lines/speaker {starts, name}` names
   them all in one write (`setLinesMany`, empty name = back to the voice's; one `trainLines` call), `.../lines/text {starts, mode, text}`: `each` =
   the same words on every line, `one` = the first line gets the words and a longer `end`, the rest are DROPPED (`transcript-edits.json` entries
   with `drop: true`, left out of the JSON, search, MCP, txt and vtt/srt cues), `restore` = delete the entries (restoring the covering line also
   brings back the lines it covered). Up to 1000 lines, found by start time like the single-line routes (409 if the transcript changed). The
   speakers GET leaves dropped lines out (`shownSegments`) so the page's row index and `lines`/`lineNames` stay aligned. Audited speakers.lines /
-  transcript.edit. "Teach from selected lines" in the same bar (`teach-lines {name, starts}`): learns the person from only the selected lines, which
-  must all be named one by one as that person (`lineTurns(.., only)`, runs of 5 s or more).
+  transcript.edit. A line that repeats the speaker above it hides its name, but an admin can still click its (invisible) speaker column to name that
+  line (`.tline.same .tw.editable`, transparent text). `POST .../speakers/teach-lines {name, starts?}` still exists (only the selected lines) but the bar
+  no longer offers it: naming already trains.
+- Training from named lines (`/admin/training`, `src/pages/training.ts`, `GET /api/admin/training`): EVERY name given to a line (one, several, or a
+  line with no speaker) syncs that person's samples (`trainLines` -> `Voices.syncLineSamples`, `added_by` "auto:lines"): the person is MADE in the
+  recording's municipality if nobody has the name (so a typo or "Crowd" makes a person: this page is where they are taken out), runs of 3 s or more
+  (`lineTurns`, name compared ignoring case, up to 10 a recording), a clip follows its run (replaced when the run grows, removed when its lines are
+  renamed or cleared). The page lists every sample (also hand-taught ones, tagged) with meeting, day, time range, the words, status and how well it matches the
+  person's other clips (under 60% is flagged), plays the clip WITHOUT video (one `<audio>` on the recording's smallest copy under `/admin/media/`, started at the
+  clip and stopped at its end; none when the sound was deleted), filters by meeting (title or folder), speaker, from/to day (the meeting's, server tz) and
+  source, and Remove (`DELETE /api/admin/voices/samples/:id` = `Voices.excludeSample`): a removed lines-made clip is remembered (`voice_skipped`,
+  migration 24) so naming more lines doesn't bring it back. Not built: merging or renaming a person from that page.
 - `src/autoname.ts` automatic speaker names: every 2 min (`autoNames` in serve.ts, via background.ts; looks again only when a recording's embeddings,
   transcript or its municipality's roster changed, `Voices.stamp`) a voice still called "Speaker N" whose match with a taught person is
   `suggested` AND scores >= `AUTO_MIN` (0.8, `VOICE_AUTO_MIN`; same person measured 0.93-0.96, different <= 0.47, ONE meeting) gets that name in

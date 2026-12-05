@@ -94,7 +94,7 @@ export function routeOf(pathname: string): { route: string; audience: Audience; 
     case "robots.txt": case "sitemap.xml": return pub("/" + s[0]);
     case "alerts": return pub("/alerts/:token/stop");
     case "login": case "account": return acc("/" + s[0]);
-    case "admin": return adm(s[1] === "media" ? "/admin/media/:slug/:file" : s[1] === "feeds" ? "/admin/feeds" : s[1] === "flags" ? "/admin/flags" : "/admin");
+    case "admin": return adm(s[1] === "media" ? "/admin/media/:slug/:file" : s[1] === "feeds" ? "/admin/feeds" : s[1] === "flags" ? "/admin/flags" : s[1] === "training" ? "/admin/training" : "/admin");
     case "api": {
       switch (s[1]) {
         case "meetings": return pub(s.length === 2 ? "/api/meetings" : s[3] === "status" ? "/api/meetings/:id/status" : s[3] === "flags" ? "/api/meetings/:id/flags" : s[3] === "speakers" ? "/api/meetings/:id/speakers" : "/api/meetings/:id");

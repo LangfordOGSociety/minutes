@@ -413,6 +413,15 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX speaker_suggestions_voice ON speaker_suggestions (rec_slug, label, status);
    CREATE INDEX speaker_suggestions_status ON speaker_suggestions (status, created_at);`,
+  // 24: stretches an admin took out of a person's training from the review page (src/voices.ts): naming lines must not put them back.
+  `CREATE TABLE voice_skipped (
+     person_id  TEXT NOT NULL REFERENCES voice_people(id) ON DELETE CASCADE,
+     slug       TEXT NOT NULL,
+     start_s    REAL NOT NULL,
+     end_s      REAL NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX voice_skipped_person ON voice_skipped (person_id, slug);`,
 ];
 
 export function openDb(file: string): DB {

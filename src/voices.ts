@@ -44,11 +44,13 @@ export interface VoiceSampleView {
   /** Cosine similarity to the person's other ready samples (null with fewer than two): a low one is a bad clip, remove it. */
   similarity: number | null;
   addedAt: string;
+  /** "lines": made from lines an admin named one by one (kept in step with them); "hand": taught from a voice or a time range. */
+  source: "lines" | "hand";
 }
 export interface VoicePersonView { id: string; scope: string; name: string; samples: VoiceSampleView[]; ready: number }
 
 interface PersonRow { id: string; scope: string; name: string; created_at: string }
-interface SampleRow { id: string; person_id: string; slug: string; start_s: number; end_s: number; status: string; error: string | null; embedding: string | null; speech_s: number | null; created_at: string }
+interface SampleRow { id: string; person_id: string; slug: string; start_s: number; end_s: number; status: string; error: string | null; embedding: string | null; speech_s: number | null; added_by: string | null; created_at: string }
 
 // Measured on the Langford 2026-11-24 recording (13 voices, 4 clips, real pyannote): the same person scored 0.93-0.96, different
 // people 0.01-0.47 (all 78 pairs of the transcript's own voices: median 0.16, max 0.47). So 0.6 to suggest, and nothing under 0.35
@@ -118,19 +120,19 @@ export function bestTurns(transcript: unknown, label: string, n = 3, lines: Line
     .sort((a, b) => a.start - b.start);
 }
 
-/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 5-40 s each, clean samples out of a merged voice.
+/** Up to `n` of the longest stretches of lines an admin named one by one (lines.ts) as `name`: 3-40 s each, clean samples out of a merged voice.
  *  `only` (segment start times) limits it to the lines an admin selected. */
 export function lineTurns(transcript: unknown, lines: LineName[], name: string, n = 5, only?: Set<number>): { start: number; end: number }[] {
   const segs = ((transcript as { segments?: Seg[] } | null)?.segments ?? []).filter((s) => Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)));
   const runs: { start: number; end: number }[] = [];
   let cur: { start: number; end: number } | null = null;
   for (const s of segs) {
-    if ((only && !only.has(Number(s.start))) || lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) !== name) { if (cur) runs.push(cur); cur = null; continue; }
+    if ((only && !only.has(Number(s.start))) || (lineNameFor(lines, Number(s.start), String(s.label || s.zoom_speaker || "")) ?? "").toLowerCase() !== name.toLowerCase()) { if (cur) runs.push(cur); cur = null; continue; }
     if (cur && Number(s.start) - cur.end < 1.5) cur.end = Number(s.end);
     else { if (cur) runs.push(cur); cur = { start: Number(s.start), end: Number(s.end) }; }
   }
   if (cur) runs.push(cur);
-  return runs.filter((r) => r.end - r.start >= 5)
+  return runs.filter((r) => r.end - r.start >= MIN_CLIP_S)
     .sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n)
     .map((r) => ({ start: Math.round(r.start * 10) / 10, end: Math.round(Math.min(r.end, r.start + 40) * 10) / 10 }))
     .sort((a, b) => a.start - b.start);
@@ -184,7 +186,7 @@ export class Voices {
       const samples = rows.map((r, i): VoiceSampleView => {
         const mine = embs[i], others = embs.filter((e, j): e is number[] => !!e && j !== i);
         const similarity = mine && others.length ? Math.round(cosine(normalize(mine), centroid(others)) * 100) / 100 : null;
-        return { id: r.id, slug: r.slug, start: r.start_s, end: r.end_s, status: r.status as VoiceSampleView["status"], error: r.error, speechSeconds: r.speech_s, similarity, addedAt: r.created_at };
+        return { id: r.id, slug: r.slug, start: r.start_s, end: r.end_s, status: r.status as VoiceSampleView["status"], error: r.error, speechSeconds: r.speech_s, similarity, addedAt: r.created_at, source: r.added_by === "auto:lines" ? "lines" : "hand" };
       });
       return { id: p.id, scope: p.scope, name: p.name, samples, ready: ready.length };
     });
@@ -248,23 +250,39 @@ export class Voices {
   }
 
   /**
-   * Keep the samples made from lines an admin named one by one (added_by "auto:lines") in step with those lines, for a person who is
-   * ALREADY taught in this scope (a new name needs the explicit "Teach from these lines", so a typo can't make a person). `runs` are
-   * the lineTurns now: a sample of this recording no longer inside any run goes (its line was renamed or cleared), a run no sample covers is added.
+   * Keep the samples made from lines an admin named one by one (added_by "auto:lines") in step with those lines: every name given to a line
+   * trains that person, made in this scope if nobody has that name yet (the review page, /admin/training, is where a typo is taken out).
+   * `runs` are the lineTurns now: a sample of this recording no longer inside any run goes (its line was renamed or cleared), a run no
+   * sample covers is added, unless an admin took that stretch out of this person's training.
    */
-  syncLineSamples(scope: string, name: string, slug: string, runs: { start: number; end: number }[]): { person: string | null; added: number; removed: number } {
-    const p = this.find(scope, name);
-    if (!p) return { person: null, added: 0, removed: 0 };
+  syncLineSamples(scope: string, name: string, slug: string, runs: { start: number; end: number }[]): { person: string | null; added: number; removed: number; created: boolean } {
+    let p = this.find(scope, name), created = false;
+    if (!p) {
+      if (!runs.length || !this.o.hasVideo(slug)) return { person: null, added: 0, removed: 0, created: false };
+      const made = this.person(scope, name);
+      p = made; created = made.created;
+    }
     const overlap = (a: { start: number; end: number }, b: { start: number; end: number }) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
     let added = 0, removed = 0;
     const auto = this.db.prepare("SELECT id, start_s, end_s FROM voice_samples WHERE person_id = ? AND slug = ? AND added_by = 'auto:lines'").all(p.id, slug) as { id: string; start_s: number; end_s: number }[];
     for (const a of auto) {
-      if (!runs.some((r) => overlap({ start: a.start_s, end: a.end_s }, r) > 0.5 * (a.end_s - a.start_s))) { this.removeSample(a.id); removed++; }
+      // Gone when no run is the same stretch any more: its lines were renamed, or the run grew or shrank (the new run is added below).
+      if (!runs.some((r) => Math.abs(r.start - a.start_s) < 0.05 && Math.abs(r.end - a.end_s) < 0.05)) { this.removeSample(a.id); removed++; }
     }
+    const skipped = this.db.prepare("SELECT start_s, end_s FROM voice_skipped WHERE person_id = ? AND slug = ?").all(p.id, slug) as { start_s: number; end_s: number }[];
     for (const r of runs) {
+      if (skipped.some((k) => overlap({ start: k.start_s, end: k.end_s }, r) > 0.5 * (r.end - r.start))) continue;
       try { this.addSample(p.id, slug, r.start, r.end, "auto:lines"); added++; } catch (e) { if (!(e instanceof VoiceError)) throw e; }
     }
-    return { person: p.name, added, removed };
+    return { person: p.name, added, removed, created };
+  }
+
+  /** Take a sample out of training from the review page. One made from named lines is remembered, so naming more lines doesn't bring it back. */
+  excludeSample(id: string): { personId: string; slug: string } {
+    const row = this.db.prepare("SELECT person_id, slug, start_s, end_s, added_by FROM voice_samples WHERE id = ?").get(id) as { person_id: string; slug: string; start_s: number; end_s: number; added_by: string | null } | undefined;
+    if (!row) throw new VoiceError("no such sample", 404);
+    if (row.added_by === "auto:lines") this.db.prepare("INSERT INTO voice_skipped (person_id, slug, start_s, end_s, created_at) VALUES (?, ?, ?, ?, ?)").run(row.person_id, row.slug, row.start_s, row.end_s, new Date().toISOString());
+    return this.removeSample(id);
   }
 
   removeSample(id: string): { personId: string; slug: string } {

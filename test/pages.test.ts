@@ -303,6 +303,8 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector("#hits .empty");
     assert.deepEqual(errors, []);
   });
+  /** Naming a line makes its person: clear them so the next test starts with nobody taught. */
+  const noVoices = () => { for (const p of app.voices.list()) app.voices.removePerson(p.id); };
   async function signInTo(email: string, password: string, next: string) {
     await app.accounts.create({ email, role: "admin", password, verified: true });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 1000 } })).newPage();
@@ -327,27 +329,49 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await pub.goto(base + "/m/council-a");
     await pub.waitForSelector("#player .tline .tw");
     await pub.waitForTimeout(400);
-    assert.equal(await pub.locator(".seltoggle, .tsel, .selbar").count(), 0);                                  // not for the public
+    assert.equal(await pub.locator(".tlist.pickable, .selbar").count(), 0);                                    // not for the public
 
     const page = await signInTo("bulkchair@example.com", "chair password 52", "/m/council-a");
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(base + "/m/council-a");
     await page.waitForSelector(".tw.editable");
-    await page.waitForFunction(() => !document.querySelector(".seltoggle")?.hasAttribute("disabled"));
-    assert.equal(await page.locator(".tsel").first().isVisible().catch(() => false), false);                    // no checkboxes until asked
-    await page.click(".seltoggle");
-    assert.equal(await page.locator(".tsel:visible").count(), 6);
-    assert.match(await page.textContent(".selcount") ?? "", /Click lines to select them/);
-    assert.equal(await page.locator(".selbar button:disabled").count() > 0, true);                              // nothing selected: nothing to apply
-    // A click selects (it does not play or rename); Shift-click selects a range.
+    await page.waitForSelector(".tlist.pickable");
+    assert.equal(await page.locator(".tsel, .seltoggle").count(), 0);                                           // selection is the list itself: no toggle, no checkboxes
+    assert.equal(await page.locator(".selbar").isVisible(), false);                                             // the bar shows once something is selected
+    const rowsPicked = async () => (await page.locator(".tline").evaluateAll((r) => r.map((x, i) => (x.classList.contains("picked") ? i + 1 : 0)).filter(Boolean)));
+    // A click selects one line (it does not play or rename); another plain click moves the selection.
+    await page.click(".tline:nth-child(1) .tx");
+    assert.deepEqual(await rowsPicked(), [1]);
+    await page.click(".tline:nth-child(2) .tx");
+    assert.deepEqual(await rowsPicked(), [2]);
+    // Shift-click: from the first selection (the last plain click) to this one.
     await page.click(".tline:nth-child(1) .tx");
     await page.click(".tline:nth-child(3) .tx", { modifiers: ["Shift"] });
+    assert.deepEqual(await rowsPicked(), [1, 2, 3]);
     assert.match(await page.textContent(".selcount") ?? "", /^3 lines selected/);
-    assert.equal(await page.locator(".tline.picked").count(), 3);
-    // Name them all.
-    // Teaching needs lines named as one person: these three are not named yet.
-    await page.click(".selbar button:has-text('Teach from selected lines')");
-    assert.match(await page.textContent(".sstatus") ?? "", /Select only lines that are named/);
+    assert.equal(await page.locator(".selbar").isVisible(), true);
+    // Ctrl-click adds and removes single lines until a plain click starts over.
+    await page.click(".tline:nth-child(5) .tx", { modifiers: ["ControlOrMeta"] });
+    assert.deepEqual(await rowsPicked(), [1, 2, 3, 5]);
+    await page.click(".tline:nth-child(2) .tx", { modifiers: ["ControlOrMeta"] });
+    assert.deepEqual(await rowsPicked(), [1, 3, 5]);
+    await page.click(".tline:nth-child(6) .tx");
+    assert.deepEqual(await rowsPicked(), [6]);
+    // A selected line has its own background, not the playing line's.
+    const bg = await page.locator(".tline.picked").evaluate((e) => getComputedStyle(e).backgroundColor);
+    assert.notEqual(bg, "rgba(0, 0, 0, 0)");
+    // Esc clears; the bar goes.
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await rowsPicked(), []);
+    assert.equal(await page.locator(".selbar").isVisible(), false);
+    // A line that shows no name (it repeats the speaker above it) still opens the name box when its speaker column is clicked.
+    assert.equal(await page.locator(".tline:nth-child(3).same").count(), 1);
+    await page.click(".tline:nth-child(3) .tw");
+    assert.equal(await page.locator(".tline:nth-child(3) .tw .spkedit").isVisible(), true);
+    await page.press(".tline:nth-child(3) .tw .spkedit", "Escape");
+    assert.deepEqual(await rowsPicked(), []);                                                                  // that click didn't select the line
+    await page.click(".tline:nth-child(1) .tx");
+    await page.click(".tline:nth-child(3) .tx", { modifiers: ["Shift"] });
     await page.fill(".selbar input[aria-label='Speaker name for the selected lines']", "Crowd");
     await page.click(".selbar button:has-text('Set speaker')");
     await page.waitForSelector(".sstatus.ok");
@@ -373,13 +397,54 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await pub.waitForSelector("#player .tline .tw");
     assert.deepEqual(await pub.locator("#player .tline .tx").allTextContents(), ["[crowd chatter]", "Call to order.", "Roll call.", "Quorum is present."]);
     // Restore the original lines.
-    await page.click(".seltoggle");
     await page.click(".tline:nth-child(1) .tx");
     await Promise.all([page.waitForNavigation(), page.click(".selbar button:has-text('Restore original words')")]);
     await page.waitForSelector(".tw.editable");
     assert.equal(await page.locator(".tline").count(), 6);
     assert.deepEqual(errors, []);
+    noVoices();
     for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });   // the next test shares this folder
+  });
+  it("the training page lists the clips named lines made, filters them, and removes one", async () => {
+    noVoices();
+    const d = path.join(out, "council-a");
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
+    writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ segments: [
+      { start: 10, end: 22, text: "Call to order.", label: "Speaker 1" }, { start: 60, end: 80, text: "Second item.", label: "Speaker 2" }] }));
+    const errors: string[] = [];
+    const page = await signInTo("trainchair@example.com", "chair password 72", "/admin/training");
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.waitForSelector("#list .empty");
+    for (const [start, name] of [[10, "Pat Trainee"], [60, "Sam Trainee"]] as const) {
+      const r = await page.evaluate(async ([st, nm]) => (await fetch("/api/admin/recordings/council-a/lines/speaker", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ starts: [st], name: nm }) })).status, [start, name] as [number, string]);
+      assert.equal(r, 200);
+    }
+    await page.reload();
+    await page.waitForSelector(".clip");
+    assert.equal(await page.locator(".clip").count(), 2);
+    assert.match(await page.textContent(".clip:has-text('Pat Trainee')") ?? "", /Call to order\./);
+    assert.match(await page.textContent(".clip:has-text('Pat Trainee') .where") ?? "", /0:10 to 0:22/);
+    assert.equal(await page.locator(".clip button.playbtn").count(), 2);
+    // Filter by speaker, meeting and date.
+    await page.fill("#f-speaker", "sam");
+    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 1);
+    assert.match(await page.textContent(".clip") ?? "", /Sam Trainee/);
+    await page.fill("#f-speaker", "");
+    await page.fill("#f-meeting", "no such meeting");
+    await page.waitForSelector("#list .empty:has-text('No clips match these filters')");
+    await page.fill("#f-meeting", "council-a");
+    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 2);
+    await page.fill("#f-from", "2999-01-01");
+    await page.waitForSelector("#list .empty");
+    await page.click("#f-clear");
+    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 2);
+    // Remove both (the confirm is accepted).
+    await page.click(".clip:has-text('Pat Trainee') button:has-text('Remove')");
+    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 1);
+    await page.click(".clip:has-text('Sam Trainee') button:has-text('Remove')");
+    await page.waitForSelector("#list .empty");
+    assert.deepEqual(errors, []);
+    for (const f of ["speaker-names.json", "speaker-lines.json", "transcript-edits.json"]) rmSync(path.join(d, f), { force: true });
   });
   it("a name found automatically is starred for everyone; an admin reviews it above the transcript", async () => {
     const d = path.join(out, "council-a");
@@ -649,6 +714,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.deepEqual(errors, []);
   });
   it("an admin teaches a voice from the pane: a suggestion from a taught person, then a new person learned from the voice's turns", async () => {
+    noVoices();   // earlier tests named lines, which made people
     const d = path.join(out, "council-a");
     writeFileSync(path.join(d, "council-a.transcript.json"), JSON.stringify({ diarization: { labels: { SPEAKER_00: "Speaker 1" } }, segments: [{ start: 1, end: 11, text: "Call to order.", label: "Speaker 1", speaker: "SPEAKER_00" }] }));
     writeFileSync(path.join(d, "council-a.embeddings.json"), JSON.stringify({ embeddings: { SPEAKER_00: [1, 0.1, 0, 0] } }));
@@ -1267,7 +1333,7 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const page = await signIn("tidy@example.com", "tidy password 1", "/admin/feeds");
     // Feeds sits in the same tab bar as the other admin pages, current there, with the add form closed.
     await page.waitForSelector("#tabs a[aria-current='page']:has-text('Feeds')");
-    assert.equal(await page.locator("#tabs a").count(), 8);                                               // Reports is the eighth
+    assert.equal(await page.locator("#tabs a").count(), 9);                                               // Training is the ninth
     assert.equal(await page.getAttribute("#tabs a:has-text('Reports')", "href"), "/admin/flags");
     assert.equal(await page.isHidden("#formbox"), true);
     await page.click("#addbtn");
