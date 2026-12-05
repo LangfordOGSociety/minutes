@@ -427,20 +427,22 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.locator(".clip button.playbtn").count(), 2);
     // Filter by speaker, meeting and date.
     await page.fill("#f-speaker", "sam");
-    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 1);
+    await page.waitForSelector(".clip:has-text('Pat Trainee')", { state: "detached" });
     assert.match(await page.textContent(".clip") ?? "", /Sam Trainee/);
     await page.fill("#f-speaker", "");
     await page.fill("#f-meeting", "no such meeting");
     await page.waitForSelector("#list .empty:has-text('No clips match these filters')");
     await page.fill("#f-meeting", "council-a");
-    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 2);
+    await page.waitForSelector(".clip:has-text('Pat Trainee')");
+    await page.waitForSelector(".clip:has-text('Sam Trainee')");
     await page.fill("#f-from", "2999-01-01");
     await page.waitForSelector("#list .empty");
     await page.click("#f-clear");
-    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 2);
+    await page.waitForSelector(".clip:has-text('Pat Trainee')");
+    await page.waitForSelector(".clip:has-text('Sam Trainee')");
     // Remove both (the confirm is accepted).
     await page.click(".clip:has-text('Pat Trainee') button:has-text('Remove')");
-    await page.waitForFunction(() => document.querySelectorAll(".clip").length === 1);
+    await page.waitForSelector(".clip:has-text('Pat Trainee')", { state: "detached" });
     await page.click(".clip:has-text('Sam Trainee') button:has-text('Remove')");
     await page.waitForSelector("#list .empty");
     assert.deepEqual(errors, []);
