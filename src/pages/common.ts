@@ -164,8 +164,8 @@ a { color: var(--accent); }
 .selhint { margin: 8px 0 0; }
 .tlist.pickable .tline { cursor: default; }
 .tline.picked, .tline.picked:hover, .tline.picked.now { background: color-mix(in srgb, #7c5cff 20%, transparent); box-shadow: inset 3px 0 0 #7c5cff; }
-.selbar { position: sticky; top: 0; z-index: 6; border: 1px solid #7c5cff; border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; background: var(--panel, var(--bg)); box-shadow: 0 2px 8px #0002; }
-.selbar[hidden] { display: none; }
+.selbar { z-index: 6; border: 1px solid #7c5cff; border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; background: var(--panel, var(--bg)); box-shadow: 0 2px 8px #0002; }
+.selbar.idle { opacity: .55; }
 .selbar .selrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .selbar .selrow label { min-width: 4.5em; color: var(--muted); font-size: 13px; }
 .selbar .selrow input[type="text"] { flex: 1 1 14em; min-width: 0; }
@@ -651,7 +651,12 @@ function loadTranscript(url, v, box, slug, flagId) {
       if (found !== cur) {
         if (cur) cur.classList.remove("now");
         cur = found;
-        if (cur) { cur.classList.add("now"); if (!search.value) cur.scrollIntoView({ block: "nearest" }); }
+        if (cur) {
+          cur.classList.add("now");
+          // Follow the video only while nobody is working in the list: a picked line or an open name box stays put.
+          var busy = list.querySelector(".tline.picked, .tw.editing, .spkchoose, .flagform, .suggestform") || (list.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+          if (!search.value && !busy) cur.scrollIntoView({ block: "nearest" });
+        }
       }
     });
     fill(box,
@@ -1037,9 +1042,11 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     rows.forEach(function (r, i) { r.classList.toggle("picked", !!picked[i]); });
     var n = pickedIdx().length;
     if (!bar) return;
-    bar.hidden = !n;
-    selCount.textContent = n + (n === 1 ? " line selected" : " lines selected") + ". Shift-click adds a range, Ctrl-click adds or removes one, Esc clears.";
+    bar.classList.toggle("idle", !n);   // always there, so nothing moves when a line is picked
+    selCount.textContent = n ? n + (n === 1 ? " line selected" : " lines selected") + ". Shift-click adds a range, Ctrl-click adds or removes one, Esc clears."
+      : "No lines selected. Click a line to select it, then name or edit it here.";
     barBtns.forEach(function (b) { b.disabled = !n; });
+    [].forEach.call(bar.querySelectorAll("input"), function (inp) { inp.disabled = !n; });
   }
   function clearPick() { picked = {}; anchor = -1; paintPick(); }
   function bulkStarts() { return pickedIdx().map(function (i) { return rows[i]._seg.start; }); }
@@ -1088,13 +1095,14 @@ function speakerEditor(slug, v, list, rows, who, hue, host, status) {
     var none = el("button", { type: "button", text: "Clear selection", on: { click: clearPick } });
     var all = el("button", { type: "button", text: "Select all", on: { click: function () { rows.forEach(function (r, i) { picked[i] = true; }); paintPick(); } } });
     barBtns = [setSpk, voiceBtn, one, each, back, none];
-    bar = el("div", { "class": "selbar", hidden: "hidden" },
+    bar = el("div", { "class": "selbar idle" },
       el("div", { "class": "selrow" }, selCount, all, none),
       el("div", { "class": "selrow" }, el("label", { text: "Speaker" }), spk, setSpk, voiceBtn),
       el("div", { "class": "selrow" }, el("label", { text: "Words" }), words, one, each, back));
     options(null);
+    paintPick();
     [spk, words].forEach(function (inp) { inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); (inp === spk ? setSpk : one).click(); } }); });
-    list.parentNode.insertBefore(bar, list);
+    list.parentNode.insertBefore(bar, list.nextSibling);   // under the list: it neither pushes the lines down nor follows the scroll
   }
   // What a click on a line does for an admin. A plain click on the time (plays) or the speaker column (renames) keeps doing that; a Shift-,
   // Ctrl- or Cmd-click is always a selection, wherever on the line it lands, so a range can be dragged out over named and unnamed lines alike.

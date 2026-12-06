@@ -337,7 +337,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector(".tw.editable");
     await page.waitForSelector(".tlist.pickable");
     assert.equal(await page.locator(".tsel, .seltoggle").count(), 0);                                           // selection is the list itself: no toggle, no checkboxes
-    assert.equal(await page.locator(".selbar").isVisible(), false);                                             // the bar shows once something is selected
+    assert.equal(await page.locator(".selbar.idle").count(), 1);   // the bar is always there, idle until something is selected
     const rowsPicked = async () => (await page.locator(".tline").evaluateAll((r) => r.map((x, i) => (x.classList.contains("picked") ? i + 1 : 0)).filter(Boolean)));
     // A click selects one line (it does not play or rename); another plain click moves the selection.
     await page.click(".tline:nth-child(1) .tx");
@@ -349,7 +349,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     await page.click(".tline:nth-child(3) .tx", { modifiers: ["Shift"] });
     assert.deepEqual(await rowsPicked(), [1, 2, 3]);
     assert.match(await page.textContent(".selcount") ?? "", /^3 lines selected/);
-    assert.equal(await page.locator(".selbar").isVisible(), true);
+    assert.equal(await page.locator(".selbar:not(.idle)").count(), 1);
     // Ctrl-click adds and removes single lines until a plain click starts over.
     await page.click(".tline:nth-child(5) .tx", { modifiers: ["ControlOrMeta"] });
     assert.deepEqual(await rowsPicked(), [1, 2, 3, 5]);
@@ -363,7 +363,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     // Esc clears; the bar goes.
     await page.keyboard.press("Escape");
     assert.deepEqual(await rowsPicked(), []);
-    assert.equal(await page.locator(".selbar").isVisible(), false);
+    assert.equal(await page.locator(".selbar.idle").count(), 1);
     // A line that shows no name (it repeats the speaker above it) still opens the name box when its speaker column is clicked.
     assert.equal(await page.locator(".tline:nth-child(3).same").count(), 1);
     await page.click(".tline:nth-child(3) .tw");
