@@ -126,7 +126,7 @@ a { color: var(--accent); }
 .tline .tw.editable { cursor: text; text-decoration: underline dotted; text-underline-offset: 3px; }
 .tline .tw.editing { overflow: visible; text-decoration: none; position: relative; z-index: 3; }
 .tline .tw.lined { text-decoration: underline solid; text-underline-offset: 3px; }
-.spkchoose { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 13px; font-weight: 400; }
+.spkchoose { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 13px; font-weight: 400; }
 .tline .tw .spkedit { width: 16em; max-width: 60vw; padding: 3px 6px; font: inherit; font-weight: 400; box-shadow: 0 2px 10px #0003; }
 .sstatus { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 .sstatus:empty { display: none; }
