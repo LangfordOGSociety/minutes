@@ -9,7 +9,8 @@ const LIVE = "https://teams.live.com/meet/9876543210123?p=Zz9";
 
 describe("teams links", () => {
   it("claims invites on the two Teams hosts and nothing else", () => {
-    for (const l of [MEETUP, MEET, LIVE]) assert.equal(platformFor(l)?.id, "teams", l);
+    // Saanich's 2026-12-07 invite has a 16-digit ID ("284 836 284 223 202 6"): it was refused, so the meeting got no capture.
+    for (const l of [MEETUP, MEET, LIVE, "https://teams.microsoft.com/meet/2848362842232026?p=UcQPzxS8Opc1fqcXpK"]) assert.equal(platformFor(l)?.id, "teams", l);
     for (const l of ["https://teams.microsoft.com.evil.example/l/meetup-join/x", "https://evil.example/l/meetup-join/x",
                      "http://teams.microsoft.com/l/meetup-join/x/0", "https://teams.microsoft.com/",
                      "https://teams.microsoft.com/l/meetup-join/", "https://u:p@teams.microsoft.com/meet/123456789012",
