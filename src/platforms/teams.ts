@@ -78,7 +78,7 @@ function parse(link: string): Parsed | null {
   if (host !== "teams.microsoft.com" && host !== "teams.live.com") return null;
   const mj = /^\/l\/meetup-join\/(.+)$/.exec(u.pathname);
   if (mj && host === "teams.microsoft.com") return { kind: "meetup", rest: mj[1] + u.search, host };
-  const m = /^\/meet\/(\d{9,15})\/?$/.exec(u.pathname);
+  const m = /^\/meet\/(\d{9,20})\/?$/.exec(u.pathname);
   if (m) return { kind: "meet", id: m[1], host, pass: u.searchParams.get("p") };
   return null;
 }
