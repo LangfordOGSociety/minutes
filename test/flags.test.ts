@@ -160,7 +160,7 @@ describe("reporting a line through the server", () => {
 
   it("limits how often one client can report", async (t) => {
     const { pub } = await setup(t);
-    for (let i = 0; i < 10; i++) assert.equal((await pub.post("/api/meetings/council-a/flags", { index: 1, start: 5, reason: "timing" })).status, 201);
+    for (let i = 0; i < 30; i++) assert.equal((await pub.post("/api/meetings/council-a/flags", { index: 1, start: 5, reason: "timing" })).status, 201);
     const r = await pub.post("/api/meetings/council-a/flags", { index: 1, start: 5, reason: "timing" });
     assert.equal(r.status, 429);
     assert.ok(Number(r.headers.get("retry-after")) > 0);

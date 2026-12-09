@@ -497,7 +497,7 @@ export function createApp(o: ServeOpts, entry: string): App {
   // Full-text search is the one public endpoint that does real work per request: 60 a minute per client.
   const searchesByIp = new FailureLimiter(o.searchesPerMinute ?? 60, 60_000);
   const suggestByIp = new FailureLimiter(10, 3_600_000);   // names suggested for voices an hour per client (suggestions.ts)
-  const flagsByIp = new FailureLimiter(10, 3_600_000);   // reports on transcript lines an hour per client (flags.ts)
+  const flagsByIp = new FailureLimiter(30, 3_600_000);   // reports on transcript lines an hour per client (flags.ts)
   const mcpByIp = new FailureLimiter(10, 60_000);   // refused MCP attempts (no or bad token) a minute per client
   const mcpByToken = new FailureLimiter(120, 60_000);   // MCP calls a minute per token
   const codeFailsByIp = new FailureLimiter(30, 15 * 60_000);
