@@ -39,8 +39,11 @@ export const MARKERS = {
   // Disconnected / Trying to reconnect...", and after the network returns a
   // zm-modal dialog "Joining Meeting Timeout or Browser restriction ... Your
   // network connection has timed out" with Retry / Leave. All of these mean
-  // the feed is dead; the runner's grace window then rejoins.
-  reconnect: String.raw`reconnecting|trying to reconnect|meeting disconnected|joining meeting timeout|network connection has timed out|connection (lost|is unstable)|unable to connect`,
+  // the feed is dead; the runner's grace window then rejoins. The same dialog
+  // says "Joining Webinar Timeout" on a webinar and also shows BEFORE we are in
+  // (Langford 2026-12-08, over the "webinar will begin soon" wait): there
+  // `advance` clicks its Retry.
+  reconnect: String.raw`reconnecting|trying to reconnect|meeting disconnected|joining (meeting|webinar) timeout|timeout or browser restriction|network connection has timed out|connection (lost|is unstable)|unable to connect`,
   // Seen live 2026-11-05 (join API errorCode 9516): "Automated bots aren't
   // allowed to join this meeting. If this was a mistake and you are a human,
   // sign in to join the meeting." Also any redirect to the sign-in page.
@@ -159,6 +162,8 @@ export function pageAgent(m: Markers & { prejoin?: string[] }): void {
     if (blocked.test(text) || blockedPath.test(location.pathname)) return "blocked";
     if (invalid.test(text)) return "invalid";
     if (ended.test(text)) return "ended";
+    // A timeout dialog over the waiting room or join page: the wait text under it would win, and nobody would click Retry.
+    if (reconnect.test(overlayText())) return "reconnecting";
     if (waiting.test(text)) return "waiting";
     if (has(m.name) || has(m.passcode) || has(m.prejoin ?? [])) return "prejoin";
     return "loading";
@@ -264,6 +269,7 @@ export class ZoomSession implements CaptureSession {
   private dead = false;
   private joined = false;        // reached IN_MEETING at least once
   private lastJoinClick = 0;
+  private lastRetryClick = 0;
   private audioJoined = false;
   private muteChecked = false;
   private captionsClicked = false;
@@ -499,6 +505,27 @@ export class ZoomSession implements CaptureSession {
     }
   }
 
+  /** Click Retry on Zoom's "Joining Meeting/Webinar Timeout" dialog (once per 10 s). Only inside an overlay with that text, never Leave. */
+  private async retryTimeout(): Promise<void> {
+    if (Date.now() - this.lastRetryClick < 10_000) return;
+    const trouble = new RegExp(MARKERS.reconnect, "i");
+    for (const frame of this.page?.frames() ?? []) {
+      for (const sel of MARKERS.overlays) {
+        try {
+          const dlg = frame.locator(sel).filter({ hasText: trouble });
+          if (!(await dlg.count()) || !(await dlg.first().isVisible())) continue;
+          const b = dlg.first().getByRole("button", { name: /^\s*retry\s*$/i });
+          if (!(await b.count()) || !(await b.first().isVisible())) continue;
+          log.info("Zoom's timeout dialog is up: clicking Retry");
+          this.lastRetryClick = Date.now();
+          await b.first().click({ timeout: 2_000 });
+          await this.parkMouse();
+          return;
+        } catch { /* frame detached */ }
+      }
+    }
+  }
+
   /** Do whatever the current screen needs to get us further in. */
   async advance(state: State): Promise<void> {
     try {
@@ -556,6 +583,8 @@ export class ZoomSession implements CaptureSession {
           await btn.click();
           await this.parkMouse();
         }
+      } else if (state === State.RECONNECTING) {
+        await this.retryTimeout();
       } else if (state === State.IN_MEETING) {
         if (!this.audioJoined) {
           const btn = await this.findButton(JOIN_AUDIO);
