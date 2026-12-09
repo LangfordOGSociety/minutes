@@ -45,7 +45,7 @@ export interface Recording {
   parts: { index: number; started: string; ended: string | null }[];
   chapters: { title: string; at: number }[];
   /** When each stage of the recording's life happened, from the files (the manifest's events and parts, encode.status.json); null = not yet, or not recorded. */
-  timeline: { access: { kind: string; t: string; waitedMs?: number; refused?: boolean; as?: string }[]; recordingStarted: string | null; recordingEnded: string | null; stitchStarted: string | null; stitchEnded: string | null;
+  timeline: { access: { kind: string; t: string; waitedMs?: number; refused?: boolean; retryInMs?: number; as?: string }[]; recordingStarted: string | null; recordingEnded: string | null; stitchStarted: string | null; stitchEnded: string | null;
     encoding: { status: string; started: string | null; finished: string | null; heights: number[]; encoder: string | null; error: string | null } | null };
   /** From the transcriber's transcript.status.json, if it has seen this one. */
   transcript: { status: string; stage: string | null; progress: number | null; error: string | null; started: string | null; finished: string | null; updated: string | null } | null;
@@ -113,7 +113,7 @@ function readFolder(out: string, slug: string, clock: Intl.DateTimeFormat): Omit
   const ACCESS: Record<string, string> = { join_attempt: "join_started", join_waiting: "join_waiting", join_admitted: "join_admitted", join_not_admitted: "join_not_admitted" };
   const access = ev.flatMap((e: any) => ACCESS[e.event as string] && typeof e.t === "string"
     ? [{ kind: ACCESS[e.event as string], t: e.t as string,
-         ...(typeof e.waitedMs === "number" ? { waitedMs: e.waitedMs as number } : {}), ...(e.refused ? { refused: true } : {}), ...(typeof e.as === "string" ? { as: e.as as string } : {}) }]
+         ...(typeof e.waitedMs === "number" ? { waitedMs: e.waitedMs as number } : {}), ...(e.refused ? { refused: true } : {}), ...(typeof e.retryInMs === "number" ? { retryInMs: e.retryInMs as number } : {}), ...(typeof e.as === "string" ? { as: e.as as string } : {}) }]
     : []).slice(-40);
   const timeline: Recording["timeline"] = {
     access,

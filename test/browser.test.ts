@@ -137,6 +137,9 @@ describe("in the browser", { skip: skipReason() }, () => {
       ["in_meeting", `${LEAVE}<div role="dialog"><textarea></textarea>meeting has been ended</div>`],
       ["ended", `${LEAVE}<div role="dialog">This meeting has been ended by host <button>OK</button></div>`],
       ["reconnecting", `${LEAVE}<div class="loading-layer">Meeting Disconnected. Trying to reconnect...</div>`],
+      // Langford 2026-12-08: the timeout dialog over the webinar wait (the wait text under it used to win and nothing clicked Retry).
+      ["reconnecting", `<div>Please wait. The webinar will begin soon</div><div class="zm-modal" role="dialog">Joining Webinar Timeout or Browser restriction. Your network connection has timed out or your organization has disabled access to Zoom from the browser. <button>Report Problem</button><button>Retry</button><button>Leave</button></div>`],
+      ["waiting", `<div>Please wait. The webinar will begin soon</div>`],
     ];
     for (const [want, html] of cases) {
       it(`${want}: ${html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "(markup only)"}`, async () => {

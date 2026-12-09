@@ -109,7 +109,7 @@ captures).
 - The way into a meeting is noted as it happens (runner events `join_attempt`, `join_waiting`, `join_admitted` with `waitedMs`,
   `join_not_admitted` after the wait ran out or when the platform refused): in the manifest and log, then in the meeting's history
   (`join_started|join_waiting|join_admitted|join_not_admitted`, pipeline kinds like `recording_*`: public, on the meeting page, not in the site news,
-  `Recording.timeline.access`, `background.ts`). `--rejoin-wait-min` (a waiting room / lobby after a drop) is now 30 minutes; a first join waits
+  `Recording.timeline.access`, `background.ts`). A refused join (state `blocked`, e.g. Zoom's bot check) with nothing recorded yet is tried again up to 3 times after 5, 10, 20 minutes (`BLOCKED_TRIES`, `Config.blockedRetryMs`), each refusal noted with `retryInMs` and shown in the meeting's history ("The meeting refused the recorder, trying again in 5 min"); then outcome `blocked`. `--rejoin-wait-min` (a waiting room / lobby after a drop) is now 30 minutes; a first join waits
   until start + `--no-show-min` (120).
 - `src/platforms/zoom.ts` Playwright session + the `zoom` Platform. **All Zoom-specific markers live in `MARKERS`.**
   `pageAgent()` is injected into every frame with `addInitScript`; it must stay
