@@ -492,7 +492,7 @@ captures).
   like a hand rename (audited as speakers.update, search re-indexed) and closes the voice's other open suggestions; "Reject" closes one name.
   The Reports tab's count is open reports + open suggestions.
 - Transcribe again: `POST /api/admin/recordings/:slug/retranscribe`
-  (admin) deletes `transcript.status.json`; the transcriber's `pending()`
+  (admin) deletes `<slug>/.live` (the chunks made while the meeting was live, which the final pass otherwise REUSES, so a re-run would return the same words under the old vocabulary and rules; Langford 2026-12-09) and `transcript.status.json`; the transcriber's `pending()`
   picks up any recording with a video and no up-to-date status, so that
   is the whole request (old transcript files stay until the new ones
   replace them, atomically). Refused: no video (404), still being captured

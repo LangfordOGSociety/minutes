@@ -10,6 +10,11 @@
  * Everything Zoom-specific is in MARKERS and the selectors below. Zoom
  * changes its web client regularly, so verify these against a live meeting
  * (a committee meeting is a good low-stakes test) before council night.
+ *
+ * The join waits a random moment around the page load, moves the pointer
+ * along a short curve, and presses the control (name, passcode, email,
+ * Join, and the pre-meeting Retry). In-meeting clicks stay instant so the
+ * pointer does not travel across the recording.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -249,6 +254,103 @@ export function plainPasscode(link: string): string | null {
   return pwd && /^[A-Za-z0-9@*_.-]{1,10}$/.test(pwd) ? pwd : null;
 }
 
+/** How long the join waits, in milliseconds. Each attempt draws again, so a
+ *  rejoin is not on the same clock as the one before it. Kept short: the
+ *  runner is already waiting out the lobby and the no-show limit. */
+export const JOIN_TIMING = {
+  beforeLoad: [500, 1800],
+  afterLoad: [700, 2400],
+  settlePrejoin: [400, 1400],
+  betweenFields: [180, 700],
+  wanderPause: [200, 550],
+  beforeClick: [100, 380],
+  step: [8, 18],
+  settle: [40, 160],
+  press: [30, 110],
+} as const;
+
+export interface Point { x: number; y: number }
+export interface Box { x: number; y: number; width: number; height: number }
+export type PointerAct =
+  | { kind: "move"; x: number; y: number }
+  | { kind: "down" }
+  | { kind: "up" }
+  | { kind: "wait"; ms: number };
+
+/** Integer inside [min, max]. `rand` is the half-open unit interval Math.random uses. */
+export function joinDelay(range: readonly [number, number], rand: () => number = Math.random): number {
+  const [min, max] = range;
+  if (!(max > min)) return min;
+  const r = Math.min(0.999999, Math.max(0, rand()));
+  return min + Math.floor(r * (max - min + 1));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** A point inset from the element's edges, so the click lands on the control. */
+export function clickPoint(box: Box, rand: () => number = Math.random): Point {
+  const mx = Math.min(box.width * 0.15, 8);
+  const my = Math.min(box.height * 0.15, 6);
+  const w = box.width - mx * 2;
+  const h = box.height - my * 2;
+  const x = Math.round(box.x + (w > 1 ? mx + rand() * w : box.width / 2));
+  const y = Math.round(box.y + (h > 1 ? my + rand() * h : box.height / 2));
+  return {
+    x: Math.min(box.x + Math.max(0, box.width - 1), Math.max(box.x, x)),
+    y: Math.min(box.y + Math.max(0, box.height - 1), Math.max(box.y, y)),
+  };
+}
+
+/** A slightly bowed path from `from` to `to`. The last point is `to`. */
+export function pointerPath(from: Point, to: Point, rand: () => number = Math.random): Point[] {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 3) return [{ x: Math.round(to.x), y: Math.round(to.y) }];
+  const steps = Math.max(6, Math.min(22, Math.round(dist / 35)));
+  const px = -dy / dist;
+  const py = dx / dist;
+  const bow = (rand() * 2 - 1) * Math.min(72, dist * 0.22);
+  const pts: Point[] = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const e = t * t * (3 - 2 * t);
+    const arc = Math.sin(Math.PI * t) * bow;
+    pts.push({
+      x: Math.round(from.x + dx * e + px * arc),
+      y: Math.round(from.y + dy * e + py * arc),
+    });
+  }
+  pts[pts.length - 1] = { x: Math.round(to.x), y: Math.round(to.y) };
+  return pts;
+}
+
+/** The path the pointer travels. No press. */
+export function planPointerMove(from: Point, to: Point, rand: () => number = Math.random): PointerAct[] {
+  const acts: PointerAct[] = [];
+  for (const p of pointerPath(from, to, rand)) {
+    acts.push({ kind: "move", x: p.x, y: p.y });
+    acts.push({ kind: "wait", ms: joinDelay(JOIN_TIMING.step, rand) });
+  }
+  return acts;
+}
+
+/** Moves, then a press and release, with a wait before, between points, and while held. */
+export function planPointerClick(from: Point, box: Box, rand: () => number = Math.random): { acts: PointerAct[]; at: Point } {
+  const at = clickPoint(box, rand);
+  const acts: PointerAct[] = [
+    { kind: "wait", ms: joinDelay(JOIN_TIMING.beforeClick, rand) },
+    ...planPointerMove(from, at, rand),
+    { kind: "wait", ms: joinDelay(JOIN_TIMING.settle, rand) },
+    { kind: "down" },
+    { kind: "wait", ms: joinDelay(JOIN_TIMING.press, rand) },
+    { kind: "up" },
+  ];
+  return { acts, at };
+}
+
 /** Invite link (zoom.us/j/<id>?pwd=...) or bare ID -> browser client URL. */
 export function webClientUrl(link: string): string {
   const digits = link.replace(/[\s-]/g, "");
@@ -278,6 +380,12 @@ export class ZoomSession implements CaptureSession {
   private readonly passcode: string | null;
   private passcodeTries = 0;
   private emailFilled = false;
+  /** Where the last join pointer action left the cursor. Playwright starts it at the origin. */
+  private pointer: Point = { x: 0, y: 0 };
+  /** The prejoin form has already been given its one settle pause. */
+  private prejoinSeen = false;
+  /** Timing source for join pauses and pointer paths. */
+  private rand: () => number = Math.random;
   /** Zoom wants an email to join and none is configured (CAPTURE_EMAIL). */
   needsEmail = false;
   /** Set when the browser UI could not be moved off screen: recording would publish the join URL. */
@@ -351,8 +459,13 @@ export class ZoomSession implements CaptureSession {
     await this.hideBrowserUi(this.page);
     this.page.on("crash", () => this.markDead("renderer crashed"));
     this.page.on("close", () => this.markDead("page closed"));
+    // A person doesn't request the page and act in the same instant. The
+    // pause is drawn again on every attempt, including a rejoin.
+    await this.pause(JOIN_TIMING.beforeLoad, "waiting before the join page loads");
     log.info(`opening ${this.url.replace(/([?&]pwd=)[^&]+/, "$1<hidden>")}`);
     await this.page.goto(this.url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await this.pause(JOIN_TIMING.afterLoad, "join page is up");
+    try { await this.wander(); } catch (e) { log.debug("pointer wander skipped", e); }
   }
 
   async close(): Promise<void> {
@@ -458,9 +571,90 @@ export class ZoomSession implements CaptureSession {
   /** After a click, move the pointer to the bottom-right corner (the
    *  footer area, which hideCss makes transparent) so it doesn't sit over
    *  the video and keep Zoom's hover controls up. ffmpeg doesn't draw the
-   *  cursor (-draw_mouse 0); this is about what Zoom shows on hover. */
+   *  cursor (-draw_mouse 0); this is about what Zoom shows on hover.
+   *  In-meeting clicks teleport: a path across the picture would light
+   *  Zoom's hover controls in the recording. The join, which happens before
+   *  recording starts, travels the path instead (`parkPointer`). */
   private async parkMouse(): Promise<void> {
     try { await this.page?.mouse.move(this.width - 2, this.height - 2); } catch { /* page gone */ }
+    this.pointer = { x: Math.max(0, this.width - 2), y: Math.max(0, this.height - 2) };
+  }
+
+  private async pause(range: readonly [number, number], why: string): Promise<void> {
+    const ms = joinDelay(range, this.rand);
+    log.debug(`${why}: ${ms}ms`);
+    await sleep(ms);
+  }
+
+  /** A couple of pointer moves across the loading page, then a short rest. */
+  private async wander(): Promise<void> {
+    if (this.width < 200 || this.height < 200) return;
+    const n = 2 + Math.floor(Math.min(0.999999, Math.max(0, this.rand())) * 2);
+    for (let i = 0; i < n; i++) {
+      if (this.dead || !this.page) return;
+      const to = {
+        x: joinDelay([64, this.width - 64], this.rand),
+        y: joinDelay([64, this.height - 64], this.rand),
+      };
+      await this.play(planPointerMove(this.pointer, to, this.rand));
+      await this.pause(JOIN_TIMING.wanderPause, "looking at the page");
+    }
+  }
+
+  /** Carry out a planned pointer sequence. Points outside the page are pulled back in. */
+  private async play(acts: PointerAct[]): Promise<void> {
+    const page = this.page;
+    if (!page) return;
+    for (const a of acts) {
+      if (this.dead) return;
+      if (a.kind === "wait") {
+        await sleep(a.ms);
+      } else if (a.kind === "move") {
+        const x = Math.min(Math.max(0, a.x), Math.max(0, this.width - 1));
+        const y = Math.min(Math.max(0, a.y), Math.max(0, this.height - 1));
+        await page.mouse.move(x, y);
+        this.pointer = { x, y };
+      } else if (a.kind === "down") {
+        await page.mouse.down();
+      } else {
+        await page.mouse.up();
+      }
+    }
+  }
+
+  /** Move along a curve and press. Used for the join form, the Join button,
+   *  and the pre-meeting Retry dialog. Once recording has started, callers
+   *  keep using locator clicks so the pointer never crosses the picture. */
+  private async humanClick(loc: Locator): Promise<void> {
+    const page = this.page;
+    if (!page || this.dead) return;
+    try {
+      await loc.scrollIntoViewIfNeeded({ timeout: 2_000 });
+      const box = await loc.boundingBox();
+      if (!box || box.width < 1 || box.height < 1) {
+        await loc.click({ timeout: 2_000 });
+        return;
+      }
+      const plan = planPointerClick(this.pointer, box, this.rand);
+      if (plan.at.x < 0 || plan.at.y < 0 || plan.at.x >= this.width || plan.at.y >= this.height) {
+        await loc.click({ timeout: 2_000 });
+        return;
+      }
+      await this.play(plan.acts);
+    } catch (e) {
+      try { await page.mouse.up(); } catch { /* the button was not held */ }
+      log.debug("pointer click failed, clicking the element", e);
+      try { await loc.click({ timeout: 2_000 }); } catch { /* detached */ }
+    }
+  }
+
+  /** Leave the pointer in the corner by travelling there. Join only. */
+  private async parkPointer(): Promise<void> {
+    try {
+      await this.play(planPointerMove(this.pointer, {
+        x: Math.max(0, this.width - 2), y: Math.max(0, this.height - 2),
+      }, this.rand));
+    } catch { /* page gone */ }
   }
 
   private async findButton(name: RegExp): Promise<Locator | null> {
@@ -518,8 +712,8 @@ export class ZoomSession implements CaptureSession {
           if (!(await b.count()) || !(await b.first().isVisible())) continue;
           log.info("Zoom's timeout dialog is up: clicking Retry");
           this.lastRetryClick = Date.now();
-          await b.first().click({ timeout: 2_000 });
-          await this.parkMouse();
+          await this.humanClick(b.first());
+          await this.parkPointer();
           return;
         } catch { /* frame detached */ }
       }
@@ -530,13 +724,21 @@ export class ZoomSession implements CaptureSession {
   async advance(state: State): Promise<void> {
     try {
       if (state === State.PREJOIN) {
+        // Once, when the form first shows: read it before typing. Later
+        // polls (the Join button stays up while Zoom thinks) skip this.
+        if (!this.prejoinSeen) {
+          this.prejoinSeen = true;
+          await this.pause(JOIN_TIMING.settlePrejoin, "reading the join form");
+        }
         const name = await this.find(MARKERS.name);
         // Signed in, Zoom prefills the account name (and may lock the
         // field). Try to set ours, but never let that stop the Join click.
         if (name) {
           try {
             if ((await name.inputValue()) !== this.displayName && (await name.isEditable())) {
+              await this.humanClick(name);
               await name.fill(this.displayName);
+              await this.pause(JOIN_TIMING.betweenFields, "after the name");
             }
           } catch { /* locked or detached */ }
         }
@@ -550,7 +752,9 @@ export class ZoomSession implements CaptureSession {
             if ((await pass.inputValue()) !== this.passcode) {
               // Never log the passcode itself.
               if (this.passcodeTries++ < 5) log.info("entering meeting passcode");
+              await this.humanClick(pass);
               await pass.fill(this.passcode);
+              await this.pause(JOIN_TIMING.betweenFields, "after the passcode");
             }
           } catch { /* detached */ }
         }
@@ -564,7 +768,9 @@ export class ZoomSession implements CaptureSession {
               // Never log the address itself.
               if (!this.emailFilled) log.info("Zoom asks for an email: entering CAPTURE_EMAIL");
               this.emailFilled = true;
+              await this.humanClick(email);
               await email.fill(this.email);
+              await this.pause(JOIN_TIMING.betweenFields, "after the email");
             } else if (!this.email && !have) {
               const join = await this.findButton(JOIN_BUTTON);
               if (!join || !(await join.isEnabled())) {
@@ -580,8 +786,8 @@ export class ZoomSession implements CaptureSession {
         if (btn && (await btn.isEnabled()) && Date.now() - this.lastJoinClick > 10_000) {
           log.info(`clicking Join as "${this.displayName}"`);
           this.lastJoinClick = Date.now();
-          await btn.click();
-          await this.parkMouse();
+          await this.humanClick(btn);
+          await this.parkPointer();
         }
       } else if (state === State.RECONNECTING) {
         await this.retryTimeout();
