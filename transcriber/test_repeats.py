@@ -35,6 +35,33 @@ class Repeats(unittest.TestCase):
         kept, _ = transcribe.drop_repeats([seg(0, i, "Thank you.") for i in range(4)])
         self.assertEqual(len(kept), 4)
 
+    # Langford 2026-12-08, 1:08:07: four "Mayor Goodmanson." in a row over a quiet stretch, twice more later. Under the run of 5, so the gate above
+    # kept them; the words are the vocabulary prompt's, which is what gives them away.
+    PROMPT = "City of Langford council: Mayor Goodmanson, Councillors Guiry, Harder, Wagner and Yacucha. Westshore, Goldstream, Bear Mountain."
+
+    def test_a_run_that_only_echoes_the_prompt_goes(self):
+        segs = [seg(0, 4077.9, " And the nature of that does include offering supports."),
+                *[seg(0, 4086.9 + i, " Mayor Goodmanson." if i == 0 else "Mayor Goodmanson.") for i in range(4)],
+                seg(0, 4116.9, " I just got to be really clear.")]
+        kept, dropped = transcribe.drop_repeats(segs, self.PROMPT)
+        self.assertEqual([s["text"].strip() for s in kept], ["And the nature of that does include offering supports.", "I just got to be really clear."])
+        self.assertEqual(len(dropped), 4)
+        kept, dropped = transcribe.drop_repeats(segs[:3] + segs[-1:], self.PROMPT)   # a run of 2 is somebody saying it twice
+        self.assertEqual((len(kept), len(dropped)), (4, 0))
+        # Without a prompt (or with other words) nothing changes: the rule is about the prompt, not about runs of 4.
+        self.assertEqual(len(transcribe.drop_repeats(segs)[0]), 6)
+        votes = [seg(0, i, "Aye.") for i in range(3)]
+        self.assertEqual(len(transcribe.drop_repeats(votes, self.PROMPT)[0]), 3)
+        self.assertEqual(len(transcribe.drop_repeats(votes, "Council meeting. Aye, nay, carried.")[0]), 0, "...unless the prompt really has the word")
+
+    def test_echoes_prompt_matches_whole_words_in_order(self):
+        self.assertTrue(transcribe.echoes_prompt("Mayor Goodmanson.", self.PROMPT))
+        self.assertTrue(transcribe.echoes_prompt("Councillors Guiry, Harder", self.PROMPT))
+        self.assertFalse(transcribe.echoes_prompt("Mayor Good", self.PROMPT))
+        self.assertFalse(transcribe.echoes_prompt("Harder, Guiry", self.PROMPT))
+        self.assertFalse(transcribe.echoes_prompt("", self.PROMPT))
+        self.assertFalse(transcribe.echoes_prompt("Mayor Goodmanson.", None))
+
     def test_case_and_punctuation_do_not_hide_a_run(self):
         segs = [seg(0, i, t) for i, t in enumerate(["Maybe it's in one.", "maybe its in one", "Maybe it's in one!", "Maybe it's in one.", "MAYBE ITS IN ONE."])]
         kept, dropped = transcribe.drop_repeats(segs)

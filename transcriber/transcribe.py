@@ -317,6 +317,11 @@ def drop_quiet(segs: list[dict], audio) -> tuple[list[dict], list[dict]]:
 # a line, three councillors reading one oath, so the bar is high).
 REPEAT_RUN = int(os.environ.get("REPEAT_RUN", "5"))
 REPEAT_WORDS = 8  # one phrase repeated this many times in a segment, covering most of it
+# Whisper also echoes its own prompt when the sound gives it nothing: "Mayor Goodmanson." four times in a row over a quiet stretch (Langford,
+# 2026-12-08, 1:08:07; three such runs in one meeting, all of 3 or 4, so the bar above never saw them). Identical segments whose words are
+# a stretch of the vocabulary prompt are not speech at this run length: the whole run goes. A shorter run of prompt words stays, and so does
+# a run of anything that is not in the prompt (three "Aye."s in a vote).
+ECHO_RUN = int(os.environ.get("ECHO_RUN", "3"))
 
 
 def _norm(text: str) -> str:
@@ -340,9 +345,16 @@ def loops_inside(text: str) -> bool:
     return False
 
 
-def drop_repeats(segs: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(kept, dropped): segments that are one phrase looped, and all but the
-    first of every run of REPEAT_RUN or more identical segments in a row."""
+def echoes_prompt(text: str, prompt: str | None) -> bool:
+    """Are these words (whole words, in order) a stretch of the vocabulary prompt Whisper was given?"""
+    t = _norm(text)
+    return bool(t and prompt and f" {t} " in f" {_norm(prompt)} ")
+
+
+def drop_repeats(segs: list[dict], prompt: str | None = None) -> tuple[list[dict], list[dict]]:
+    """(kept, dropped): segments that are one phrase looped, all but the first
+    of every run of REPEAT_RUN or more identical segments in a row, and the
+    whole of a run of ECHO_RUN or more that only repeats the vocabulary prompt."""
     kept, dropped = [], []
     for s in segs:
         (dropped if loops_inside(s.get("text", "")) else kept).append(s)
@@ -351,7 +363,9 @@ def drop_repeats(segs: list[dict]) -> tuple[list[dict], list[dict]]:
         j = i
         while j + 1 < len(kept) and _norm(kept[j + 1].get("text", "")) == _norm(kept[i].get("text", "")) != "":
             j += 1
-        if j - i + 1 >= REPEAT_RUN:
+        if j - i + 1 >= ECHO_RUN and echoes_prompt(kept[i].get("text", ""), prompt):
+            dropped.extend(kept[i:j + 1])
+        elif j - i + 1 >= REPEAT_RUN:
             out.append(kept[i])
             dropped.extend(kept[i + 1:j + 1])
         else:
@@ -885,7 +899,7 @@ def transcribe(d: Path) -> None:
             result["segments"], dropped = drop_quiet(result["segments"], audio)
         if dropped:
             log(f"{slug}: dropped {len(dropped)} segment(s) quieter than {SILENCE_DB} dB (likely invented on silence)")
-        result["segments"], repeats = drop_repeats(result["segments"])
+        result["segments"], repeats = drop_repeats(result["segments"], prompt)
         if repeats:
             log(f"{slug}: dropped {len(repeats)} repeated segment(s) (a phrase looped over applause or noise)")
         label_speakers(result["segments"], read_json(d / f"{slug}.speakers.json"))
