@@ -18,6 +18,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { tx, type DB } from "./db.js";
 import { editSegments, editsStamp, readEdits } from "./edits.js";
+import { fixSegments, type WordFix } from "./corrections.js";
 import { AUTO_FILE, appliedNames, nameSegments } from "./speakers.js";
 import { linesStamp, readLines } from "./lines.js";
 import { logger } from "./util.js";
@@ -135,7 +136,7 @@ export class Search {
    * has a transcript on disk. With a budget, stops after the first indexed transcript that takes it past
    * the budget (more = true: call again; nothing is dropped until a pass has seen every transcript).
    */
-  sync(items: { recSlug: string; meetingId: string; file: string; namesFile?: string }[], now = new Date(), budgetMs = Infinity): { indexed: number; removed: number; more: boolean } {
+  sync(items: { recSlug: string; meetingId: string; file: string; namesFile?: string; fix?: WordFix | null }[], now = new Date(), budgetMs = Infinity): { indexed: number; removed: number; more: boolean } {
     let indexed = 0, removed = 0;
     const t0 = performance.now();
     const have = new Map((this.db.prepare("SELECT rec_slug, meeting_id, size, mtime_ms, names_mtime_ms FROM transcript_index").all() as { rec_slug: string; meeting_id: string; size: number; mtime_ms: number; names_mtime_ms: number }[])
@@ -146,12 +147,12 @@ export class Search {
       live.add(it.recSlug);
       const st = statSync(it.file), was = have.get(it.recSlug);
       // Speaker names and corrected words both change what is indexed: either file changing re-indexes.
-      const namesStamp = Math.max(it.namesFile && existsSync(it.namesFile) ? Math.round(statSync(it.namesFile).mtimeMs) : 0, it.namesFile ? editsStamp(path.dirname(it.namesFile)) : 0, it.namesFile ? linesStamp(path.dirname(it.namesFile)) : 0, it.namesFile && existsSync(path.join(path.dirname(it.namesFile), AUTO_FILE)) ? Math.round(statSync(path.join(path.dirname(it.namesFile), AUTO_FILE)).mtimeMs) : 0);
+      const namesStamp = Math.max(it.namesFile && existsSync(it.namesFile) ? Math.round(statSync(it.namesFile).mtimeMs) : 0, it.namesFile ? editsStamp(path.dirname(it.namesFile)) : 0, it.namesFile ? linesStamp(path.dirname(it.namesFile)) : 0, it.namesFile && existsSync(path.join(path.dirname(it.namesFile), AUTO_FILE)) ? Math.round(statSync(path.join(path.dirname(it.namesFile), AUTO_FILE)).mtimeMs) : 0) + (it.fix?.stamp ?? 0);
       if (was && was.size === st.size && was.mtime_ms === Math.round(st.mtimeMs) && was.meeting_id === it.meetingId && was.names_mtime_ms === namesStamp) continue;
       let segs: Seg[];
       try { segs = (JSON.parse(readFileSync(it.file, "utf8")) as { segments?: Seg[] }).segments ?? []; }
       catch (e) { log.warn(`can't read ${it.recSlug}'s transcript for the index: ${(e as Error).message}`); continue; }   // half-written: next time
-      const ps = passages(editSegments(nameSegments(Array.isArray(segs) ? segs : [], it.namesFile ? appliedNames(path.dirname(it.namesFile)).names : {}, it.namesFile ? readLines(path.dirname(it.namesFile)) : []), it.namesFile ? readEdits(path.dirname(it.namesFile)) : []));
+      const ps = passages(fixSegments(editSegments(nameSegments(Array.isArray(segs) ? segs : [], it.namesFile ? appliedNames(path.dirname(it.namesFile)).names : {}, it.namesFile ? readLines(path.dirname(it.namesFile)) : []), it.namesFile ? readEdits(path.dirname(it.namesFile)) : []), it.fix));
       tx(this.db, () => {
         this.db.prepare("DELETE FROM transcript_search WHERE rec_slug = ?").run(it.recSlug);
         const ins = this.db.prepare("INSERT INTO transcript_search (text, speaker, meeting_id, rec_slug, start) VALUES (?, ?, ?, ?, ?)");

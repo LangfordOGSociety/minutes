@@ -1375,7 +1375,7 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const page = await signIn("tidy@example.com", "tidy password 1", "/admin/feeds");
     // Feeds sits in the same tab bar as the other admin pages, current there, with the add form closed.
     await page.waitForSelector("#tabs a[aria-current='page']:has-text('Feeds')");
-    assert.equal(await page.locator("#tabs a").count(), 9);                                               // Training is the ninth
+    assert.equal(await page.locator("#tabs a").count(), 10);   // Words is the tenth
     assert.equal(await page.getAttribute("#tabs a:has-text('Reports')", "href"), "/admin/flags");
     assert.equal(await page.isHidden("#formbox"), true);
     await page.click("#addbtn");

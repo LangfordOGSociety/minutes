@@ -422,6 +422,16 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL
    );
    CREATE INDEX voice_skipped_person ON voice_skipped (person_id, slug);`,
+  // 25: word corrections per municipality (corrections.ts): applied when serving transcripts, never written into the transcriber's files.
+  `CREATE TABLE word_corrections (
+     id TEXT PRIMARY KEY,
+     scope TEXT NOT NULL,
+     from_text TEXT NOT NULL,
+     to_text TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     created_by TEXT
+   );
+   CREATE UNIQUE INDEX word_corrections_from ON word_corrections (scope, lower(from_text));`,
 ];
 
 export function openDb(file: string): DB {

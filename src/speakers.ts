@@ -18,6 +18,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { applyEdits, readEdits, EDITS_FILE } from "./edits.js";
+import { fixFile, type WordFix } from "./corrections.js";
 import { LINES_FILE, applyLinesToCues, applyLinesToText, lineNameFor, readLines, type LineName } from "./lines.js";
 
 export const NAMES_FILE = "speaker-names.json";
@@ -167,18 +168,18 @@ export function nameSegments<T extends Seg>(segs: T[], names: Names, lines: Line
   return segs.map((s) => { const n = lineNameFor(lines, s.start, labelOf(s)) ?? names[labelOf(s)]; return n ? { ...s, label: n } : s; });
 }
 
-/** Read and apply for one file (speaker names, then corrected words); null if there's nothing to apply (serve the file itself). */
-export function namedFile(dir: string, slug: string, file: string, cache: Map<string, string>): string | null {
+/** Read and apply for one file (speaker names, then corrected words, then the municipality's word corrections); null if there's nothing to apply (serve the file itself). */
+export function namedFile(dir: string, slug: string, file: string, cache: Map<string, string>, fix?: WordFix | null): string | null {
   const kind = kindOf(slug, file);
   if (!kind) return null;
   const { names, auto } = appliedNames(dir), edits = readEdits(dir), lines = readLines(dir);
-  if (!Object.keys(names).length && !edits.length && !lines.length) return null;
+  if (!Object.keys(names).length && !edits.length && !lines.length && !fix) return null;
   const full = path.join(dir, file), nf = path.join(dir, NAMES_FILE), ef = path.join(dir, EDITS_FILE), lf = path.join(dir, LINES_FILE), af = path.join(dir, AUTO_FILE);
   if (!existsSync(full)) return null;
-  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}|${statKey(lf)}|${statKey(af)}`;
+  const key = `${full}|${statKey(full)}|${statKey(nf)}|${statKey(ef)}|${statKey(lf)}|${statKey(af)}|${fix?.key ?? ""}`;
   let out = cache.get(key);
   if (out === undefined) {
-    try { out = applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names, lines, auto), edits); } catch { return null; }
+    try { out = fixFile(kind, applyEdits(kind, applyNames(kind, readFileSync(full, "utf8"), names, lines, auto), edits), fix); } catch { return null; }
     if (cache.size > 24) cache.delete(cache.keys().next().value as string);
     cache.set(key, out);
   }
