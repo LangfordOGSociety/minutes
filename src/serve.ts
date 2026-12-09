@@ -1740,6 +1740,9 @@ export function createApp(o: ServeOpts, entry: string): App {
             if (existsSync(path.join(o.out, id, AUDIO_DELETED))) {
               return send(res, 409, { error: "the sound of this YouTube meeting was deleted once its transcript was done (KEEP_AUDIO_DAYS), so there is nothing to transcribe again" });
             }
+            // The pieces made while the meeting was live were transcribed with the vocabulary of that day and the transcriber's rules of that day:
+            // reusing them would hand back the same words (Langford 2026-12-09: "Transcribe again" gave the same "Mayor Goodmanson." x4 at the same seconds).
+            rmSync(path.join(o.out, id, ".live"), { recursive: true, force: true });
             rmSync(path.join(o.out, id, "transcript.status.json"), { force: true });
             audit.record(actor, "transcript.redo", { type: "recording", id, label: id }, { status: st }, { status: "requested" });
             return send(res, 200, { requested: true });

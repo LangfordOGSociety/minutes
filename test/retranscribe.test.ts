@@ -1,6 +1,6 @@
 /** Asking the transcriber to do a recording again, from the admin page. */
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { tmpDir, type HasAfter } from "./helpers.js";
@@ -25,8 +25,12 @@ describe("transcribe again", () => {
   it("removes the status so the transcriber picks the recording up again; the old transcript stays; audited", async (t) => {
     const { out, admin, status } = await setup(t);
     const url = "/api/admin/recordings/council-a/retranscribe";
+    // Pieces transcribed while the meeting was live would be reused by the transcriber and give back the same words: they go.
+    mkdirSync(path.join(out, "council-a", ".live"), { recursive: true });
+    writeFileSync(path.join(out, "council-a", ".live", "state.json"), "{}");
     const r = await admin.post(url);
     assert.deepEqual([r.status, r.json], [200, { requested: true }]);                                              // fixtures: status done
+    assert.equal(existsSync(path.join(out, "council-a", ".live")), false);
     assert.equal(existsSync(path.join(out, "council-a", "transcript.status.json")), false);
     assert.equal(existsSync(path.join(out, "council-a", ".audio-hold")), false);
     for (const f of ["council-a.transcript.json", "council-a.vtt", "council-a.mp4"]) assert.ok(existsSync(path.join(out, "council-a", f)), f);   // nothing else touched
