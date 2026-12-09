@@ -1,5 +1,6 @@
-# City of Langford. Used for recordings whose name starts with "langford".
+# City of Langford. Used for recordings whose name starts with "langford". Names run on in one sentence, not as short sentences of their own:
+# Whisper repeats a short prompt sentence ("Mayor Goodmanson." x4) over quiet stretches (see ECHO_RUN in transcribe.py).
 # Council as of the 2026-10-05 meeting minutes; update after the election.
-City of Langford. Mayor Goodmanson. Councillor Guiry, Councillor Harder, Councillor Wagner, Councillor Yacucha.
+City of Langford council: Mayor Goodmanson, with Councillors Guiry, Harder, Wagner and Yacucha.
 Kiedyk, Watmough, Stohmann, Dillabaugh, Bowbyes, Hutchins.
 Westshore, Goldstream, Bear Mountain, Happy Valley, Walfred Road, Colwood, Highlands.
