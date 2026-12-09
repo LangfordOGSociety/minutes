@@ -131,8 +131,9 @@ describe("poller", () => {
   it("checks every 5 minutes on a meeting day", async (t) => {
     const src = await fakeSource(t);
     const { feeds, poller } = setup(t);
-    const now = new Date("2026-12-08T18:00:00Z");   // 11:00 in Vancouver
-    src.state.meetings = [{ id: "m1", title: "Council", start: "2026-12-09T00:30:00Z" }];   // 17:30 the same day
+    // "Today" is the real day (the run's end is stamped from the clock), so the meeting is today whatever day this runs: a fixed date stopped passing once it was over.
+    const now = new Date();
+    src.state.meetings = [{ id: "m1", title: "Council", start: now.toISOString() }];
     const f = feeds.create({ name: "F", parser: "test-json", config: { url: src.url }, slugPrefix: "f", intervalMin: 60 });
     await poller.run(f.id, "manual", now);
     const g = feeds.get(f.id)!;
