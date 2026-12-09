@@ -464,6 +464,15 @@ captures).
   clip and stopped at its end; none when the sound was deleted), filters by meeting (title or folder), speaker, from/to day (the meeting's, server tz) and
   source, and Remove (`DELETE /api/admin/voices/samples/:id` = `Voices.excludeSample`): a removed lines-made clip is remembered (`voice_skipped`,
   migration 24) so naming more lines doesn't bring it back. Not built: merging or renaming a person from that page.
+- `src/corrections.ts` word corrections per municipality (`/admin/words`, `GET|POST /api/admin/corrections[?scope=]`, `DELETE .../:id`; migration 25
+  `word_corrections`; audited corrections.add/remove): "Lankford" -> "Langford" for the whole municipality (`scope` = the feed's slug prefix, the same
+  scope the taught voices use, `voiceScopes(slug).derived`). APPLIED WHEN SERVING, last, after speaker names and line edits (`fixFile` in
+  `speakers.namedFile` for the JSON / txt / vtt / srt downloads, `fixSegments` for the MCP transcript, a report's shown words and the search index):
+  the files on disk are never changed, removing a rule brings the words back. Whole words only (never inside a longer word), any capitals, a
+  possessive keeps its ending, an ALL-CAPS match gets an all-caps replacement, a phrase may be several words, ONE pass (no chaining). Speaker
+  labels (`<v Name>`, `Name: `, `[hh:mm:ss] Name:` headers, the segment `label`) are left alone: a real person may be called Lankford. The search index
+  re-indexes when a municipality's rules change (`WordFix.stamp` is added to the file's `names_mtime_ms`; `syncSearch(true)` after each change). 300 rules
+  a municipality. Not built: a count of the lines a rule would change, rules that apply to one meeting only.
 - `src/autoname.ts` automatic speaker names: every 2 min (`autoNames` in serve.ts, via background.ts; looks again only when a recording's embeddings,
   transcript or its municipality's roster changed, `Voices.stamp`) a voice still called "Speaker N" whose match with a taught person is
   `suggested` AND scores >= `AUTO_MIN` (0.8, `VOICE_AUTO_MIN`; same person measured 0.93-0.96, different <= 0.47, ONE meeting) gets that name in
@@ -698,7 +707,7 @@ captures).
   `<slug>.speakers.json` to label segments (`zoom_speaker`). Phase 2:
   pyannote diarization (HF_TOKEN in `.env`), voices shown as "Speaker N",
   and a voice gets a Zoom name only on a one-to-one match (`name_speakers`).
-  Repetition gate (`drop_repeats`, `REPEAT_RUN` 5): Whisper loops on applause and crowd noise, one phrase as a run of identical short
+  Prompt-echo gate (`ECHO_RUN` 3, `echoes_prompt`): Whisper also repeats its own vocabulary prompt over quiet stretches ("Mayor Goodmanson." x4, Langford 8 Dec 2026, 1:08:07, three runs of 3-4 in one meeting): a run of 3+ identical segments whose words are a stretch of the prompt is dropped WHOLE (listed in `dropped_repeats`); the council file writes the names as one sentence so there is no short sentence to echo; runs of words not in the prompt ("Aye." x3) are never touched by it. Repetition gate (`drop_repeats`, `REPEAT_RUN` 5): Whisper loops on applause and crowd noise, one phrase as a run of identical short
   segments ("Mayor Goodmanson." x40, Langford 2 Nov 2026: 118 of 661 segments) or one segment that is a phrase repeated. A run of 5+ identical
   segments keeps its first, a looped segment goes; dropped ones are listed in the JSON under `dropped_repeats` (like `dropped_quiet`). Three
   councillors reading one oath (a run of 3) stay.

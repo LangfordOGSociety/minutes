@@ -71,6 +71,7 @@ table.list th { color: var(--muted); font-weight: 600; }
   <a href="/admin/feeds" aria-current="page">Feeds<span class="badge" id="b-review" hidden></span></a>
   <a href="/admin/flags">Reports<span class="badge" id="b-flags" hidden></span></a>
   <a href="/admin/training">Training</a>
+  <a href="/admin/words">Words</a>
 </nav>
 <main>
     <section>

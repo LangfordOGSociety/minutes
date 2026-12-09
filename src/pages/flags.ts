@@ -62,6 +62,7 @@ textarea { width: 100%; min-height: 70px; padding: 8px 10px; border: 1px solid v
   <a href="/admin/feeds">Feeds</a>
   <a href="/admin/flags" aria-current="page">Reports<span class="badge" id="b-flags" hidden></span></a>
   <a href="/admin/training">Training</a>
+  <a href="/admin/words">Words</a>
 </nav>
 <main>
   <section id="sugsec" hidden>

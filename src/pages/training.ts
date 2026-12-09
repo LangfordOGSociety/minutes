@@ -58,6 +58,7 @@ main { padding: 16px 24px 40px; max-width: 1000px; margin: 0 auto; }
   <a href="/admin/feeds">Feeds</a>
   <a href="/admin/flags">Reports</a>
   <a href="/admin/training" aria-current="page">Training</a>
+  <a href="/admin/words">Words</a>
 </nav>
 <main>
   <h2>Training lines</h2>

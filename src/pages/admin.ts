@@ -94,6 +94,7 @@ label.check[hidden] { display: none; }
   <a href="/admin/feeds">Feeds<span class="badge n" id="b-review" hidden></span></a>
   <a href="/admin/flags">Reports<span class="badge n" id="b-flags" hidden></span></a>
   <a href="/admin/training">Training</a>
+  <a href="/admin/words">Words</a>
 </nav>
 <div id="login" role="status"></div>
 

@@ -12,6 +12,7 @@
  * Every pass reads `recordings()` (the server's snapshot of the volume), never a scan of its own. Each is best effort: an error is
  * logged and the timer goes on. `stop()` clears the timers and ends the passes; a pass already running finishes.
  */
+import type { WordFix } from "./corrections.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Audit } from "./audit.js";
@@ -49,6 +50,8 @@ export interface BackgroundDeps {
   recordings: () => Recording[];
   /** Drop the server's snapshots now: something on disk changed under them. */
   invalidate: () => void;
+  /** The word corrections of a recording's municipality (corrections.ts), put into what the search index holds. */
+  fixFor?: (slug: string) => WordFix | null;
   /** After a search index pass: email people whose alerts match (needs mail; the server decides). */
   indexed: () => void;
   /** Transcripts and smaller copies, so a webhook can be sent for ones that finished. */
@@ -78,7 +81,7 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
     let items: Parameters<Search["sync"]>[0];
     let indexed = 0, removed = 0;
     try {
-      items = sched.list().map((j) => ({ recSlug: j.slug, meetingId: j.meetingRef, file: path.join(o.out, j.slug, `${j.slug}.transcript.json`), namesFile: path.join(o.out, j.slug, NAMES_FILE) }))
+      items = sched.list().map((j) => ({ recSlug: j.slug, meetingId: j.meetingRef, file: path.join(o.out, j.slug, `${j.slug}.transcript.json`), namesFile: path.join(o.out, j.slug, NAMES_FILE), fix: d.fixFor?.(j.slug) ?? null }))
         .filter((i) => existsSync(i.file));
     } catch (e) { searchBusy = false; log.warn("indexing transcripts for search failed", e); return; }
     const slice = (): void => {
