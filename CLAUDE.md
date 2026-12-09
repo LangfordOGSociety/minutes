@@ -433,7 +433,7 @@ captures).
 - `src/flags.ts` + `src/edits.ts` + `src/pages/flags.ts` reports on transcript lines (migration 22 `transcript_flags`). ANYONE (no account) reports a
   line from the meeting page (not an embed; `o.flag` -> `addFlag` in common.ts): a reason (Incorrect speaker / Incorrect transcription /
   Out of sync with the video / Private or sensitive information / Offensive or inappropriate / Something else, which needs words) and a
-  comment up to 1000 chars; `POST /api/meetings/:id/flags {index, start, reason, comment}` (10 an hour per client address, `flagsByIp`, a
+  comment up to 500 chars; `POST /api/meetings/:id/flags {index, start, reason, comment}` (30 an hour per client address, `flagsByIp`, a
   hidden `website` field that only a bot fills looks like success and saves nothing, 25 open per line, 500 per recording). The SERVER finds the
   line by its start time in the transcript on disk (the index is a hint) and copies its words and speaker (as shown), so a report still reads
   right after a re-run. Reports are private to admins: no public page or API carries them (a test greps). `/admin/flags` (tab "Reports" with an
