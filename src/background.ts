@@ -114,11 +114,11 @@ export function startBackground(o: BackgroundOpts, d: BackgroundDeps) {
         const rec = r.slug;
         // Recording: from the first part's start to the last part's end (not while a capture still runs).
         // The way in: joining, held in a lobby, let in (or not). One entry per moment, at the time the capture noted it.
-        const WAYS: Record<string, [string, (a: { waitedMs?: number; refused?: boolean }) => string]> = {
+        const WAYS: Record<string, [string, (a: { waitedMs?: number; refused?: boolean; retryInMs?: number }) => string]> = {
           join_started: ["recorder joining", () => ""],
           join_waiting: ["waiting to be let in", () => ""],
           join_admitted: ["let in", (a) => (a.waitedMs && a.waitedMs > 30_000 ? `after ${words(a.waitedMs / 1000)}` : "")],
-          join_not_admitted: ["not let in", (a) => (a.refused ? "The meeting refused the recorder" : a.waitedMs ? `The recorder was not let in after ${words(a.waitedMs / 1000)}` : "The recorder was not let in")],
+          join_not_admitted: ["not let in", (a) => (a.refused ? "The meeting refused the recorder" + (a.retryInMs ? `, trying again in ${words(a.retryInMs / 1000)}` : "") : a.waitedMs ? `The recorder was not let in after ${words(a.waitedMs / 1000)}` : "The recorder was not let in")],
         };
         for (const a of tl.access) {
           const w = WAYS[a.kind], at = when(a.t);

@@ -56,13 +56,17 @@ describe("the way into a meeting, in the capture's own record", () => {
     assert.deepEqual(ev, ["join_attempt", "join_waiting", "join_not_admitted"]);
   });
 
-  it("a platform that refuses the recorder is noted as refused", async (t) => {
+  it("a platform that refuses the recorder is noted as refused, tried again after longer waits, then given up on", async (t) => {
     const out = tmpDir(t);
     (PLATFORMS as Platform[]).push(scripted([State.PREJOIN, State.BLOCKED]));
     t.after(() => { (PLATFORMS as Platform[]).pop(); });
-    await new Capture(config(out, "in-refused", { noShowMs: 60_000 })).run();
-    const no = manifest(out, "in-refused").events.find((e) => e.event === "join_not_admitted")!;
-    assert.equal(no.refused, true);
+    await new Capture(config(out, "in-refused", { noShowMs: 60_000, blockedRetryMs: 20 })).run();
+    const m = manifest(out, "in-refused");
+    const no = m.events.filter((e) => e.event === "join_not_admitted");
+    assert.ok(no.every((e) => e.refused === true));
+    assert.deepEqual(no.map((e) => e.retryInMs), [20, 40, 80, undefined], "doubling waits, three retries, then the last refusal ends it");
+    assert.deepEqual(m.events.filter((e) => e.event === "retry_backoff").map((e) => e.ms), [20, 40, 80], "the wait is the refusal's, not the usual short backoff");
+    assert.equal(m.outcome, "blocked");
   });
 });
 
@@ -80,12 +84,14 @@ describe("the way in, in a meeting's history", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ slug: "lobby-ev", outcome: "not_started", output: null, parts: [], events: [
       { t: ago(40), event: "join_attempt", as: "Eric McNiece" }, { t: ago(39), event: "join_waiting" },
+      { t: ago(20), event: "join_not_admitted", refused: true, retryInMs: 10 * 60_000 },
       { t: ago(10), event: "join_not_admitted", waitedMs: 29 * 60_000 }] }));
     app.checkTranscripts(); app.checkTranscripts();
     const h = (await new Client(base).get("/api/meetings/lobby-ev")).json.history as { kind: string; at: string; detail: string | null }[];
-    assert.deepEqual(h.map((c) => c.kind), ["join_not_admitted", "join_waiting", "join_started"], "once each, newest first");
+    assert.deepEqual(h.map((c) => c.kind), ["join_not_admitted", "join_not_admitted", "join_waiting", "join_started"], "once each, newest first");
     assert.match(h[0].detail ?? "", /not let in after 29 min/);
-    assert.ok(Math.abs(Date.parse(h[2].at) - Date.parse(ago(40))) < 5000, "at the time the capture noted it");
+    assert.match(h[1].detail ?? "", /refused the recorder, trying again in 10 min/, "a refusal says when it will be tried again");
+    assert.ok(Math.abs(Date.parse(h[3].at) - Date.parse(ago(40))) < 5000, "at the time the capture noted it");
     assert.doesNotMatch(JSON.stringify(h), /McNiece|s3cret|87093163922/);
     // Pipeline bookkeeping: on the meeting page, not in the site-wide news.
     const news = (await new Client(base).get("/api/changes?limit=100")).json as { kind: string }[];

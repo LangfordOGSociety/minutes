@@ -56,9 +56,13 @@ export interface Config {
   pollMs: number;
   retryBaseMs: number;
   retryMaxMs: number;
+  blockedRetryMs?: number;  // first wait after the platform refuses the join (a bot check); doubles each time, default 5 min
 }
 
 type SessionResult = "ended" | "interrupted" | "not_started" | "stopped" | "blocked" | "invalid_link" | "email_required" | "archive_failed";
+
+/** A refused join (the platform's bot check) is tried again this many times, each after a longer wait, before the capture gives up as blocked. */
+const BLOCKED_TRIES = 3;
 
 /** A finished video that fails to read this many times is given up on (not retried forever). */
 const ARCHIVE_TRIES = 3;
@@ -113,6 +117,8 @@ export class Capture {
     this.writeManifest();
   }
 
+  private blockedTries = 0;      // refused joins so far (nothing recorded yet)
+  private blockedWaitMs = 0;     // the wait the next retry should take instead of the usual backoff
   private invalidSeen = false;   // the platform said "invalid" at least once with nothing recorded yet
   private audioOnly = false;   // the parts hold sound only (RecorderInput.audioOnly)
 
@@ -207,7 +213,8 @@ export class Capture {
         break;
       }
 
-      const backoff = Math.min(cfg.retryMaxMs, cfg.retryBaseMs * 2 ** Math.min(attempt - 1, 6));
+      const backoff = this.blockedWaitMs || Math.min(cfg.retryMaxMs, cfg.retryBaseMs * 2 ** Math.min(attempt - 1, 6));
+      this.blockedWaitMs = 0;
       this.event("retry_backoff", { ms: backoff });
       await this.waker.wait(backoff);
     }
@@ -275,6 +282,14 @@ export class Capture {
       if (st === State.IN_MEETING && !seen.admitted) { seen.admitted = true; this.event("join_admitted", seen.waiting ? { waitedMs: now - waitStarted } : {}); }
 
       if (st === State.ENDED) return "ended";
+      if (st === State.BLOCKED && !this.parts.length && !cfg.archive && this.blockedTries < BLOCKED_TRIES && now < cfg.start.getTime() + cfg.noShowMs) {
+        // A bot check can pass later, but hammering it makes it worse: wait longer each time (5, 10, 20 min), a few times at most.
+        const wait = (cfg.blockedRetryMs ?? 5 * 60_000) * 2 ** this.blockedTries++;
+        this.event("join_not_admitted", { refused: true, retryInMs: wait, attempt: this.blockedTries });
+        this.event("blocked", { retrying: true, hint: `${this.platform.label} refused the join (a bot check); trying again in ${Math.round(wait / 60_000)} min` });
+        this.blockedWaitMs = wait;
+        return "interrupted";
+      }
       if (st === State.BLOCKED) {
         this.event("join_not_admitted", { refused: true });
         // Retrying won't help; it needs a (fresh) signed-in session.
