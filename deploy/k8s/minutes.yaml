@@ -134,6 +134,8 @@ spec:
           env:
             # Off: a debug dump includes the frame URL, and a Zoom link carries the passcode.
             - { name: CAPTURE_DEBUG, value: "0" }
+            # The name the recorder joins meetings under (jobs still named "Recorder" use it too).
+            - { name: CAPTURE_NAME, value: "Eric McNiece" }
             - name: CAPTURE_NOTIFY_URL
               valueFrom: { secretKeyRef: { name: minutes, key: CAPTURE_NOTIFY_URL, optional: true } }
             - name: CAPTURE_EMAIL

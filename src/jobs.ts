@@ -133,6 +133,9 @@ export function forwardLines(stream: Readable, tag: string, write: (s: string) =
   rl.on("error", () => { /* the stream ended badly: the file copy has what there is */ });
 }
 
+// Jobs made before the join name was configurable carry this; they join under the configured default instead.
+const LEGACY_NAME = "Recorder";
+
 export class Scheduler {
   private jobs: Job[] = [];
   readonly meetings: Meetings;
@@ -603,7 +606,7 @@ export class Scheduler {
     const auth = this.o.authFor ? this.o.authFor(platformId) : this.o.auth;
     const args = [
       this.o.entry,
-      "--start", j.start, "--slug", j.slug, "--name", j.name,
+      "--start", j.start, "--slug", j.slug, "--name", j.name === LEGACY_NAME ? this.o.defaultName : j.name,
       "--out", this.o.out, "--lead-min", String(this.o.leadMs / 60_000), "--method", method,
       ...(isArchive(j.link) ? ["--archive"] : []),
       ...(auth ? ["--auth", auth] : []),
