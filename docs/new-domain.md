@@ -48,3 +48,35 @@ What is tied to the host name, found in the code:
 Rollback: re-apply the old public.yaml and delete `minutes-old-host` and
 `redirect-to-opengovlangford` (`kubectl -n minutes delete ingressroute minutes-old-host middleware redirect-to-opengovlangford`);
 set `PUBLIC_URL` back if step 4 was done.
+
+## Hiding the home IP (Cloudflare Tunnel)
+
+`*.emc2.build` and a DNS-only `minutes.opengovlangford.org` both put the home IP in public DNS. To keep
+it out of DNS for this site, the new host goes through a Cloudflare Tunnel (`deploy/k8s/tunnel.yaml`):
+`cloudflared` makes an outbound connection and carries requests to the web Service, so nothing inbound is
+needed for it and the DNS record is a proxied CNAME to `<tunnel id>.cfargotunnel.com`.
+
+Replaces step 1's "DNS-only record" (the certificate from step 1 is not used for tunnel traffic:
+Cloudflare presents its own certificate to visitors; it only matters for the old host and the LAN).
+
+1. Cloudflare Zero Trust > Networks > Tunnels > Create a tunnel (cloudflared), name `minutes`. Copy the token.
+   Public hostname: `minutes.opengovlangford.org` -> HTTP `minutes.minutes.svc.cluster.local:8080`. Cloudflare
+   creates the proxied DNS record itself.
+2. `kubectl -n minutes create secret generic cloudflared --from-literal=TUNNEL_TOKEN=<token>`, then
+   `kubectl apply -f deploy/k8s/minutes.yaml -f deploy/k8s/tunnel.yaml`. (minutes.yaml's NetworkPolicy now
+   lets the cloudflared pods reach port 8080; that is a policy change, the web pod does not restart.)
+3. Check `https://minutes.opengovlangford.org/`: a page, a video with Range, signing in (the `__Host-` cookie
+   needs the app to see https: Cloudflare sends `X-Forwarded-Proto: https`), and that the audit log / a
+   rate-limit counter show YOUR address, not a 10.42.x.x one (`kubectl -n minutes logs deploy/minutes -c capture`
+   with LOG_USER_AGENT access lines, or the admin audit log after a sign-in).
+4. Continue with step 3 (redirect) and step 4 (`PUBLIC_URL`). The old host's redirect can stay on Traefik, or
+   be a Cloudflare Redirect Rule on a proxied `minutes.emc2.build` (no origin involved at all).
+
+What the IP still shows through: any DNS-only `emc2.build` name (the wildcard, `*.lab`), mail headers if
+the server ever mails directly (it submits through Cloudflare Email, so no), and anything that connects
+out and publishes its address. Proxy or remove the wildcard for `emc2.build` to close the first.
+
+Not in this path: Traefik's `public-ratelimit` (20 requests/s per client). The app keeps its own limits
+(sign-in, reports, search, MCP, downloads); add a Cloudflare rate limiting rule if the site needs more.
+Cloudflare's terms limit serving mostly large video through the free proxy: check them for the plan in use
+before sending the video through the tunnel; the alternative is to keep `/media` on a DNS-only host.

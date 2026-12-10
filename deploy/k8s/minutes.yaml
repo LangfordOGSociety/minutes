@@ -325,7 +325,7 @@ spec:
   selector: { app: minutes }
   ports: [{ name: http, port: 8080, targetPort: http }, { name: metrics, port: 9464, targetPort: metrics }]
 ---
-# Only Traefik may reach the web pod's port (and only Prometheus, in monitoring, its metrics port). TRUSTED_PROXIES trusts the whole pod network for X-Forwarded-For, which is safe
+# Only Traefik (and the cloudflared tunnel pods, tunnel.yaml) may reach the web pod's port (and only Prometheus, in monitoring, its metrics port). TRUSTED_PROXIES trusts the whole pod network for X-Forwarded-For, which is safe
 # only while nothing else in the cluster can open a connection to this port. Egress and the kubelet's probes are unaffected.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -338,6 +338,9 @@ spec:
   ingress:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: traefik-system } }
+      ports: [{ port: 8080, protocol: TCP }]
+    - from:
+        - podSelector: { matchLabels: { app: cloudflared } }
       ports: [{ port: 8080, protocol: TCP }]
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
