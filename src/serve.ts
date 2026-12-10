@@ -123,6 +123,7 @@ import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSy
 import http from "node:http";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { ctlHandler, listenCtl } from "./ctl.js";
 import { Accounts, AccountError, FailureLimiter, SESSION_MAX_AGE_S, capsFor, checkEmail, checkNewPassword, type Capability, type User } from "./accounts.js";
 import { Audit, type Actor } from "./audit.js";
 import { NightlyBackup, type NightlyOpts } from "./backup.js";
@@ -187,6 +188,8 @@ import { SLUG_RE, logger, notify, setOperatorSink } from "./util.js";
 const log = logger("web");
 
 export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
+  /** Unix socket for `minutes ctl` (start / stop / restart a capture from inside the container). Off when unset. */
+  ctlSocket?: string;
   host: string;
   port: number;
   tz: string;
@@ -2530,6 +2533,8 @@ export function createApp(o: ServeOpts, entry: string): App {
 export async function serve(o: ServeOpts, entry: string): Promise<number> {
   const app = createApp(o, entry);
   await new Promise<void>((resolve) => app.server.listen(o.port, o.host, resolve));
+  const ctl = o.ctlSocket ? await listenCtl(o.ctlSocket, ctlHandler(app.sched, app.audit)).catch((e) => { log.warn(`control socket ${o.ctlSocket}: ${(e as Error).message}`); return null; }) : null;
+  if (ctl) log.info(`control socket ${o.ctlSocket} (\`minutes ctl list|start|stop|restart\`)`);
   log.info(`web interface on http://${o.host}:${o.port}/ (admin at /admin; \`minutes user add --admin\` makes an account)`);
   if (o.metricsPort) {
     const ms = app.metricsServer();

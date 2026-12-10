@@ -165,6 +165,13 @@ captures).
   writes the file back itself). State in `<out>/session.json`, banner in the
   page, optional CAPTURE_NOTIFY_URL. Never types a password: re-login stays
   manual (`minutes login`). Also `minutes check-login`.
+- `src/ctl.ts` `minutes ctl list|start <meeting>|stop <capture>|restart <capture>`: control of captures without an admin session, for the operator
+  (or an assistant) running a command inside the container (`kubectl -n minutes exec deploy/minutes -c capture -- node dist/index.js ctl ...`). The
+  server listens on a Unix socket (`CAPTURE_CTL`, default `<tmpdir>/minutes-ctl.sock`, mode 0600, `off` disables), separate from the web port, so
+  nothing on the network reaches it; the filesystem is the credential. `stop` cancels a scheduled capture or stops a running one (it stitches);
+  `restart` adds another attempt at the capture's meeting (`Scheduler.retry`, refused while that capture is running: stop it and let it finish);
+  `start` schedules a capture of a meeting by its page name. Output never includes the link. Audited as actor "ctl" (job.create / job.retry /
+  job.cancel / job.stop).
 - `src/backup.ts` nightly backup (in `serve`, when BACKUP_DIR is set):
   `VACUUM INTO` copy of minutes.db + the saved login into
   `<dir>/minutes-YYYY-MM-DD_HHMM/` with `backup.json` (schema, counts,
