@@ -1,4 +1,5 @@
-# The site, https://minutes.emc2.build/ (#6): the public pages AND the admin
+# The site, https://minutes.opengovlangford.org/ (and still minutes.emc2.build until the
+# redirect in redirect-old-host.yaml is applied; docs/new-domain.md) (#6): the public pages AND the admin
 # (/admin, /api/admin), as the full production deployment will have it. Until
 # 2026-12-01 the admin was left out here (a Traefik 404 from the internet) and
 # lived on the LAN host only, minutes.lab.emc2.build (minutes.yaml), which
@@ -33,7 +34,7 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`minutes.emc2.build`)
+      match: Host(`minutes.emc2.build`) || Host(`minutes.opengovlangford.org`)
       middlewares: [{ name: public-ratelimit }]
       services: [{ name: minutes, port: http }]
   tls:
@@ -47,5 +48,5 @@ metadata:
   namespace: minutes
 spec:
   secretName: minutes-public-tls
-  dnsNames: [minutes.emc2.build]
+  dnsNames: [minutes.emc2.build, minutes.opengovlangford.org]
   issuerRef: { name: letsencrypt-prod, kind: ClusterIssuer }
