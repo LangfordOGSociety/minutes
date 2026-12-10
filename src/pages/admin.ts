@@ -323,7 +323,9 @@ function renderRecs(recs) {
       (r.videoBytes ? " · " + mb(r.videoBytes) : "") + (r.audioGone ? " · sound deleted after the transcript (the video is on YouTube)" : r.audioOnly ? " · sound only (the video is on YouTube)" : "") + (r.video ? "" : r.active ? " · recording now" : " · no video") +
       (recTranscript(r) ? " · " + recTranscript(r) : "") +
       (r.public ? "" : " · not public");
+    var liveJob = r.active ? lastJobs.filter(function (j) { return j.slug === r.slug && (j.status === "running" || j.status === "stopping"); })[0] : null;
     var actions = el("div", { "class": "actions" },
+      liveJob ? el("button", { text: watching === liveJob.id ? "Watching" : "Watch", on: { click: function () { watch(liveJob.id); } } }) : null,
       r.video ? el("button", { text: selectedRec === r.slug ? "Playing" : "Play", on: { click: function () { playRec(r); } } }) : null,
       r.video && r.transcript && (r.transcript.status === "done" || r.transcript.status === "failed") ? el("button", { text: r.transcript.status === "failed" ? "Retry transcript" : "Transcribe again", on: { click: function () {
         if (!confirm("Ask the transcriber to do " + recName(r) + " again? The current transcript stays until the new one replaces it.")) return;
@@ -428,9 +430,17 @@ function listApi(url) {
     });
   });
 }
+// /admin?watch=<folder> (the meeting page's "Watch the recorder" link) opens that capture's live view once.
+var wantWatch = new URLSearchParams(location.search).get("watch");
+function openWatch() {
+  if (!wantWatch) return;
+  var j = lastJobs.filter(function (x) { return x.slug === wantWatch && (x.status === "running" || x.status === "stopping"); })[0];
+  wantWatch = null;
+  if (j) watch(j.id);
+}
 function refresh() {
   return Promise.all([aapi("GET", "/api/admin/jobs?limit=20"), listApi("/api/admin/recordings?limit=" + recLimit)])
-    .then(function (d) { lastRecs = d[1].rows; recTotal = d[1].total; renderJobs(d[0]); renderRecs(d[1].rows); renderOverview(); refreshLogin(); if (!auditOlder) loadAudit(); })
+    .then(function (d) { lastRecs = d[1].rows; recTotal = d[1].total; renderJobs(d[0]); renderRecs(d[1].rows); renderOverview(); refreshLogin(); if (!auditOlder) loadAudit(); openWatch(); })
     .catch(function (e) { fill(document.getElementById("jobs"), el("div", { "class": "empty", text: "Can't reach the server: " + e.message })); });
 }
 
