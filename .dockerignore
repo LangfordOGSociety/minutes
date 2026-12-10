@@ -1,0 +1,10 @@
+node_modules
+dist
+recordings
+data
+auth
+.env
+.env.*
+.test-build
+test
+backups

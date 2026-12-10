@@ -1,0 +1,52 @@
+# The site, https://minutes.opengovlangford.org/ (and still minutes.emc2.build until the
+# redirect in redirect-old-host.yaml is applied; docs/new-domain.md) (#6): the public pages AND the admin
+# (/admin, /api/admin), as the full production deployment will have it. Until
+# 2026-12-01 the admin was left out here (a Traefik 404 from the internet) and
+# lived on the LAN host only, minutes.lab.emc2.build (minutes.yaml), which
+# still serves it. What guards the admin on the internet is the app: every
+# admin route needs an admin session; sign-in failures are limited per client
+# address (30 per 15 min) and per account (10 per 15 min); writes need a
+# same-origin request; the session cookie is Secure and __Host- prefixed;
+# and the rate limit below applies to it too.
+#
+# DNS: the DNS-only *.emc2.build wildcard points at the home IP, so viewers
+# stream from the homelab. Traefik's service is externalTrafficPolicy
+# Local, so it sees real client addresses and passes them in
+# X-Forwarded-For; the app believes that header only from TRUSTED_PROXIES
+# (the pod network, minutes.yaml).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: public-ratelimit
+  namespace: minutes
+spec:
+  rateLimit:
+    average: 20
+    burst: 100
+    period: 1s
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: minutes-public
+  namespace: minutes
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`minutes.emc2.build`) || Host(`minutes.opengovlangford.org`)
+      middlewares: [{ name: public-ratelimit }]
+      services: [{ name: minutes, port: http }]
+  tls:
+    secretName: minutes-public-tls
+---
+# Issued directly (no Ingress needed). Reuses the existing secret.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: minutes-public
+  namespace: minutes
+spec:
+  secretName: minutes-public-tls
+  dnsNames: [minutes.emc2.build, minutes.opengovlangford.org]
+  issuerRef: { name: letsencrypt-prod, kind: ClusterIssuer }
