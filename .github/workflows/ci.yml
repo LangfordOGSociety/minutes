@@ -44,7 +44,9 @@ jobs:
         with:
           version: 'v1.31.0'
       - name: Render k8s manifests
-        run: kubectl kustomize deploy/k8s > /dev/null
+        run: |
+          kubectl kustomize deploy/k8s > /dev/null
+          kubectl kustomize deploy/k8s-local.example > /dev/null
 
   # Unit tests, plus the recorder/stitch tests against real ffmpeg and the
   # media guard and page classifier in Playwright's Chromium. Always on a

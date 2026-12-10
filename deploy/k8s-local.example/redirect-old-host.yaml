@@ -1,6 +1,6 @@
-# Step 3 of docs/new-domain.md. NOT in kustomization.yaml on purpose: apply it by hand
-# (`kubectl apply -f deploy/k8s/redirect-old-host.yaml`) only once https://minutes.opengovlangford.org/
-# answers, and change public.yaml's route to the new host alone in the same step (an IngressRoute
+# Step 3 of docs/new-domain.md. NOT in this overlay's resources on purpose: add it there (and drop the
+# old host from the patches in kustomization.yaml) only once https://minutes.opengovlangford.org/
+# answers, in the same step (an IngressRoute
 # that still matches the old host would win over this one if it has a longer rule; this one has
 # priority 100 so it wins either way).
 #
@@ -28,9 +28,19 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`minutes.emc2.build`)
+      match: Host(`minutes.example.net`)
       priority: 100
       middlewares: [{ name: redirect-to-opengovlangford }]
       services: [{ name: minutes, port: http }]
   tls:
-    secretName: minutes-public-tls
+    secretName: minutes-old-host-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: minutes-old-host
+  namespace: minutes
+spec:
+  secretName: minutes-old-host-tls
+  dnsNames: [minutes.example.net]
+  issuerRef: { name: letsencrypt-prod, kind: ClusterIssuer }

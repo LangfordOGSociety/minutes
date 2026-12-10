@@ -1,0 +1,64 @@
+# LAN host: the public site plus the admin (/admin, admin account needed).
+# The public host is public.yaml.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: lan-only
+  namespace: minutes
+spec:
+  ipAllowList:
+    sourceRange: ["192.168.0.0/16"]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-from-zoom
+  namespace: minutes
+spec:
+  redirectRegex:
+    permanent: true
+    regex: ^https?://[^/]+/?(.*)
+    replacement: https://minutes.lan.example.net/${1}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minutes
+  namespace: minutes
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: minutes-lan-only@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{ hosts: [minutes.lan.example.net], secretName: minutes-lab-tls }]
+  rules:
+    - host: minutes.lan.example.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: minutes, port: { name: http } } }
+---
+# An old LAN name redirecting to the current one (LAN only too). Delete if you have none.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: redirect-zoom-lab
+  namespace: minutes
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: minutes-lan-only@kubernetescrd,minutes-redirect-from-zoom@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{ hosts: [old-name.lan.example.net], secretName: zoom-lab-redirect-tls }]
+  rules:
+    - host: old-name.lan.example.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: minutes, port: { name: http } } }

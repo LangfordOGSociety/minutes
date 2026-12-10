@@ -3,8 +3,8 @@
 Status: done 2026-11-24 (15:35-15:48 Pacific), steps 1-4 and the redirect. Public host (step 5) held until #5/#6. Images were copied in the registry from `zoom-capture:9d03617`, not rebuilt.
 
 Goal: retire the `zoom-capture` namespace and run the same app as
-`minutes`, privately at `minutes.lab.emc2.build` (LAN) and publicly at
-`minutes.emc2.build` (through Cloudflare), without losing recordings,
+`minutes`, privately at `minutes.lan.example.net` (LAN) and publicly at
+`minutes.example.net` (through Cloudflare), without losing recordings,
 `jobs.json` or the saved Zoom login.
 
 ## What's there now
@@ -15,7 +15,7 @@ Goal: retire the `zoom-capture` namespace and run the same app as
 | volume | PVC `data`, 200Gi `csi-rbd-sc` (Ceph RBD), **reclaim policy `Delete`** |
 | on the volume | `recordings/` ~3 GB (2 recordings, `jobs.json`, `session.json`), `auth/zoom-auth.json` (refreshed in place, newer than the secret), `models/` ~1.9 GB |
 | secrets | `zoom-capture` (HF_TOKEN only), `zoom-auth` (seed login, older copy), `dev-registry-pull`, `zoom-capture-tls` |
-| ingress | `zoom.lab.emc2.build`, LAN only (`lan-only` ipAllowList) |
+| ingress | `old-name.lan.example.net`, LAN only (`lan-only` ipAllowList) |
 | scheduled | one job, `meeting-20261124-1730` (17:30 Pacific, 2026-11-24) |
 
 **Deleting the namespace deletes the volume and everything on it** (reclaim
@@ -42,8 +42,8 @@ Never run both deployments at once (two schedulers would both join).
 ### 0. Build and push the renamed images
 
     TAG=$(git rev-parse --short HEAD)
-    docker buildx build --platform linux/amd64 -t registry.lab.emc2.build/minutes:$TAG --push .
-    docker buildx build --platform linux/amd64 -t registry.lab.emc2.build/minutes-transcriber:$TAG --push transcriber
+    docker buildx build --platform linux/amd64 -t registry.lan.example.net/minutes:$TAG --push .
+    docker buildx build --platform linux/amd64 -t registry.lan.example.net/minutes-transcriber:$TAG --push transcriber
 
 ### 1. Stash secrets and data (outside the repo)
 
@@ -74,7 +74,7 @@ Check: PV `Available`, reclaim `Retain`.
 Same pod as today, renamed. Changes from `zoom-capture.yaml`:
 
 - namespace, labels, deployment, service: `minutes`
-- images `registry.lab.emc2.build/minutes` and `.../minutes-transcriber`
+- images `registry.lan.example.net/minutes` and `.../minutes-transcriber`
 - PVC `data` with `volumeName: <the old PV>`, same class and size
 - secrets `minutes` (from `.env`) and `minutes-zoom-auth` (seed)
 - `setup.sh`: `NS=minutes`, new secret names, new URL; kustomization image names
@@ -85,9 +85,9 @@ Ingresses and middlewares:
 
 | host | middlewares | notes |
 |---|---|---|
-| `minutes.lab.emc2.build` | `lan-only` (192.168.0.0/16), http->https | full UI, as today |
-| `zoom.lab.emc2.build` | redirect to `minutes.lab.emc2.build` | optional, keeps old bookmarks working (utensil-maker pattern) |
-| `minutes.emc2.build` | `cloudflare-only` ipAllowList, `ratelimit` keyed on `CF-Connecting-IP`, http->https | see "Public host" below |
+| `minutes.lan.example.net` | `lan-only` (192.168.0.0/16), http->https | full UI, as today |
+| `old-name.lan.example.net` | redirect to `minutes.lan.example.net` | optional, keeps old bookmarks working (utensil-maker pattern) |
+| `minutes.example.net` | `cloudflare-only` ipAllowList, `ratelimit` keyed on `CF-Connecting-IP`, http->https | see "Public host" below |
 
 All with `cert-manager.io/cluster-issuer: letsencrypt-prod`.
 
@@ -98,17 +98,17 @@ All with `cert-manager.io/cluster-issuer: letsencrypt-prod`.
 Check:
 - PVC `Bound` to the old PV; pod `2/2`
 - `/recordings` lists both recordings and `jobs.json` (scheduled jobs still there)
-- web UI on `minutes.lab.emc2.build`: recordings play, Zoom login "ok"
+- web UI on `minutes.lan.example.net`: recordings play, Zoom login "ok"
   after "Check now"
 - transcriber log: models found on the volume, no download
-- from outside the LAN, `minutes.lab.emc2.build` is refused
+- from outside the LAN, `minutes.lan.example.net` is refused
 
 ### 5. Public host
 
 **Blocker:** the server has no public/admin split yet (#5, #6). Today's
 page and API are the admin UI: anyone who reaches it can make the
 signed-in Zoom account join meetings, see the bot's live screen and logs,
-and `CAPTURE_WEB_TOKEN` isn't set. So `minutes.emc2.build` must not route
+and `CAPTURE_WEB_TOKEN` isn't set. So `minutes.example.net` must not route
 to the app as it is. Options:
 
 1. **Hold the public route until #5/#6 ship (recommended).** Do DNS, the
@@ -121,7 +121,7 @@ to the app as it is. Options:
    public.
 
 DNS and Cloudflare:
-- `minutes.emc2.build` currently resolves straight to the home IP (not
+- `minutes.example.net` currently resolves straight to the home IP (not
   proxied), unlike `utensil` / `music`. Add a **proxied** record in
   Cloudflare, otherwise the `cloudflare-only` allowlist refuses everyone.
 - Cloudflare's CDN terms restrict serving video or large files from the

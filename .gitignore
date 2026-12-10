@@ -13,3 +13,5 @@ __pycache__/
 .env.*
 .test-build/
 backups/
+# This installation's overlay (hosts, addresses): deploy/k8s-local.example is the template.
+deploy/k8s-local/

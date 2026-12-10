@@ -144,9 +144,9 @@ describe("handing a sign-in over with a one-time code", () => {
   });
 
   it("only https addresses (or this computer) receive a session", () => {
-    assert.equal(uploadBase("https://minutes.emc2.build/admin"), "https://minutes.emc2.build");
+    assert.equal(uploadBase("https://minutes.example.org/admin"), "https://minutes.example.org");
     assert.equal(uploadBase("http://localhost:8080"), "http://localhost:8080");
-    for (const bad of ["http://minutes.emc2.build", "ftp://x.example", "nope", "https://u:p@minutes.emc2.build"]) assert.throws(() => uploadBase(bad), bad);
+    for (const bad of ["http://minutes.example.org", "ftp://x.example", "nope", "https://u:p@minutes.example.org"]) assert.throws(() => uploadBase(bad), bad);
   });
 
   async function world(t: TestContext) {

@@ -40,11 +40,18 @@ if [ -f auth/zoom-auth.json ]; then
     --dry-run=client -o yaml | $K apply -f -
 fi
 
-# Manifests, pinned to this tag.
+# Manifests, pinned to this tag. This installation's overlay (deploy/k8s-local,
+# gitignored; template deploy/k8s-local.example) wins over the plain base.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-cp deploy/k8s/*.yaml "$tmp"/
-sed -i.bak "s/newTag: .*/newTag: \"$TAG\"/" "$tmp/kustomization.yaml"
-$K apply -k "$tmp"
+mkdir "$tmp/k8s"; cp deploy/k8s/*.yaml "$tmp/k8s"/
+sed -i.bak "s/newTag: .*/newTag: \"$TAG\"/" "$tmp/k8s/kustomization.yaml"
+if [ -d deploy/k8s-local ]; then
+  cp -R deploy/k8s-local "$tmp/k8s-local"
+  $K apply -k "$tmp/k8s-local"
+else
+  echo "no deploy/k8s-local overlay: applying the base only (no LAN host, no OPERATOR_EMAIL)"
+  $K apply -k "$tmp/k8s"
+fi
 $K rollout status deploy/minutes -n $NS --timeout=10m
 
 if [ "${REPLACE_LOGIN:-0}" = 1 ] && [ -f auth/zoom-auth.json ]; then
@@ -52,4 +59,4 @@ if [ "${REPLACE_LOGIN:-0}" = 1 ] && [ -f auth/zoom-auth.json ]; then
   $K exec -i -n $NS -c capture "$pod" -- sh -c 'umask 077; cat > /auth/zoom-auth.json' < auth/zoom-auth.json
   echo "replaced the pod's Zoom login; press Check now on the page"
 fi
-echo "open https://minutes.lab.emc2.build/ (LAN only)"
+echo "open https://minutes.opengovlangford.org/ (or your LAN host)"

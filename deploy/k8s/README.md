@@ -29,8 +29,9 @@ videos, transcripts, `minutes.db`. Measured on the 2026-11-24 meeting (45.8
 min): the three transcription steps took 3.0 min on the GPU vs 70 min on
 k3s-04's CPU (`transcriber/bench.py`, see "Benchmark" below).
 
-Web UI at https://minutes.lab.emc2.build/ (zoom.lab.emc2.build redirects),
-LAN only (Traefik `ipAllowList` 192.168.0.0/16). Capture admin needs an
+Web UI at https://minutes.opengovlangford.org/ (`public.yaml`), and on a LAN-only host if the
+installation's overlay adds one (Traefik `ipAllowList` 192.168.0.0/16; see "This installation's
+overlay" below). Capture admin needs an
 admin account; create the first one in the pod:
 
     kubectl -n minutes exec deploy/minutes -c capture -- node /app/dist/index.js user add --admin you@example.com
@@ -143,7 +144,7 @@ it. After a fresh namespace, re-set the repo secret:
   namespace, 2026-11-24, see MIGRATION.md): deleting the PVC or namespace
   keeps the data, and `minutes.yaml` binds the PVC to that PV by name.
 - Mail (#32): sign-up and reset codes go out through Cloudflare Email
-  Service as `minutes@emc2.build` (`smtp.mx.cloudflare.net:465`, user
+  Service as the overlay's `MAIL_FROM` (`smtp.mx.cloudflare.net:465`, user
   `api_token`), like Alertmanager's alerts. Put a Cloudflare API token with
   Email Sending in `.env` as `SMTP_PASSWORD` and run `setup.sh`; the pod
   reads `SMTP_URL` and `SMTP_PASSWORD` from the `minutes` secret, and mail
@@ -151,10 +152,10 @@ it. After a fresh namespace, re-set the repo secret:
 
       kubectl -n minutes exec deploy/minutes -c capture -- node /app/dist/index.js mail-test you@example.com
 
-- Public host `minutes.emc2.build` (`public.yaml`, #6): the public site
+- Public host `minutes.opengovlangford.org` (`public.yaml`, #6): the public site
   (published recordings, transcripts, live drafts, sign-in) and, since
   2026-12-01, the admin (`/admin`, `/api/admin`), as the full production
-  deployment will have it; the LAN host (`minutes.lab.emc2.build`) serves
+  deployment will have it; a LAN host from the overlay serves
   both too. The admin is guarded by the app (admin session, sign-in failure
   limits per client address and per account). Rate limited (20/s, burst 100). The app trusts X-Forwarded-For only from the
   pod network (`TRUSTED_PROXIES`), so sign-in limits apply per real client.
@@ -167,3 +168,18 @@ it. After a fresh namespace, re-set the repo secret:
 
   The new `minutes-public` Certificate reuses the `minutes-public-tls`
   secret, so TLS doesn't drop.
+
+## This installation's overlay
+
+`deploy/k8s` is the project's base: the public host and settings any
+installation shares. What belongs to one installation (a LAN-only admin host,
+an old address still served during a move, the mail sender, the operator's
+email) goes in a kustomize overlay at `deploy/k8s-local`, which is gitignored.
+Start from the template:
+
+    cp -R deploy/k8s-local.example deploy/k8s-local   # then fill in the hosts and addresses
+    kubectl kustomize deploy/k8s-local                 # check it renders
+    deploy/k8s/setup.sh                                # applies the overlay when it exists
+
+Apply it by hand with `kubectl apply -k deploy/k8s-local`. Without an overlay,
+`setup.sh` applies the base alone. CI checks that the base and the template render.

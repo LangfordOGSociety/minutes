@@ -178,8 +178,8 @@ Mail goes out over SMTP with implicit TLS:
 
     SMTP_URL=smtps://api_token@smtp.mx.cloudflare.net:465   # user in the URL
     SMTP_PASSWORD=<Cloudflare API token with Email Sending>
-    MAIL_FROM="minutes <minutes@emc2.build>"                 # an onboarded domain
-    PUBLIC_URL=https://minutes.emc2.build                    # for the emails
+    MAIL_FROM="minutes <minutes@example.org>"                # an onboarded domain
+    PUBLIC_URL=https://minutes.example.org                   # for the emails
 
 `minutes mail-test you@example.com` sends a test message. Without
 `SMTP_URL`, sign-up and reset are off and admins make accounts.

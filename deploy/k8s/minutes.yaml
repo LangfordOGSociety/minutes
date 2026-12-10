@@ -146,10 +146,10 @@ spec:
               valueFrom: { secretKeyRef: { name: minutes, key: SMTP_URL, optional: true } }
             - name: SMTP_PASSWORD
               valueFrom: { secretKeyRef: { name: minutes, key: SMTP_PASSWORD, optional: true } }
-            - { name: MAIL_FROM, value: "minutes <minutes@emc2.build>" }
-            - { name: PUBLIC_URL, value: "https://minutes.emc2.build" }
-            # Also email the operator's messages (captures, transcripts, login, backups, feeds): set to your address.
-            - { name: OPERATOR_EMAIL, value: "emcniece@gmail.com" }
+            # The sender's domain must be onboarded for sending. OPERATOR_EMAIL (also email the
+            # operator's messages: captures, transcripts, login, backups, feeds) is set by the local overlay.
+            - { name: MAIL_FROM, value: "minutes <minutes@opengovlangford.org>" }
+            - { name: PUBLIC_URL, value: "https://minutes.opengovlangford.org" }
             # Traefik runs in the pod network; only its X-Forwarded-For counts. The NetworkPolicy below keeps every other pod off the port.
             - { name: TRUSTED_PROXIES, value: 10.42.0.0/16 }
             # Nightly after 03:00 local, kept 14 days (BACKUP_KEEP_DAYS).
@@ -345,68 +345,3 @@ spec:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
       ports: [{ port: 9464, protocol: TCP }]
----
-# LAN host: the public site plus the admin (/admin, admin account needed).
-# The public host, minutes.emc2.build, is public.yaml.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: lan-only
-  namespace: minutes
-spec:
-  ipAllowList:
-    sourceRange: ["192.168.0.0/16"]
----
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: redirect-from-zoom
-  namespace: minutes
-spec:
-  redirectRegex:
-    permanent: true
-    regex: ^https?://[^/]+/?(.*)
-    replacement: https://minutes.lab.emc2.build/${1}
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: minutes
-  namespace: minutes
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-    traefik.ingress.kubernetes.io/router.middlewares: minutes-lan-only@kubernetescrd
-spec:
-  ingressClassName: traefik
-  tls: [{ hosts: [minutes.lab.emc2.build], secretName: minutes-lab-tls }]
-  rules:
-    - host: minutes.lab.emc2.build
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend: { service: { name: minutes, port: { name: http } } }
----
-# Old bookmarks: zoom.lab.emc2.build -> minutes.lab.emc2.build (LAN only too).
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: redirect-zoom-lab
-  namespace: minutes
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-    traefik.ingress.kubernetes.io/router.middlewares: minutes-lan-only@kubernetescrd,minutes-redirect-from-zoom@kubernetescrd
-spec:
-  ingressClassName: traefik
-  tls: [{ hosts: [zoom.lab.emc2.build], secretName: zoom-lab-redirect-tls }]
-  rules:
-    - host: zoom.lab.emc2.build
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend: { service: { name: minutes, port: { name: http } } }
