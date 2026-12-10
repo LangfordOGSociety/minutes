@@ -4,6 +4,7 @@ process.env.TZ ??= "America/Vancouver";
 
 import { parseRate } from "./throttle.js";
 import { existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -175,6 +176,30 @@ if (process.argv[2] === "login" || process.argv[2] === "check-login") {
   const r = await checkLogin(file, kind);
   console.log(`${r.state}: ${r.detail}`);
   process.exit(r.state === "ok" ? 0 : 1);
+}
+
+/** Where the server's control socket is (`minutes ctl`): CAPTURE_CTL, "off" to disable. */
+function ctlSocketPath(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.CAPTURE_CTL === "off") return undefined;
+  return env.CAPTURE_CTL || path.join(os.tmpdir(), "minutes-ctl.sock");
+}
+
+if (process.argv[2] === "ctl") {
+  const [, , , cmd, ref] = process.argv;
+  const { ctlRequest } = await import("./ctl.js");
+  const sock = ctlSocketPath(process.env) ?? "";
+  const usage = "usage: minutes ctl list | start <meeting> | stop <capture> | restart <capture>\n  <capture> is a folder name or id (`list` shows them); <meeting> is a meeting's page name (/m/<name>)";
+  if (!cmd || (cmd !== "list" && !ref)) { console.error(usage); process.exit(2); }
+  if (!["list", "start", "stop", "restart"].includes(cmd)) { console.error(usage); process.exit(2); }
+  try {
+    const r = cmd === "list" ? await ctlRequest(sock, "GET", "/jobs") : await ctlRequest(sock, "POST", "/" + cmd, { ref });
+    if (r.status !== 200) { console.error(`${r.status}: ${r.body.error}`); process.exit(1); }
+    for (const j of r.body.jobs ?? [r.body.job]) console.log(`${j.status.padEnd(10)} ${j.slug}  start ${j.start}${j.outcome ? "  " + j.outcome : ""}  name "${j.name}"  ${j.id}`);
+  } catch (e) {
+    console.error(`can't reach the server's control socket ${sock}: ${(e as Error).message}\n(run this inside the server's container)`);
+    process.exit(1);
+  }
+  process.exit(0);
 }
 
 if (process.argv[2] === "backup" || process.argv[2] === "restore") {
@@ -368,7 +393,7 @@ if (process.argv[2] === "serve") {
     logUserAgent: env.LOG_USER_AGENT === "1",
     metricsPort: env.METRICS_PORT ? n("METRICS_PORT", env.METRICS_PORT, 1) : undefined,
     keepAudioDays: keepAudioEnv(env.KEEP_AUDIO_DAYS),
-    out: v.out!, auth: v.auth ?? null, teamsAuth: env.TEAMS_AUTH || undefined, defaultName: v.name!,
+    ctlSocket: ctlSocketPath(env), out: v.out!, auth: v.auth ?? null, teamsAuth: env.TEAMS_AUTH || undefined, defaultName: v.name!,
     leadMs: n("lead-min", v["lead-min"]) * 60_000, noShowMs: n("no-show-min", v["no-show-min"]) * 60_000,
     maxConcurrent: n("max-jobs", v["max-jobs"], 1),
     width: n("width", env.CAPTURE_WIDTH ?? "1920", 1), height: n("height", env.CAPTURE_HEIGHT ?? "1080", 1),
