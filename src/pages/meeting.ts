@@ -300,7 +300,7 @@ function localInput(iso) {
 function renderAdmin(m) {
   var box = document.getElementById("adminbox");
   if (!ADMIN) { box.hidden = true; fill(box); return; }
-  var key = m.id + "|" + editing;
+  var key = m.id + "|" + editing + "|" + (m.stage === "live");
   if (key === adminKey) return;
   adminKey = key;
   box.className = "adminbox";
@@ -314,7 +314,8 @@ function renderAdmin(m) {
   } } });
   // Closed until asked: the visible action is Open in admin; Edit and Delete sit behind "Edit or delete", out of the public reading order.
   var more = el("details", { "class": "adminmore" }, el("summary", { text: "Edit or delete" }), el("div", { "class": "btns" }, edit, del));
-  fill(box, el("div", { "class": "btns" }, el("strong", { text: "Admin" }), el("a", { href: "/admin#recordings", text: "Open in admin" }), editing ? null : more),
+  fill(box, el("div", { "class": "btns" }, el("strong", { text: "Admin" }), el("a", { href: "/admin#recordings", text: "Open in admin" }),
+    m.stage === "live" && m.recording ? el("a", { href: "/admin?watch=" + encodeURIComponent(m.recording.slug) + "#recordings", text: "Watch the recorder" }) : null, editing ? null : more),
     el("div", { id: "editform" }), msg);
   if (editing) openForm();
 }
