@@ -1,0 +1,9 @@
+# The CI runners' own objects in arc-runners: the persistent BuildKit daemon and the runner scale
+# set's GitHub secret. The scale set itself is the gha-runner-scale-set Helm chart with values.yaml,
+# a second Argo CD Application (homelab repo, argocd/apps/minutes.yaml). The ARC controller, the
+# registry mirror and the other repos' runners stay in the homelab.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - buildkitd.yaml
+  - externalsecret.yaml

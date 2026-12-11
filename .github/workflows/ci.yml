@@ -47,6 +47,11 @@ jobs:
         run: |
           kubectl kustomize deploy/k8s > /dev/null
           kubectl kustomize deploy/k8s-local.example > /dev/null
+          kubectl kustomize deploy/homelab > /dev/null
+          kubectl kustomize deploy/homelab/runners > /dev/null
+          kubectl kustomize deploy/grafana > /dev/null
+          # release.yml rewrites exactly three sha tags here.
+          test "$(grep -cE 'newTag: sha-[0-9a-f]{40}$' deploy/homelab/kustomization.yaml)" -eq 3
 
   # Unit tests, plus the recorder/stitch tests against real ffmpeg and the
   # media guard and page classifier in Playwright's Chromium. Always on a
@@ -87,8 +92,8 @@ jobs:
   # sha-<commit>: nothing deploys a sha tag until release.yml does, after
   # every check has passed.
   #
-  # Where: the persistent BuildKit daemon minutes-buildkitd (homelab
-  # infra/actions-runner-controller/minutes-buildkitd.yaml), which keeps
+  # Where: the persistent BuildKit daemon minutes-buildkitd
+  # (deploy/homelab/runners/buildkitd.yaml), which keeps
   # every layer unpacked between runs. If it can't be reached, buildx in
   # the runner's own dind, which starts empty and pulls cached layers from
   # the registry (buildcache tags) before building on them. The registry
@@ -208,7 +213,7 @@ jobs:
     needs: [check, test, images, encoder-image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
-      contents: read
+      contents: write
       packages: write
     uses: ./.github/workflows/release.yml
     secrets: inherit

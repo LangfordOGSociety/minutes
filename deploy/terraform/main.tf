@@ -1,6 +1,6 @@
 # Cloudflare Tunnel for the public host (docs/new-domain.md, "Hiding the home IP"): the tunnel, its
 # public hostname and the proxied DNS record. cloudflared itself runs in the cluster
-# (deploy/k8s/tunnel.yaml) with the token this outputs. README.md in this folder for the steps.
+# (deploy/homelab/tunnel.yaml, deployed by Argo CD) with the token this outputs. README.md in this folder for the steps.
 
 data "cloudflare_zone" "site" {
   filter = { name = var.zone_name }

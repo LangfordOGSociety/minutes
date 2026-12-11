@@ -1,0 +1,25 @@
+# The homelab installation (https://minutes.opengovlangford.org), deployed by Argo CD from main.
+# The Application lives in the homelab repo (argocd/apps/minutes.yaml) and syncs this folder:
+# a change merged here reaches the cluster within Argo's poll (~3 min). README.md.
+#
+# Images: the tags below are written by .github/workflows/release.yml after its capture guard
+# (scripts/deploy-guard.sh) has waited out any live meeting. Don't hand-edit them on main while a
+# release is waiting, and remember any other change here also restarts pods: merge it between
+# meetings (`minutes ctl list`).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../k8s
+  - lan.yaml
+  - redirect-old-host.yaml
+  - tunnel.yaml
+  - externalsecrets.yaml
+patches:
+  - path: env.yaml
+images:
+  - name: ghcr.io/langfordogsociety/minutes
+    newTag: sha-67f88acf7ed238ffc4263ba70ee85560df474a3d
+  - name: ghcr.io/langfordogsociety/minutes-transcriber-rocm
+    newTag: sha-67f88acf7ed238ffc4263ba70ee85560df474a3d
+  - name: ghcr.io/langfordogsociety/minutes-encoder
+    newTag: sha-67f88acf7ed238ffc4263ba70ee85560df474a3d

@@ -19,6 +19,6 @@ The app serves `/metrics` on its own port (`METRICS_PORT=9464`), never through t
 
 ## How it reaches Grafana
 
-Grafana runs in the `monitoring` namespace and loads dashboards from ConfigMaps that the homelab repo (`infra/monitoring`) generates and mounts, one folder per app. This file is the source of truth: copy it to `infra/monitoring/dashboards/minutes/overview.json` in that repo (the `grafana-dashboards-minutes` ConfigMap, a `Minutes` folder in `grafana-dashboard-provisioning.yaml`, and the mount in `grafana-deployment.yaml`).
+Grafana runs in the `monitoring` namespace and loads dashboards from ConfigMaps, one folder per app. Argo CD makes `grafana-dashboards-minutes` straight from this folder (`kustomization.yaml`, key `overview.json`; Application `minutes-dashboard` in the homelab repo's `argocd/apps/minutes.yaml`), so a merged change to `minutes.json` reaches Grafana within a few minutes; nothing is copied. The homelab repo (`infra/monitoring`) still has the `Minutes` folder in `grafana-dashboard-provisioning.yaml` and the mount in `grafana-deployment.yaml`.
 
 To change a panel, edit it in Grafana, export the JSON, and replace this file. `test/metrics.test.ts` checks that every `minutes_*` metric the dashboard uses exists in the app's output.

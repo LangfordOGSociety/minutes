@@ -1,10 +1,10 @@
 # Cloudflare Tunnel for minutes.opengovlangford.org: cloudflared dials OUT to Cloudflare and carries the
 # site's requests to the web Service, so no inbound port has to be open for it and the home IP is not in
 # its DNS (the record is a proxied CNAME to <tunnel id>.cfargotunnel.com). docs/new-domain.md, "Hiding the
-# home IP". NOT in kustomization.yaml: apply by hand once the secret exists.
+# home IP". Part of the homelab installation (deploy/homelab), deployed by Argo CD. Its token is the
+# Secret cloudflared, made by hand from `terraform output -raw tunnel_token` (deploy/terraform):
 #
 #   kubectl -n minutes create secret generic cloudflared --from-literal=TUNNEL_TOKEN=<token>
-#   kubectl apply -f deploy/k8s/tunnel.yaml
 #
 # The tunnel, its hostname and DNS record can be made with deploy/terraform instead of the dashboard.
 # The tunnel's public hostname (Zero Trust > Networks > Tunnels > the tunnel > Public hostname) is
