@@ -1,0 +1,43 @@
+# The old public host (minutes.emc2.build) only redirects to https://minutes.opengovlangford.org
+# (docs/new-domain.md step 3, done 2026-12-11). Priority 100 so it wins over any other route for that host.
+#
+# Every path and query moves to the new host, permanently. A browser follows it for pages, /media,
+# /embed/<slug> frames and /m/<slug>; an API client must follow redirects (curl -L), and a browser
+# page on another site calling the old /api/v1 with an Authorization header cannot (CORS preflights
+# are not redirected): those embeds and scripts have to switch to the new address.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-to-opengovlangford
+  namespace: minutes
+spec:
+  redirectRegex:
+    permanent: true
+    regex: ^https?://[^/]+/?(.*)
+    replacement: https://minutes.opengovlangford.org/${1}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: minutes-old-host
+  namespace: minutes
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`minutes.emc2.build`)
+      priority: 100
+      middlewares: [{ name: redirect-to-opengovlangford }]
+      services: [{ name: minutes, port: http }]
+  tls:
+    secretName: minutes-old-host-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: minutes-old-host
+  namespace: minutes
+spec:
+  secretName: minutes-old-host-tls
+  dnsNames: [minutes.emc2.build]
+  issuerRef: { name: letsencrypt-prod, kind: ClusterIssuer }

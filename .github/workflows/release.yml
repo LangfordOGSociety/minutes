@@ -1,7 +1,9 @@
 name: Release
 
 # Promotes the commit's images to `main`, waits until no capture is running
-# or about to start, then points the deployment at this commit's images.
+# or about to start, then points the homelab installation at this commit's
+# images by committing their tags to deploy/homelab/kustomization.yaml on main.
+# Argo CD (homelab repo, argocd/apps/minutes.yaml) deploys that commit.
 # Called by ci.yml once every check has passed on a push to main; a manual
 # run deploys the selected commit, whose sha-<commit> images must already
 # exist. Self-hosted runners only; never runs for pull requests.
@@ -49,70 +51,40 @@ jobs:
     runs-on: minutes-arc-runners
     # The guard can wait up to 4h for a meeting to finish.
     timeout-minutes: 270
-    # One deploy at a time, never cancelled: a cancel mid-rollout could leave
-    # the single Recreate pod down.
+    # One deploy at a time, never cancelled, so tag commits land in order.
     concurrency:
       group: release-deploy
       cancel-in-progress: false
-    env:
-      HAS_DEPLOY_SECRETS: ${{ secrets.KUBERNETES_SECRET != '' }}
+    # Pushes the tag commit to main. A push made with GITHUB_TOKEN starts no workflow, so this
+    # never loops.
+    permissions:
+      contents: write
     steps:
-      - name: skip without deploy credentials
-        if: env.HAS_DEPLOY_SECRETS != 'true'
-        run: echo "KUBERNETES_SECRET isn't set; images are pushed but nothing is deployed."
-      - if: env.HAS_DEPLOY_SECRETS == 'true'
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: main
       # A restart stops a running capture and it doesn't resume (Recreate,
-      # one pod). Wait until nothing is running or due within 45 min.
+      # one pod). Wait until nothing is running or due within 45 min. Argo CD
+      # syncs within ~3 min of the commit below, well inside that window.
       - name: wait for captures to finish
-        if: env.HAS_DEPLOY_SECRETS == 'true' && !inputs.force
+        if: ${{ !inputs.force }}
         run: scripts/deploy-guard.sh http://minutes.minutes.svc.cluster.local:8080
-      # kubectl isn't preinstalled on the bare runner image.
-      - if: env.HAS_DEPLOY_SECRETS == 'true'
-        uses: azure/setup-kubectl@v5
-        with:
-          version: 'v1.31.0'
-      # The runners live in the same cluster, so the API server is reachable
-      # in-cluster with the github-deploy ServiceAccount's token
-      # (deploy/k8s/github-deploy.yaml).
-      - if: env.HAS_DEPLOY_SECRETS == 'true'
-        uses: azure/k8s-set-context@v5
-        with:
-          method: service-account
-          k8s-url: https://kubernetes.default.svc
-          k8s-secret: ${{ secrets.KUBERNETES_SECRET }}
-      # sha tags, not `main`: every deploy is a spec change (so it always
-      # rolls), and the deployment records exactly which commit runs.
-      # A failed rollout (bad image, pull error, crash) rolls back.
-      # The web pod (`minutes`, capture container) and the GPU transcriber
-      # (`minutes-transcriber` on k3s-07, the -rocm image). A cluster still
-      # on the old layout (transcriber as a second container in `minutes`)
-      # gets the CPU transcriber image there instead.
-      - name: deploy
-        if: env.HAS_DEPLOY_SECRETS == 'true'
+      # sha tags, not `main`: every deploy is a change in git (so it always
+      # rolls), and git records exactly which commit runs. A failed rollout
+      # shows in Argo CD (app `minutes`); roll back with a revert of this commit
+      # or a manual run of this workflow on an older commit.
+      - name: commit the image tags for Argo CD
         run: |
-          k="kubectl -n minutes"
-          sets="capture=$REPO/minutes:sha-$GITHUB_SHA"
-          if $k get deployment minutes -o jsonpath='{.spec.template.spec.containers[*].name}' | grep -qw transcriber; then
-            sets="$sets transcriber=$REPO/minutes-transcriber:sha-$GITHUB_SHA"
-          fi
-          deploys="minutes"
-          $k set image deployment/minutes $sets
-          if $k get deployment minutes-transcriber >/dev/null 2>&1; then
-            $k set image deployment/minutes-transcriber transcriber="$REPO/minutes-transcriber-rocm:sha-$GITHUB_SHA"
-            deploys="$deploys minutes-transcriber"
-          fi
-          # The GPU encoder (k3s-07): restarting it only abandons a copy in progress, which is made again.
-          if $k get deployment minutes-encoder >/dev/null 2>&1; then
-            $k set image deployment/minutes-encoder encoder="$REPO/minutes-encoder:sha-$GITHUB_SHA"
-            deploys="$deploys minutes-encoder"
-          fi
-          failed=0
-          for d in $deploys; do
-            if ! $k rollout status deployment/$d --timeout=15m; then
-              $k get pods -l app=$d -o wide || true
-              $k rollout undo deployment/$d
-              failed=1
-            fi
+          f=deploy/homelab/kustomization.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for try in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            sed -i -E "s/newTag: sha-[0-9a-f]{40}/newTag: sha-$GITHUB_SHA/" "$f"
+            if git diff --quiet; then echo "already at sha-$GITHUB_SHA"; exit 0; fi
+            test "$(grep -c "newTag: sha-$GITHUB_SHA" "$f")" -eq 3
+            git commit -q -am "Deploy ${GITHUB_SHA::7} to the homelab"
+            if git push -q origin HEAD:main; then echo "deployed sha-$GITHUB_SHA"; exit 0; fi
+            sleep $((try * 5))
           done
-          exit $failed
+          echo "couldn't push the tag commit"; exit 1

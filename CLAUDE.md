@@ -12,9 +12,16 @@ Zoom, and publish the official video 24-48h later. The goal is having video
 Renamed from zoom-capture (2026-11-24). The homelab k8s deployment moved
 to namespace `minutes` the same day by rebinding the same Ceph volume (PV
 now `Retain`), see `deploy/k8s/MIGRATION.md`. Images are
-`ghcr.io/langfordogsociety/minutes` and `minutes-transcriber`, built and
-deployed by CI on push to main (`.github/workflows/`, deploy waits for
-captures). The public host's Cloudflare Tunnel (tunnel, hostname, DNS) is
+`ghcr.io/langfordogsociety/minutes` and `minutes-transcriber`, built by CI
+on push to main (`.github/workflows/`). The homelab installation is
+`deploy/homelab` (overlay on `deploy/k8s`, plus cloudflared, the
+ExternalSecrets, `runners/` for the CI runners and buildkitd) and
+`deploy/grafana` (the dashboard ConfigMap), all deployed by Argo CD from main
+(Applications in the homelab repo's `argocd/apps/minutes.yaml`). CI deploys by
+committing the sha tags to `deploy/homelab/kustomization.yaml` after the
+capture guard; any other merged change there also restarts pods, so merge it
+between meetings. Secrets come from OpenBao (`homelab` mount, `minutes/*`)
+through External Secrets: change them there, not with kubectl. The public host's Cloudflare Tunnel (tunnel, hostname, DNS) is
 Terraform in `deploy/terraform` (state in B2 for now, its state holds the
 token), applied by hand; who holds which key: `../ACCESS-PLAN.md`.
 

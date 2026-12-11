@@ -1,0 +1,17 @@
+# The homelab's Grafana reads this dashboard from the ConfigMap below, which Argo CD makes from
+# this folder (homelab repo, argocd/apps/minutes.yaml). Grafana mounts it by name at
+# /var/lib/grafana/dashboards/minutes (the homelab's infra/monitoring), so the name has no hash
+# suffix and the key stays overview.json. Edit minutes.json; README.md here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+configMapGenerator:
+  - name: grafana-dashboards-minutes
+    files:
+      - overview.json=minutes.json
+generatorOptions:
+  disableNameSuffixHash: true
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: monitoring
+      app.kubernetes.io/managed-by: kustomize

@@ -83,8 +83,8 @@ Every push to `main` deploys, the same way as belay:
    render) and `images` (`minutes`, `minutes-transcriber` and
    `minutes-transcriber-rocm` to `ghcr.io/langfordogsociety/`, tag
    `sha-<commit>`, amd64) run side by side. Images build on the persistent
-   BuildKit daemon `minutes-buildkitd` (homelab
-   `infra/actions-runner-controller/minutes-buildkitd.yaml`), which keeps
+   BuildKit daemon `minutes-buildkitd`
+   (`deploy/homelab/runners/buildkitd.yaml`), which keeps
    every layer between runs; if it's unreachable, buildx in the runner's
    dind with the GHCR `buildcache` tags (slower: it pulls cached layers
    first). The Dockerfiles put what a code push changes in `COPY --link`
@@ -93,15 +93,14 @@ Every push to `main` deploys, the same way as belay:
 2. Once both pass, `release.yml` retags the images `main`, then
    **waits until no capture is running or due within 45 min**
    (`scripts/deploy-guard.sh`, up to 4h), then
-   `kubectl set image ... :sha-<commit>` and waits for the rollout; a
-   failed rollout is undone.
+   commits the three `sha-<commit>` tags to `deploy/homelab/kustomization.yaml`
+   on main. Argo CD deploys that commit (`deploy/homelab/README.md`); a failed
+   rollout shows in Argo CD, and a revert of the tag commit rolls back.
 
 Push-to-main jobs run on `minutes-arc-runners`, the repo's own runner scale
-set in the cluster (homelab repo, `infra/actions-runner-controller`); pull
-requests run on GitHub's runners and never deploy. The deploy uses the
-`github-deploy` ServiceAccount (`github-deploy.yaml`: images and rollouts in
-this namespace only), whose token is the repo secret `KUBERNETES_SECRET`.
-Without that secret, images are still built but nothing deploys.
+set in the cluster (`deploy/homelab/runners`, deployed by Argo CD); pull
+requests run on GitHub's runners and never deploy. CI holds no cluster
+credentials: it only pushes to this repo.
 
 Manual deploy of any commit with built images: Actions -> Release -> Run
 workflow (pick the commit's ref; `force` skips the meeting guard and stops a
@@ -111,11 +110,9 @@ running capture).
 
 `setup.sh [tag]` (default tag `main`) creates the namespace, the GHCR pull
 secret (copied from `belay`) and the `minutes` secret from `.env`, applies
-the manifests and the `github-deploy` RBAC, and seeds `auth/zoom-auth.json`
-onto the volume if it has none. It's idempotent; routine deploys don't need
-it. After a fresh namespace, re-set the repo secret:
-
-    kubectl -n minutes get secret github-deploy-token -o yaml | gh secret set KUBERNETES_SECRET -R LangfordOGSociety/minutes
+the manifests, and seeds `auth/zoom-auth.json` onto the volume if it has
+none. It's idempotent; routine deploys don't need it. It is for an
+installation without Argo CD: the homelab's is `deploy/homelab`.
 
 ## Notes
 
@@ -183,3 +180,6 @@ Start from the template:
 
 Apply it by hand with `kubectl apply -k deploy/k8s-local`. Without an overlay,
 `setup.sh` applies the base alone. CI checks that the base and the template render.
+
+The homelab installation is the exception: its overlay is committed as `deploy/homelab` (no personal
+data in it: the operator's email is in the OpenBao secret) so Argo CD can deploy it from git.

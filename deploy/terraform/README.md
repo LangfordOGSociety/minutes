@@ -2,8 +2,8 @@
 
 The Cloudflare side of the tunnel in `docs/new-domain.md` ("Hiding the home IP"): the tunnel
 (remotely managed), its public hostname -> the web Service, and the proxied CNAME to
-`<tunnel id>.cfargotunnel.com`. The cluster side is `deploy/k8s/tunnel.yaml` (cloudflared) and the
-NetworkPolicy rule in `deploy/k8s/minutes.yaml`. The defaults in `variables.tf` are this site's; another
+`<tunnel id>.cfargotunnel.com`. The cluster side is `deploy/homelab/tunnel.yaml` (cloudflared) and the
+NetworkPolicy rule in `deploy/k8s/minutes.yaml`, both deployed by Argo CD (`deploy/homelab/README.md`). The defaults in `variables.tf` are this site's; another
 installation sets its own in `terraform.tfvars` (template: `terraform.tfvars.example`).
 
 Who may run this and with which credentials is the society's access plan (`ACCESS-PLAN.md` in the
@@ -49,13 +49,12 @@ your own vault, never in a shared one.
 State is not locked (B2 has no conditional writes): say in the devs' channel before an apply, and
 never apply while CI is applying.
 
-Then give cloudflared its token, let it reach the web pod and start it. Apply the NetworkPolicy alone, never
-all of `minutes.yaml` or the overlay (that would also apply the Deployments and restart the web pod):
+Then give cloudflared its token. Argo CD runs cloudflared and the NetworkPolicy from `deploy/homelab`;
+the token is the one Secret it doesn't make:
 
     kubectl -n minutes create secret generic cloudflared \
       --from-literal=TUNNEL_TOKEN="$(terraform output -raw tunnel_token)"
-    (cd ../.. && kubectl kustomize deploy/k8s-local | yq 'select(.kind == "NetworkPolicy")' | kubectl apply -f -)
-    kubectl apply -f ../k8s/tunnel.yaml
+    kubectl -n minutes rollout restart deploy/cloudflared   # only if it was already running with an old token
 
 and continue with step 3 of "Hiding the home IP" (checks) in `docs/new-domain.md`.
 

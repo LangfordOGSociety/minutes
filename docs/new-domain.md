@@ -1,5 +1,8 @@
 # Moving the site to minutes.opengovlangford.org
 
+Done 2026-12-11 for the homelab (its settings are now `deploy/homelab`, deployed by Argo CD). The steps
+are kept for another installation making the same move.
+
 Goal: the site, admin, API, MCP and embeds live at https://minutes.opengovlangford.org/, and every
 address on the old host (here `minutes.example.net`) redirects there. The LAN host
 (`minutes.lan.example.net`) stays as it is. The old and LAN hosts are this installation's, so they
@@ -58,7 +61,7 @@ set `PUBLIC_URL` back if step 4 was done.
 ## Hiding the home IP (Cloudflare Tunnel)
 
 `*.example.net` and a DNS-only `minutes.opengovlangford.org` both put the home IP in public DNS. To keep
-it out of DNS for this site, the new host goes through a Cloudflare Tunnel (`deploy/k8s/tunnel.yaml`):
+it out of DNS for this site, the new host goes through a Cloudflare Tunnel (`deploy/homelab/tunnel.yaml`):
 `cloudflared` makes an outbound connection and carries requests to the web Service, so nothing inbound is
 needed for it and the DNS record is a proxied CNAME to `<tunnel id>.cfargotunnel.com`.
 
@@ -70,7 +73,7 @@ Cloudflare presents its own certificate to visitors; it only matters for the old
    Public hostname: `minutes.opengovlangford.org` -> HTTP `minutes.minutes.svc.cluster.local:8080`. Cloudflare
    creates the proxied DNS record itself.
 2. `kubectl -n minutes create secret generic cloudflared --from-literal=TUNNEL_TOKEN=<token>`, then
-   `kubectl apply -f deploy/k8s/tunnel.yaml`, and the NetworkPolicy that lets the cloudflared pods reach
+   `kubectl apply -f deploy/homelab/tunnel.yaml`, and the NetworkPolicy that lets the cloudflared pods reach
    port 8080, ALONE: `kubectl kustomize deploy/k8s-local | yq 'select(.kind == "NetworkPolicy")' | kubectl apply -f -`. Not the whole of minutes.yaml or the overlay: that
    would also apply the Deployments (the base's image tags and, without the overlay, its env) and restart
    the web pod, stopping a running capture.
