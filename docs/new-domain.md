@@ -20,7 +20,7 @@ What is tied to the host name, found in the code:
 | Same-origin check on writes, page CSP | the request's own Host | follows the host, nothing to change |
 | Embed frames of other sites (`/embed/<slug>`), oEmbed URLs, `EMBED_ORIGINS` | iframe `src` on other sites | old addresses redirect and still play; ask whoever embeds to switch |
 | MCP and API clients | `docs/mcp.md`, the OpenAPI page | follow the redirect (`curl -L`); a browser script on another site sending `Authorization` to the old host can't (a CORS preflight isn't redirected), so tell those users to switch |
-| Mail sender | `MAIL_FROM` (the overlay's env.yaml) | no change: the old domain is onboarded for sending (DMARC); the base's `minutes@opengovlangford.org` needs opengovlangford.org onboarded for Cloudflare Email first (optional, later) |
+| Mail sender | `MAIL_FROM` (the base's `minutes@opengovlangford.org`) | done 2026-12-11: opengovlangford.org is onboarded for Cloudflare Email Sending in the society's account, and `SMTP_PASSWORD` is a token of that account with Email Sending: Edit (a token of another account is refused with `451 4.7.0 Temporary failure checking authorization`). In the homelab the secret comes from OpenBao (`minutes/minutes`), not `kubectl` |
 | Search engines | robots.txt, sitemap, canonical | a permanent redirect plus the new canonical moves them over; add the new host in Search Console |
 | TLS | `Certificate minutes-public` (public.yaml), issuer `letsencrypt-prod` | the issuer solves DNS-01 through Cloudflare's API token; the zone `opengovlangford.org` must be reachable by that token (see step 1) |
 
@@ -65,12 +65,15 @@ needed for it and the DNS record is a proxied CNAME to `<tunnel id>.cfargotunnel
 Replaces step 1's "DNS-only record" (the certificate from step 1 is not used for tunnel traffic:
 Cloudflare presents its own certificate to visitors; it only matters for the old host and the LAN).
 
-1. Cloudflare Zero Trust > Networks > Tunnels > Create a tunnel (cloudflared), name `minutes`. Copy the token.
+1. Either `deploy/terraform` (README.md there: tunnel, public hostname and DNS record, the token from
+   `terraform output -raw tunnel_token`), or by hand: Cloudflare Zero Trust > Networks > Tunnels > Create a tunnel (cloudflared), name `minutes`. Copy the token.
    Public hostname: `minutes.opengovlangford.org` -> HTTP `minutes.minutes.svc.cluster.local:8080`. Cloudflare
    creates the proxied DNS record itself.
 2. `kubectl -n minutes create secret generic cloudflared --from-literal=TUNNEL_TOKEN=<token>`, then
-   `kubectl apply -f deploy/k8s/minutes.yaml -f deploy/k8s/tunnel.yaml`. (minutes.yaml's NetworkPolicy now
-   lets the cloudflared pods reach port 8080; that is a policy change, the web pod does not restart.)
+   `kubectl apply -f deploy/k8s/tunnel.yaml`, and the NetworkPolicy that lets the cloudflared pods reach
+   port 8080, ALONE: `kubectl kustomize deploy/k8s-local | yq 'select(.kind == "NetworkPolicy")' | kubectl apply -f -`. Not the whole of minutes.yaml or the overlay: that
+   would also apply the Deployments (the base's image tags and, without the overlay, its env) and restart
+   the web pod, stopping a running capture.
 3. Check `https://minutes.opengovlangford.org/`: a page, a video with Range, signing in (the `__Host-` cookie
    needs the app to see https: Cloudflare sends `X-Forwarded-Proto: https`), and that the audit log / a
    rate-limit counter show YOUR address, not a 10.42.x.x one (`kubectl -n minutes logs deploy/minutes -c capture`

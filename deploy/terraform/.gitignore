@@ -1,0 +1,9 @@
+# Installation and secret files; the *.example copies are committed, so is .terraform.lock.hcl.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+backend.hcl
+secrets.auto.tfvars
+terraform.tfvars

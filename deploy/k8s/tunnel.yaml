@@ -6,6 +6,7 @@
 #   kubectl -n minutes create secret generic cloudflared --from-literal=TUNNEL_TOKEN=<token>
 #   kubectl apply -f deploy/k8s/tunnel.yaml
 #
+# The tunnel, its hostname and DNS record can be made with deploy/terraform instead of the dashboard.
 # The tunnel's public hostname (Zero Trust > Networks > Tunnels > the tunnel > Public hostname) is
 #   minutes.opengovlangford.org  ->  HTTP  minutes.minutes.svc.cluster.local:8080
 # so the traffic skips Traefik. The app reads the visitor's address from X-Forwarded-For, which Cloudflare

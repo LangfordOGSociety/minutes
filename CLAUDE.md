@@ -14,7 +14,9 @@ to namespace `minutes` the same day by rebinding the same Ceph volume (PV
 now `Retain`), see `deploy/k8s/MIGRATION.md`. Images are
 `ghcr.io/langfordogsociety/minutes` and `minutes-transcriber`, built and
 deployed by CI on push to main (`.github/workflows/`, deploy waits for
-captures).
+captures). The public host's Cloudflare Tunnel (tunnel, hostname, DNS) is
+Terraform in `deploy/terraform` (state in B2 for now, its state holds the
+token), applied by hand; who holds which key: `../ACCESS-PLAN.md`.
 
 ## Layout
 

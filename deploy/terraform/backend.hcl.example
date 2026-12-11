@@ -1,0 +1,26 @@
+# Copy to backend.hcl (gitignored), fill in, then:
+#   terraform init -backend-config=backend.hcl
+#
+# B2 bucket: private, default encryption (SSE-B2) on, lifecycle "keep all versions" so any past
+# state can be recovered. The state holds the tunnel token: treat the bucket as a secret store.
+bucket = "REPLACE_WITH_B2_BUCKET_NAME"
+key    = "minutes/cloudflare.tfstate"
+
+# AWS profile (~/.aws/credentials) holding a B2 application key scoped to this bucket, Read and
+# Write. Pinned so a missing AWS_PROFILE can't fall back to [default]. B2's master key is refused
+# by its S3 API. In CI, leave profile out and set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
+profile = "minutes-tfstate"
+
+# The bucket's S3 endpoint (B2 -> Buckets -> Endpoint). Region = the part after "s3.".
+region    = "us-west-004"
+endpoints = { s3 = "https://s3.us-west-004.backblazeb2.com" }
+
+# B2 is S3-compatible, not AWS: skip the AWS-only checks.
+skip_credentials_validation = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_s3_checksum            = true
+
+# No state locking: B2 doesn't support the S3 conditional writes `use_lockfile` needs. Don't run
+# two applies at once (CI uses a concurrency group for the same reason).
