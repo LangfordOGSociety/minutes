@@ -67,8 +67,15 @@ jobs:
       - run: npm ci
       # A static build (libx264, aac, libass) fetched from GitHub: the Ubuntu mirror was sometimes
       # so slow that apt took 10 minutes for ffmpeg (14 s on a good day).
+      # BtbN's static release build (setup-ffmpeg@v3.1 broke on 2026-12-11: it reads the version
+      # from johnvansickle.com's readme, whose format changed).
       - name: Install ffmpeg
-        uses: FedericoCarboni/setup-ffmpeg@v3.1
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ffmpeg.tar.xz" \
+            https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
       - name: Check ffmpeg has what the tests use
         run: ffmpeg -hide_banner -encoders | grep -E "libx264|aac" && ffmpeg -hide_banner -filters | grep -w subtitles
       - name: Install Chromium
