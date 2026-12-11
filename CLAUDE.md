@@ -14,7 +14,9 @@ to namespace `minutes` the same day by rebinding the same Ceph volume (PV
 now `Retain`), see `deploy/k8s/MIGRATION.md`. Images are
 `ghcr.io/langfordogsociety/minutes` and `minutes-transcriber`, built and
 deployed by CI on push to main (`.github/workflows/`, deploy waits for
-captures).
+captures). The public host's Cloudflare Tunnel (tunnel, hostname, DNS) is
+Terraform in `deploy/terraform` (state in B2 for now, its state holds the
+token), applied by hand; who holds which key: `../ACCESS-PLAN.md`.
 
 ## Layout
 
@@ -587,7 +589,7 @@ captures).
 - `src/mail.ts` SMTP submission on node:tls (implicit TLS, AUTH PLAIN, one
   message per connection, base64 UTF-8 body, refuses CR/LF in headers).
   SMTP_URL + SMTP_PASSWORD + MAIL_FROM; homelab is Cloudflare Email
-  Service (`smtps://api_token@smtp.mx.cloudflare.net:465`, emc2.build is
+  Service (`smtps://api_token@smtp.mx.cloudflare.net:465`, the sender domain is
   onboarded for sending, DMARC p=reject). `minutes mail-test <to>`.
   Sign-up/verify/reset (serve.ts) never reveal whether an email has an
   account; codes are 6 digits, hashed, single use, 5 tries (accounts.ts

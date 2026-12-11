@@ -18,9 +18,9 @@ Bad arguments come back as a tool result with `isError: true` and a sentence say
 
 ## Connect
 
-Claude Code: `claude mcp add --transport http minutes https://minutes.emc2.build/mcp --header "Authorization: Bearer YOUR_TOKEN"`. Any client that supports remote streamable HTTP servers with a custom header takes the same URL and header; Claude Desktop goes through `mcp-remote`; a client that only does OAuth can't connect. The developer page has each form. Try it by hand:
+Claude Code: `claude mcp add --transport http minutes https://minutes.opengovlangford.org/mcp --header "Authorization: Bearer YOUR_TOKEN"`. Any client that supports remote streamable HTTP servers with a custom header takes the same URL and header; Claude Desktop goes through `mcp-remote`; a client that only does OAuth can't connect. The developer page has each form. Try it by hand:
 
-    curl -s https://minutes.emc2.build/mcp -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+    curl -s https://minutes.opengovlangford.org/mcp -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
       -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_meetings","arguments":{"municipality":"Saanich","from":"2026-12-01","to":"2026-12-31","after_time":"18:00"}}}'
 
 ## Code

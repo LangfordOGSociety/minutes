@@ -8,10 +8,10 @@
  *                  in the URL (percent-encoded) or in SMTP_PASSWORD.
  *                  smtp://host:port is plain text: tests and local relays only.
  *   SMTP_PASSWORD  overrides the URL's password (keep it in a Secret)
- *   MAIL_FROM      "minutes <minutes@emc2.build>"
+ *   MAIL_FROM      "minutes <minutes@example.org>"
  *
  * Homelab: Cloudflare Email Service, smtps://api_token@smtp.mx.cloudflare.net:465
- * with an API token as the password; emc2.build is onboarded for sending.
+ * with an API token as the password; the sender's domain must be onboarded for sending.
  * Without SMTP_URL there's no mailer, and sign-up is off.
  */
 import { randomBytes } from "node:crypto";

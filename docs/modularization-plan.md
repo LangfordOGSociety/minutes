@@ -495,7 +495,7 @@ Order matters: nothing becomes public before accounts exist.
 6. Surrounding features other than backups are left to openlangford.ca.
 
 7. Sign-up mail goes through Cloudflare Email Service as
-   `minutes@emc2.build` (2026-11-25), the same sender Alertmanager uses.
+   the homelab's existing onboarded sender (2026-11-25), the same one Alertmanager uses.
 
 Still open:
 - The public never sees join links (proposed: link to the city's own

@@ -1,0 +1,21 @@
+# This installation's own hosts and settings, layered on deploy/k8s. deploy/k8s-local.example
+# is the template: copy it to deploy/k8s-local/ (gitignored), fill in the hosts and addresses, and
+# deploy/k8s/setup.sh applies the overlay instead of the plain base (kubectl apply -k deploy/k8s-local).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../k8s, lan.yaml]
+patches:
+  # An old public address served alongside the new one until the move is finished
+  # (docs/new-domain.md). At step 3 delete these two patches and add redirect-old-host.yaml
+  # to resources; with no old address, delete them and that file.
+  - target: { kind: IngressRoute, name: minutes-public }
+    patch: |-
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`minutes.example.net`) || Host(`minutes.opengovlangford.org`)
+  - target: { kind: Certificate, name: minutes-public }
+    patch: |-
+      - op: replace
+        path: /spec/dnsNames
+        value: [minutes.example.net, minutes.opengovlangford.org]
+  - path: env.yaml
