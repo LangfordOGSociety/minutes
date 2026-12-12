@@ -1,0 +1,89 @@
+# Terraform for the public host's Cloudflare Tunnel (deploy/terraform).
+#
+# Pull request: plan with READ-ONLY credentials, posted as a PR comment.
+# Push to main: plan, then apply, in the `production` environment (secrets limited to main).
+#
+# This repo is public, so its logs and comments are public: they show only which resources change
+# and how (create / update / delete), never the attribute values (account and zone IDs, settings).
+# For the full diff, run `terraform plan` on your laptop (deploy/terraform/README.md).
+#
+# Setup (deploy/terraform/README.md, "From GitHub Actions"):
+#   variable TF_STATE_BUCKET                        the B2 bucket in backend.hcl
+#   repo secrets TF_PLAN_CLOUDFLARE_API_TOKEN,      Cloudflare token with Read only
+#                TF_PLAN_STATE_KEY_ID/_KEY          B2 key with Read only
+#   `production` secrets CLOUDFLARE_API_TOKEN,      the account-owned CI token
+#                TF_STATE_KEY_ID/_KEY               B2 key with Read and Write
+name: Terraform
+
+on:
+  pull_request:
+    paths: [deploy/terraform/**, .github/workflows/terraform.yml]
+  push:
+    branches: [main]
+    paths: [deploy/terraform/**, .github/workflows/terraform.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+
+defaults:
+  run:
+    working-directory: deploy/terraform
+
+jobs:
+  plan:
+    # Forks get no secrets: nothing to plan with.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      # Read-only: a PR can change this workflow, so it must not get anything that can write.
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_PLAN_CLOUDFLARE_API_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.TF_PLAN_STATE_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_PLAN_STATE_KEY }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.15.0"
+          terraform_wrapper: false
+      - name: Plan
+        run: ./ci.sh plan
+      - name: Comment on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --edit-last --create-if-none --body-file summary.md
+
+  apply:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Its secrets are released only to runs from main (environment's deployment branch rule).
+    environment: production
+    # No state locking on B2: one run at a time, and never cancel an apply halfway.
+    concurrency:
+      group: terraform-minutes
+      cancel-in-progress: false
+    env:
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_KEY }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.15.0"
+          terraform_wrapper: false
+      - name: Plan and apply
+        run: ./ci.sh apply

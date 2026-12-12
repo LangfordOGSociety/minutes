@@ -47,7 +47,8 @@ your own vault, never in a shared one.
     terraform apply
 
 State is not locked (B2 has no conditional writes): say in the devs' channel before an apply, and
-never apply while CI is applying.
+never apply while CI is applying. Normally you don't apply from a laptop at all: merge to `main`
+and let CI do it (next section).
 
 Then give cloudflared its token. Argo CD runs cloudflared and the NetworkPolicy from `deploy/homelab`;
 the token is the one Secret it doesn't make:
@@ -57,6 +58,52 @@ the token is the one Secret it doesn't make:
     kubectl -n minutes rollout restart deploy/cloudflared   # only if it was already running with an old token
 
 and continue with step 3 of "Hiding the home IP" (checks) in `docs/new-domain.md`.
+
+## From GitHub Actions
+
+`.github/workflows/terraform.yml` runs `ci.sh` on changes under `deploy/terraform/`:
+
+- **Pull request** (from this repo, not a fork): `fmt -check`, `validate`, and `plan` without a lock,
+  with **read-only** credentials, posted as a PR comment (edited on each push). A PR can change the
+  workflow, so the PR job must not hold anything that can write.
+- **Push to `main`:** the same plan, then `apply` if it has changes, in the `production`
+  environment, one run at a time, never cancelled halfway.
+
+The gate is the PR review: what merges to `main` is applied.
+
+This repo is public, so CI logs and comments are public. `ci.sh` keeps Terraform's own output (it
+shows account and zone IDs and settings) in a temporary file and prints only which resources change
+and how (`~ update  cloudflare_dns_record.minutes`) plus the `Plan:` line. Run `terraform plan`
+locally for the full diff. When the tunnel is created or replaced, the summary says so: its token
+changes, and the cloudflared Secret has to be updated by hand ("Apply" above).
+
+Setup, once (an owner of the repo and of the Cloudflare account):
+
+1. Cloudflare, account-owned tokens (Manage Account > Account API Tokens), both for
+   `opengovlangford.org` only:
+   - **plan:** Account > Cloudflare Tunnel > Read, Zone > Zone > Read, Zone > DNS > Read.
+     Not yet tried: whether Read is enough for the tunnel token data source. If the first PR plan
+     fails on reading the token, that is why.
+   - **apply:** the scopes in "Your Cloudflare token" above.
+2. B2, two application keys limited to the state bucket:
+
+       b2 key create --bucket <bucket> minutes-tf-plan  listBuckets,listFiles,readFiles
+       b2 key create --bucket <bucket> minutes-tf-apply listBuckets,listFiles,readFiles,writeFiles,deleteFiles
+
+3. GitHub (Settings > Environments): environment `production`, deployment branches **`main`
+   only**. Its secrets are then released only to runs from `main`, so a PR can't get them even by
+   naming the environment.
+4. Secrets and the variable:
+
+       gh variable set TF_STATE_BUCKET --body <bucket>
+       gh secret set TF_PLAN_CLOUDFLARE_API_TOKEN        # plan token
+       gh secret set TF_PLAN_STATE_KEY_ID                # minutes-tf-plan keyID
+       gh secret set TF_PLAN_STATE_KEY                   # its applicationKey
+       gh secret set --env production CLOUDFLARE_API_TOKEN
+       gh secret set --env production TF_STATE_KEY_ID    # minutes-tf-apply
+       gh secret set --env production TF_STATE_KEY
+
+`gh secret set` reads the value from the prompt, so it stays out of shell history.
 
 ## The state holds the tunnel token
 

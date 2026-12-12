@@ -23,7 +23,8 @@ capture guard; any other merged change there also restarts pods, so merge it
 between meetings. Secrets come from OpenBao (`homelab` mount, `minutes/*`)
 through External Secrets: change them there, not with kubectl. The public host's Cloudflare Tunnel (tunnel, hostname, DNS) is
 Terraform in `deploy/terraform` (state in B2 for now, its state holds the
-token), applied by hand; who holds which key: `../ACCESS-PLAN.md`.
+token), planned on PRs and applied on merge to main by `.github/workflows/terraform.yml`
+(`ci.sh`: public logs show only which resources change); who holds which key: `../ACCESS-PLAN.md`.
 
 ## Layout
 
