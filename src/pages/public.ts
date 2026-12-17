@@ -22,17 +22,30 @@ export const PUBLIC_PAGE = String.raw`<!doctype html>
 <style>
 ${BASE_CSS}
 ${PUBLIC_CSS}
-.hero { max-width: 1100px; margin: 0 auto; padding: 22px 24px 4px; }
-.hero h2.lead { font-size: 26px; letter-spacing: -.02em; text-transform: none; color: var(--ink); margin: 0 0 6px; }
-.hero .intro { padding: 0; margin: 0 0 12px; }
-.hero .hsearch { padding: 0; margin: 0 0 14px; max-width: 560px; }
-.chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.chips .lab { color: var(--muted); font-size: 13px; margin-right: 2px; }
-.chip .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-.chip { border-radius: 999px; padding: 6px 14px; font-size: 14px; }
-.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
-.home { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
-.home > div > section + section { margin-top: 20px; }
+.hero { background: linear-gradient(112deg,#005e64,#003539 55%,#002023); color: white; padding: 36px 0 64px; }
+.hero-inner, main.home { max-width: 1280px; margin: auto; padding-inline: 24px; }
+.hero-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: center; }
+.hero h1 { font-size: clamp(32px,4vw,48px); margin: 6px 0 0; }
+.hero .eyebrow { font-size: 12px; font-weight: 600; color: #d8f5f4; letter-spacing: .05em; text-transform: uppercase; }
+.hero .hsearch { background: var(--panel); border-radius: 999px; padding: 5px; margin: 0; }
+.hsearch input { background: transparent; border: none; padding: 10px 14px; border-radius: 999px; }
+.hsearch button.primary { width: auto; margin: 0; }
+main.home { padding-top: 0; display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 28px 48px; align-items: start; }
+.chips, #livenow, .side { grid-column: 1 / -1; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px; margin-top: -34px;
+  background: var(--panel); box-shadow: var(--shadow); border: 1px solid var(--line); border-radius: 18px; }
+.chips .lab { font-weight: 700; font-size: 14px; margin-right: 8px; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.home > section { background: none; border: 0; padding: 0; margin: 0; box-shadow: none; }
+.home h2 { font-size: clamp(23px,3vw,30px); }
+.home .mcard { align-items: center; background: var(--panel); border-radius: 18px; padding: 16px; }
+.home .list { gap: 12px; }
+.home .mcard .ph { background: var(--tint); border: none; color: var(--accent); width: 40px; aspect-ratio: 1; border-radius: 50%; }
+.home .mcard .ph .ico { width: 20px; height: 20px; }
+.home .mcard .t { font-weight: 750; }
+.home .filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.home .filters label { margin: 0; }
+.jump { display: none; }
 .sechead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 #livenow { border-color: var(--live); }
 #livenow h2 { color: var(--live); }
@@ -41,49 +54,59 @@ details.filt summary { cursor: pointer; color: var(--muted); font-size: 13px; ma
 #updbox > summary { cursor: pointer; list-style: none; } #updbox > summary::-webkit-details-marker { display: none; }
 #updbox > summary h2 { display: inline; margin: 0; } #updbox > summary::after { content: ' ▾'; color: var(--muted); } #updbox:not([open]) > summary::after { content: ' ▸'; }
 #updbox[open] > summary { margin-bottom: 12px; }
-@media (max-width: 900px) { .home { grid-template-columns: 1fr; } .hero { padding: 16px 16px 0; } }
+@media (max-width: 900px) {
+  .hero-inner, main.home { grid-template-columns: minmax(0,1fr); padding-inline: 16px; }
+  .hero { padding: 24px 0 54px; }
+  .jump { display: inline-block; font-size: 14px; font-weight: 700; }
+  .chips { gap: 6px; padding: 10px; }
+  .chips .lab { width: 100%; }
+  .chip { padding: 8px; flex: 1; font-size: 13px; }
+  .home .mcard { padding: 12px; }
+  .home .mcard img.p { width: 76px; height: auto; }
+}
+@media (max-width: 380px) { .home .filters { grid-template-columns: minmax(0,1fr); } .chip { flex-basis: 42%; } }
 </style>
 </head>
 <body>
 <header>
-  <h1><a href="/">minutes</a></h1>
+  <a class="brand" href="/">Minutes</a>
   <span class="me" id="me"></span>
 </header>
 <div class="hero">
-  <h2 class="lead">Public meetings, recorded and searchable</h2>
-  <p class="intro">What's coming up, and video and transcripts of the ones that have happened, usually the same night. Transcripts are machine-made: check the video before quoting.</p>
-  <form class="hsearch" action="/search" method="get" role="search">
-    <input name="q" type="search" placeholder="Search what was said at meetings" aria-label="Search transcripts" required maxlength="200">
-    <button type="submit">Search</button>
-  </form>
-  <div class="chips" id="chips" role="group" aria-label="Municipality" hidden></div>
+  <div class="hero-inner">
+    <div><div class="eyebrow">Langford Open Governance Society</div><h1>Public meetings</h1></div>
+    <form class="hsearch" action="/search" method="get" role="search">
+      <input name="q" type="search" placeholder="Search transcripts" aria-label="Search transcripts" required maxlength="200">
+      <input type="hidden" name="source" id="scope" disabled>
+      <button class="primary" type="submit">Search</button>
+    </form>
+  </div>
 </div>
 <main class="home">
-  <div>
-    <section id="livenow" hidden>
-      <h2>Live now</h2>
-      <div class="list" id="live"></div>
-    </section>
-    <section>
-      <h2>Upcoming</h2>
-      <div class="list" id="upcoming"><div class="empty">Loading...</div></div>
-      <div class="pager" id="upager" hidden></div>
-    </section>
-    <section>
-      <h2>Recent meetings</h2>
-      <details class="filt" id="filt">
-        <summary>Filter by body, date or title</summary>
-        <div class="filters">
-          <select id="f-body" aria-label="Body"><option value="">All bodies</option></select>
-          <input id="f-from" type="date" aria-label="From date">
-          <input id="f-to" type="date" aria-label="To date">
-          <input id="f-q" class="q" type="search" placeholder="Search by title" aria-label="Search by title">
-        </div>
-      </details>
-      <div class="list" id="past"><div class="empty">Loading...</div></div>
-      <div class="pager" id="ppager" hidden></div>
-    </section>
-  </div>
+  <div class="chips" id="chips" role="group" aria-label="Municipality" hidden></div>
+  <section id="livenow" hidden>
+    <h2>Live now</h2>
+    <div class="list" id="live"></div>
+  </section>
+  <section>
+    <div class="sechead"><h2>Recent meetings</h2><a class="jump" href="#calendar">Upcoming ↓</a></div>
+    <details class="filt" id="filt">
+      <summary>Filter by meeting type, date or title</summary>
+      <div class="filters">
+        <label>Meeting type<select id="f-body"><option value="">All types</option></select></label>
+        <label>Title contains<input id="f-q" type="search"></label>
+        <label>From<input id="f-from" type="date"></label>
+        <label>To<input id="f-to" type="date"></label>
+      </div>
+    </details>
+    <div class="list" id="past"><div class="empty">Loading...</div></div>
+    <div class="pager" id="ppager" hidden></div>
+  </section>
+  <section>
+    <h2 id="calendar" tabindex="-1">Upcoming</h2>
+    <div class="list" id="upcoming"><div class="empty">Loading...</div></div>
+    <div class="pager" id="upager" hidden></div>
+  </section>
   <aside class="side">
     <section>
       <details id="updbox" open>
@@ -99,37 +122,49 @@ var TZ = __TZ__;
 ${BASE_JS}
 ${PUBLIC_JS}
 // Old shared links were /#<recording>: send them to the meeting's page.
-if (location.hash.length > 1) location.replace("/m/" + encodeURIComponent(decodeURIComponent(location.hash.slice(1))));
+if (location.hash.length > 1 && location.hash !== "#calendar") location.replace("/m/" + encodeURIComponent(decodeURIComponent(location.hash.slice(1))));
 
 function offline(box, e) { fill(box, el("div", { "class": "empty", text: "Can't reach the server: " + e.message })); }
 
 // The chosen municipality (chips) is remembered in the address: /?m=Langford.
 var muni = new URLSearchParams(location.search).get("m") || "";
+function syncScope() {
+  var field = document.getElementById("scope");
+  field.value = muni; field.disabled = !muni;
+  document.querySelectorAll("#chips button").forEach(function (b) {
+    b.setAttribute("aria-pressed", String(b.value === muni));
+  });
+  syncPublicLinks();
+}
 function setMuni(v) {
-  muni = v;
+  if (muni === v) return;
+  muni = v; upPage = 0; clearTimeout(timer);
   history.replaceState(null, "", v ? "/?m=" + encodeURIComponent(v) : "/");
-  drawChips();
+  syncScope();
+  ["upager", "ppager", "livenow"].forEach(function (id) { document.getElementById(id).hidden = true; });
+  ["upcoming", "past", "updates"].forEach(function (id) { document.getElementById(id).textContent = "Loading..."; });
   loadUpcoming(); loadPast(0); loadUpdates();
 }
-var sourceList = [], sourceColors = {};
-function drawChips() {
+function drawChips(sources) {
   var box = document.getElementById("chips");
-  if (sourceList.length < 2) { box.hidden = true; return; }
+  if (sources.length < 2 && !muni) return;
   box.hidden = false;
-  var kids = [el("span", { "class": "lab", text: "Municipality" })];
-  [""].concat(sourceList).forEach(function (s) {
-    var b = el("button", { type: "button", "class": "chip", "aria-pressed": String(muni === s),
-      on: { click: function () { setMuni(s); } } }, s && sourceColors[s] ? el("span", { "class": "dot" }) : null, s || "All");
-    if (s && sourceColors[s]) b.firstChild.style.background = sourceColors[s];
-    kids.push(b);
+  box.appendChild(el("span", { "class": "lab", text: "Municipality" }));
+  if (muni && sources.indexOf(muni) < 0) sources = sources.concat(muni);
+  [""].concat(sources).forEach(function (s) {
+    var label = s.replace(/ Council$/i, "");
+    box.appendChild(el("button", { type: "button", "class": "chip", value: s,
+      "aria-pressed": String(muni === s), text: !s ? "All" : sources.indexOf(label) >= 0 ? s : label,
+      on: { click: function () { setMuni(s); } } }));
   });
-  fill.apply(null, [box].concat(kids));
 }
+// A slower response for a previous filter must never overwrite a newer selection.
+var upRequest = 0, pastRequest = 0, updateRequest = 0;
 var PAGE = 5, upPage = 0, upList = [], pastOffset = 0, pastTotal = 0;
 // Previous / "1 to 5 of 12" / Next under a list. go(-1) and go(1) move a page.
 function drawPager(id, from, count, total, go) {
   var box = document.getElementById(id);
-  if (total <= PAGE) { box.hidden = true; return; }
+  if (total <= PAGE) { fill(box); box.hidden = true; return; }
   box.hidden = false;
   var prev = el("button", { type: "button", text: "Previous", on: { click: function () { go(-1); } } });
   var next = el("button", { type: "button", text: "Next", on: { click: function () { go(1); } } });
@@ -139,7 +174,7 @@ function drawPager(id, from, count, total, go) {
 }
 function drawUpcoming() {
   var box = document.getElementById("upcoming");
-  if (!upList.length) { fill(box, el("div", { "class": "empty", text: muni ? "No upcoming " + muni + " meetings listed." : "No upcoming meetings listed." })); document.getElementById("upager").hidden = true; return; }
+  if (!upList.length) { fill(box, el("div", { "class": "empty", text: muni ? "No upcoming " + muni + " meetings listed." : "No upcoming meetings listed." })); drawPager("upager", 0, 0, 0); return; }
   var last = Math.max(0, Math.ceil(upList.length / PAGE) - 1);
   if (upPage > last) upPage = last;
   var slice = upList.slice(upPage * PAGE, upPage * PAGE + PAGE);
@@ -147,15 +182,17 @@ function drawUpcoming() {
   drawPager("upager", upPage * PAGE, slice.length, upList.length, function (d) { upPage += d; drawUpcoming(); });
 }
 function loadUpcoming() {
+  var request = ++upRequest;
   var box = document.getElementById("upcoming"), live = document.getElementById("live");
   return api("GET", "/api/meetings?scope=upcoming&limit=50" + (muni ? "&source=" + encodeURIComponent(muni) : "")).then(function (d) {
+    if (request !== upRequest) return;
     var now = d.meetings.filter(function (m) { return m.stage === "live"; });
     var next = d.meetings.filter(function (m) { return m.stage !== "live"; });
     document.getElementById("livenow").hidden = !now.length;
     fill.apply(null, [live].concat(now.map(meetingCard)));
     upList = next;
     drawUpcoming();
-  }, function (e) { offline(box, e); });
+  }, function (e) { if (request === upRequest) offline(box, e); });
 }
 
 var haveBodies = false, haveSources = false;
@@ -169,10 +206,12 @@ function pastQuery(offset) {
   return q;
 }
 function loadPast(offset) {
+  var request = ++pastRequest;
   var box = document.getElementById("past");
   offset = offset || 0;
   return api("GET", "/api/meetings?" + pastQuery(offset)).then(function (d) {
-    if (!haveSources && d.sources) { haveSources = true; sourceList = d.sources; sourceColors = d.sourceColors || {}; drawChips(); }
+    if (request !== pastRequest) return;
+    if (!haveSources && d.sources) { haveSources = true; drawChips(d.sources); }
     if (!haveBodies && d.bodies.length) {
       haveBodies = true;
       var sel = document.getElementById("f-body");
@@ -183,7 +222,7 @@ function loadPast(offset) {
     d.meetings.forEach(function (m) { box.appendChild(meetingCard(m)); });
     pastOffset = offset; pastTotal = d.total;
     drawPager("ppager", offset, d.meetings.length, d.total, function (dir) { loadPast(Math.max(0, offset + dir * PAGE)); });
-  }, function (e) { offline(box, e); });
+  }, function (e) { if (request === pastRequest) offline(box, e); });
 }
 
 // What a reader wants from the news: a meeting announced, moved, cancelled, a transcript ready. A meeting's documents arriving become
@@ -216,13 +255,15 @@ function updateRow(u, hideSource) {
     el("a", { href: "/m/" + encodeURIComponent(u.meeting.id), text: u.meeting.title }), ev);
 }
 function loadUpdates() {
+  var request = ++updateRequest;
   var box = document.getElementById("updates");
   return api("GET", "/api/changes?limit=" + (muni ? 100 : 60)).then(function (cs) {
+    if (request !== updateRequest) return;
     if (muni) cs = cs.filter(function (c) { return c.meeting.source === muni; });
     var ups = groupUpdates(cs).slice(0, 10);
     if (!ups.length) { fill(box, el("div", { "class": "empty", text: "Nothing has changed lately." })); return; }
     fill.apply(null, [box].concat(ups.map(function (u) { return updateRow(u, muni); })));
-  }, function (e) { offline(box, e); });
+  }, function (e) { if (request === updateRequest) offline(box, e); });
 }
 
 var timer = null;
@@ -233,6 +274,7 @@ document.getElementById("f-q").addEventListener("input", onFilter);
 // On a phone the updates start closed: the meetings come first.
 if (window.matchMedia && window.matchMedia("(max-width: 900px)").matches) document.getElementById("updbox").open = false;
 renderMe(document.getElementById("me"), false);
+syncScope();
 loadUpcoming(); loadPast(0); loadUpdates();
 setInterval(function () { if (!document.hidden) { loadUpcoming(); loadUpdates(); } }, 30000);
 </script>

@@ -184,6 +184,46 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.deepEqual(errors, []);
   });
 
+  it("keeps the municipality through paging, search, sign-in and the trip back from a passage", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.route("**/api/meetings?*", async route => {
+      const params = new URL(route.request().url()).searchParams;
+      const count = params.has("source") ? 3 : 9;
+      const meetings = Array.from({ length: count }, (_, i) => ({
+        id: String(i), title: "Meeting " + i, stage: "upcoming", start: "2027-02-02T01:00:00Z",
+      }));
+      await route.fulfill({ json: { meetings, total: count, sources: ["Langford Council", "Colwood Council"], bodies: [] } });
+    });
+    await page.route("**/api/search?*", async route => {
+      const hits = [1, 2].map(t => ({
+        meeting: { id: "council-a", title: "Council", start: "2026-11-24T01:30:00Z" },
+        url: "/m/council-a?t=" + t, t, parts: [{ hit: true, text: "housing" }],
+      }));
+      await route.fulfill({ json: { hits, total: hits.length } });
+    });
+    await page.goto(base + "/");
+    await page.click("#upager button:has-text('Next')");
+    await page.click("#chips button:has-text('Langford')");
+    await page.waitForSelector("#upcoming .mcard:has-text('Meeting 0')");
+    assert.equal(await page.isVisible("#upager"), false);
+    assert.equal(await page.isVisible("#ppager"), false);
+    assert.equal(await page.locator("#chips :focus").count(), 1);
+    assert.equal(await page.locator("#sitenav a:has-text('Search')").evaluate(a => new URL((a as HTMLAnchorElement).href).searchParams.get("source")), "Langford Council");
+    assert.ok((await page.locator("#past").boundingBox())!.y < 844);
+    await page.fill(".hsearch input[type=search]", "housing");
+    await page.click(".hsearch button");
+    await page.waitForSelector("#hits .hit a");
+    assert.equal(await page.inputValue("#source"), "Langford Council");
+    assert.equal(await page.locator("#hits .hit").count(), 1);
+    assert.equal(await page.locator("#hits a.t").count(), 2);
+    const results = new URL(page.url());
+    assert.equal(await page.locator("#me a").evaluate(a => new URL((a as HTMLAnchorElement).href).searchParams.get("next")), results.pathname + results.search);
+    await page.locator("#hits a.t").last().click();
+    await page.waitForSelector(".crumbs a:has-text('Back to results')");
+    assert.equal(await page.getAttribute(".crumbs a", "href"), results.pathname + results.search);
+    await page.close();
+  });
+
   it("home: upcoming, past with filters, recent updates; a meeting's page plays it with its transcript", async () => {
     const page = await (await browser.newContext()).newPage();
     const errors: string[] = [];
@@ -198,7 +238,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.isVisible("#livenow"), false);   // "Live now" only shows when a meeting is live
     assert.deepEqual(await page.$$eval("#past .mcard .t", (els) => els.map((e) => e.textContent)), ["council-a"]);
     assert.match(await page.textContent("#past .mcard .mh") ?? "", /video \+ transcript/);
-    assert.match(await page.textContent("#sitenav") ?? "", /Meetings.*Search.*For developers/);
+    assert.match(await page.textContent("#sitenav") ?? "", /Meetings.*Search/);
     assert.equal(await page.textContent("#me"), "Sign in");
     assert.match(await page.textContent("#updates") ?? "", /Nothing has changed lately|Announced/);
 
@@ -293,7 +333,7 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.inputValue("#q"), "call to order");
     assert.deepEqual(await page.$$eval("#hits .hit mark", (els) => els.map((e) => e.textContent?.toLowerCase())), ["call", "to", "order"]);
     assert.equal(await page.getAttribute("#hits .hit a.t", "href"), "/m/council-a?t=1");
-    assert.match(await page.textContent("#hits .hit .m") ?? "", /at 0:01/);
+    assert.match(await page.textContent("#hits .hit a.t .m") ?? "", /at 0:01/);
     await page.fill("#q", "nonexistentword");
     await page.press("#q", "Enter");
     await page.waitForSelector("#hits .empty");
@@ -1326,7 +1366,7 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
       return out;
     });
     assert.deepEqual(lay, { horn: true, words: false, srcBeforeTime: true, titleNext: true, evOwnLine: true, date: true });
-    await page.click("#sitenav a[href='/developers']");
+    await page.click("#sitefoot a[href='/developers']");
     await page.waitForSelector("#webhooks");
     assert.match(await page.textContent("#api") ?? "", /GET \/api\/v1\/meetings/);
     assert.match(await page.textContent("#mcp") ?? "", /list_municipalities/);

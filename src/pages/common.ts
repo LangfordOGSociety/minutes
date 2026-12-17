@@ -37,7 +37,7 @@ nav.site a { color: var(--muted); text-decoration: none; padding: 8px 14px; bord
 nav.site a:hover { background: var(--bg); }
 nav.site a[aria-current] { background: var(--ink); color: var(--panel); }
 /* Narrow displays: the brand and the sign-in on one row, the navigation on its own row below (it scrolls sideways if it must). */
-@media (max-width: 900px) { header { padding: 8px 16px; } header h1 { order: 1; } header .me { order: 2; flex: 1 1 auto; margin-left: auto; text-align: right; } nav.site { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; } nav.site a { white-space: nowrap; } }
+@media (max-width: 900px) { header { padding: 8px 16px; } header h1, header .brand { order: 1; } header .me { order: 2; flex: 1 1 auto; margin-left: auto; text-align: right; } nav.site { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; } nav.site a { white-space: nowrap; } }
 section { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: clamp(16px, 2vw, 24px); min-width: 0; }
 section + section { margin-top: 20px; }
 h2 { font-size: 22px; color: var(--ink); margin: 0 0 16px; }
@@ -230,6 +230,8 @@ function icon(name) {
     var c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
     c.setAttribute("cx", "12"); c.setAttribute("cy", "8"); c.setAttribute("r", "3.1"); s.appendChild(c);
     path("M5.2 19.2v-.8c0-2.5 2.7-4.4 6.8-4.4s6.8 1.9 6.8 4.4v.8");
+  } else if (name === "calendar") {
+    path("M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 15h2m4 0h2");
   } else if (name === "horn") {
     path("M14 7v10l-8.4-3.2v-3.6z");
     path("M16.2 8.6a3.2 3.2 0 0 1 0 6.8");
@@ -266,8 +268,18 @@ function api(method, url, body, signIn) {
 // Site nav (same on every page) in a <nav> placed before the box; the box
 // holds who is signed in and the account links.
 var NAV = [["Meetings", "/", function (p) { return p === "/" || p.indexOf("/m/") === 0; }],
-  ["Search", "/search", function (p) { return p === "/search"; }],
-  ["For developers", "/developers", function (p) { return p === "/developers"; }]];
+  ["Search", "/search", function (p) { return p === "/search"; }]];
+function syncPublicLinks() {
+  var params = new URLSearchParams(location.search);
+  var city = location.pathname === "/" ? params.get("m") : location.pathname === "/search" ? params.get("source") : "";
+  document.querySelectorAll("#sitenav a, #sitefoot a").forEach(function (a) {
+    if (a.origin !== location.origin) return;
+    if (a.pathname === "/search") a.search = city ? "?source=" + encodeURIComponent(city) : "";
+    if (a.pathname === "/") a.search = city ? "?m=" + encodeURIComponent(city) : "";
+  });
+  var signin = document.querySelector("#me a[href^='/login?']");
+  if (signin) signin.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+}
 function siteNav(box, extra) {
   var nav = document.getElementById("sitenav");
   if (!nav) { nav = el("nav", { "class": "site", id: "sitenav", "aria-label": "Site" }); box.parentNode.insertBefore(nav, box); }
@@ -283,7 +295,7 @@ function renderFooter() {
   var nav = el("div", { "class": "footlinks" });
   links.forEach(function (a, i) { if (i) nav.appendChild(document.createTextNode(" · ")); nav.appendChild(a); });
   document.body.appendChild(el("footer", { id: "sitefoot" },
-    el("div", { "class": "foot" }, el("p", { text: "Public meetings of the municipalities listed here, recorded and transcribed automatically. Transcripts can contain mistakes: check the video before quoting." }), nav)));
+    el("div", { "class": "foot" }, el("p", { text: "Minutes is a project of the Langford Open Governance Society, independent of municipal government. Transcripts can contain mistakes: check the video before quoting." }), nav)));
 }
 // Who may edit speakers in place (set by renderMe once it knows who is signed in; the transcript waits for it, see speakerEditor).
 var EDIT = { ok: false, hooks: [] };
@@ -291,13 +303,13 @@ function whenEditing(fn) { if (EDIT.ok) fn(); else EDIT.hooks.push(fn); }
 function allowEditing() { if (EDIT.ok) return; EDIT.ok = true; EDIT.hooks.splice(0).forEach(function (h) { h(); }); }
 function renderMe(box, admin) {
   siteNav(box);
-  if (!admin) renderFooter();
+  if (!admin) { renderFooter(); syncPublicLinks(); }
   api("GET", "/api/me").then(function (d) {
     var u = d.user;
     var isAdmin = !!u && u.caps.indexOf("admin.view") >= 0;
     if (u && u.caps.indexOf("admin.manage") >= 0) allowEditing();   // the speaker editing in the transcript: admins only
-    if (isAdmin) siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]);
-    if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname), text: "Sign in" })); return; }
+    if (isAdmin) { siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]); syncPublicLinks(); }
+    if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname + location.search), text: "Sign in" })); return; }
     var menu = el("div", { "class": "usermenu", role: "menu" }, el("div", { "class": "who", text: u.email }));
     menu.hidden = true;
     if (!u.verified && d.signup) menu.appendChild(el("a", { href: "/account", role: "menuitem", text: "Confirm your email" }));
@@ -1251,7 +1263,7 @@ function meetingCard(m) {
   var sub = [whenOf(m.start), m.body && m.body !== m.title ? m.body : null, m.duration ? lenOf(m.duration) : null].filter(Boolean).join(" · ");
   var quiet = m.stage === "cancelled" || m.stage === "not_recorded" || m.stage === "failed";
   return el("a", { "class": "mcard" + (quiet ? " quiet" : ""), href: "/m/" + encodeURIComponent(m.id) },
-    m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : el("span", { "class": "p ph", "aria-hidden": "true" }, icon("film")),
+    m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : el("span", { "class": "p ph", "aria-hidden": "true" }, icon(m.hasVideo ? "film" : "calendar")),
     el("div", { "class": "b" },
       el("div", { "class": "mh" }, m.source ? muniBadge(m) : null, stagePill(m.stage)),
       el("div", { "class": "t", text: m.title }), el("div", { "class": "s", text: sub })));

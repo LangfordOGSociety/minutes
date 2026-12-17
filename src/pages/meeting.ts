@@ -66,6 +66,16 @@ ${SPEAKER_JS}
 ${PUBLIC_JS}
 var SLUG = decodeURIComponent(location.pathname.split("/")[2] || "");
 var M = null, stopLive = null, untilNode = null, startedNode = null, timer = null;
+// The incoming URL stays out of the shared meeting permalink.
+if (document.referrer) {
+  var previous = new URL(document.referrer);
+  if (previous.origin === location.origin && (previous.pathname === "/search" || previous.pathname === "/")) {
+    var back = document.querySelector(".crumbs a");
+    back.href = previous.pathname + previous.search;
+    if (previous.pathname === "/search") back.textContent = "← Back to results";
+    else if (previous.search) back.textContent = "← Back to meetings";
+  }
+}
 var startT = startFrom(location.search), shareKey = "", shareOpts = { transcript: false, chapters: false };
 // el() takes children as arguments, not arrays.
 function wrap(tag, attrs, kids) { return el.apply(null, [tag, attrs].concat(kids)); }
