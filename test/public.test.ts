@@ -85,8 +85,8 @@ describe("public vs admin", () => {
 
   it("the public page carries none of the admin page", async () => {
     const pub = (await new Client(base).get("/")).text;
-    assert.doesNotMatch(pub, /api\/admin|\/jobs|screen|session\/check|Schedule a meeting/);
-    assert.match((await admin.get("/admin")).text, /Schedule a meeting/);
+    assert.doesNotMatch(pub, /api\/admin|\/jobs|screen|session\/check|Schedule a recording/);
+    assert.match((await admin.get("/admin")).text, /Schedule a recording/);
   });
 
   it("security headers and a hash-only script CSP on every page", async () => {

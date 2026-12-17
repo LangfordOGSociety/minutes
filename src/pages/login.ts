@@ -52,7 +52,7 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
 </head>
 <body>
 <header class="site">
-  <h1><a href="/">minutes</a></h1>
+  <a class="brand" href="/">Minutes</a>
   <nav class="site" id="sitenav" aria-label="Site"></nav>
   <span class="me" id="me"></span>
 </header>
@@ -230,6 +230,7 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
     </form>
   </section>
 </main>
+<footer id="sitefoot"><div class="foot"><a href="/developers">For developers</a> · <a href="/api/docs">API documentation</a></div></footer>
 <script>
 "use strict";
 var params = new URLSearchParams(location.search);
@@ -365,7 +366,7 @@ function userIcon() {
   return s;
 }
 function drawHeader(user) {
-  var items = [["Meetings", "/"], ["Search", "/search"], ["For developers", "/developers"]];
+  var items = [["Meetings", "/"], ["Search", "/search"]];
   if (user && user.caps.indexOf("admin.view") >= 0) items.push(["Admin", "/admin"]);
   var nav = $("sitenav"); nav.replaceChildren();
   items.forEach(function (x) {
@@ -487,7 +488,7 @@ function availableTabs(user, onAccount) {
   if (!onAccount || user.mustChangePassword) return t;
   if (user.caps.indexOf("tokens.own") >= 0) t.push(["keys", "API keys"]);
   t.push(["embed", "Embed"]);
-  if (signupOpen && user.caps.indexOf("alerts.own") >= 0) t.push(["alerts", "Alerts"]);
+  if (signupOpen && user.caps.indexOf("alerts.own") >= 0) t.unshift(["alerts", "Email alerts"]);
   t.push(["password", "Password"]);
   return t;
 }

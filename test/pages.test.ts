@@ -68,7 +68,7 @@ describe("pages in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector("#me a[href='/account']");
     assert.match(await page.textContent("#me") ?? "", /admin@example.com/);
     await page.click("#nav-meetings");
-    assert.equal(await page.textContent("#formtitle"), "Schedule a meeting");
+    assert.equal(await page.textContent("#formtitle"), "Schedule a recording");
 
     // The Secure cookie held, and it's HttpOnly.
     const [c] = await page.context().cookies();
@@ -211,6 +211,8 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.locator("#chips :focus").count(), 1);
     assert.equal(await page.locator("#sitenav a:has-text('Search')").evaluate(a => new URL((a as HTMLAnchorElement).href).searchParams.get("source")), "Langford Council");
     assert.ok((await page.locator("#past").boundingBox())!.y < 844);
+    // A failure loading the choices must not silently reset the search to all municipalities.
+    await page.route("**/api/meetings?scope=past&limit=1", route => route.abort());
     await page.fill(".hsearch input[type=search]", "housing");
     await page.click(".hsearch button");
     await page.waitForSelector("#hits .hit a");
@@ -942,8 +944,9 @@ describe("sign-up and reset in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector("#alertbox .msg.ok");
     assert.match(await page.textContent("#alertbox") ?? "", /Saved/);
     await page.click("#alertbox button", { force: true }).catch(() => {});    // disabled now: no second alert
-    await page.goto(base + "/account#alerts");
+    await page.goto(base + "/account");
     await page.waitForSelector("#alertlist .tok");
+    assert.equal(await page.innerText("#tabs a[aria-current]"), "Email alerts");
     assert.match(await page.textContent("#alertlist") ?? "", /harbour.*last email none yet/);
     await page.fill("#al-q", "zoning");
     await page.click("#alertform button");
@@ -1121,7 +1124,8 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const page = await signIn("ui@example.com", "ui password 123", "/account");
     await page.waitForSelector("#sitenav a");
     const nav = await page.textContent("#sitenav") ?? "";
-    assert.match(nav, /For developers/);
+    assert.doesNotMatch(nav, /For developers/);
+    assert.match(await page.innerText("#sitefoot"), /For developers/);
     assert.doesNotMatch(nav, /Embed & API/);
     // Lengths read as lengths, not clock times; the zone has a name.
     await page.goto(base + "/m/council-a");

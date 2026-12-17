@@ -31,6 +31,7 @@ ${PUBLIC_CSS}
 .tryrow .lab { color: var(--muted); font-size: 13px; }
 .hit .m .muni { margin-right: 6px; }
 .hit { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+main h1 { font-size: 28px; margin: 0 0 12px; }
 .hit h3 { font-size: 19px; margin: 0 0 6px; }
 .hit a.t { display: block; color: var(--ink); text-decoration: none; border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
 .hit a.t .m { display: block; font-weight: 700; color: var(--accent); }
@@ -43,12 +44,12 @@ mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: in
 </head>
 <body>
 <header>
-  <h1><a href="/">minutes</a></h1>
+  <a class="brand" href="/">Minutes</a>
   <span class="me" id="me"></span>
 </header>
 <main>
   <section>
-    <h2>Search what was said</h2>
+    <h1>Search transcripts</h1>
     <form class="sform" id="sform" action="/search" method="get" role="search">
       <div class="q"><input id="q" name="q" type="search" placeholder="e.g. budget amendment, &quot;public hearing&quot;, zoning" aria-label="Search transcripts" autocomplete="off" required maxlength="200"><button class="primary" type="submit" style="margin-top:0;width:auto">Search</button></div>
       <label>Municipality<select id="source" name="source" aria-label="Municipality"><option value="">All municipalities</option></select></label>
@@ -149,14 +150,19 @@ offerAlert();
     row.appendChild(el("a", { "class": "chip", href: "/search?q=" + encodeURIComponent(w) + (P.get("source") ? "&source=" + encodeURIComponent(P.get("source")) : ""), text: w }));
   });
 })();
-// The municipality and body filters' choices, then restore the chosen ones and search.
+// Keep a scoped search usable even if loading the filter choices fails or takes longer than the search.
+["body", "source"].forEach(function (key) {
+  if (P.get(key)) document.getElementById(key).add(new Option(P.get(key), P.get(key), true, true));
+});
 api("GET", "/api/meetings?scope=past&limit=1").then(function (d) {
-  var sel = document.getElementById("body"), src = document.getElementById("source");
-  d.bodies.forEach(function (b) { sel.appendChild(el("option", { value: b, text: b })); });
-  (d.sources || []).forEach(function (s) { src.appendChild(el("option", { value: s, text: s })); });
-  if (P.get("body")) sel.value = P.get("body");
-  if (P.get("source")) src.value = P.get("source");
-}, function () {}).then(function () { run(false); });
+  function choices(key, items) {
+    var sel = document.getElementById(key);
+    (items || []).forEach(function (name) { if (name !== P.get(key)) sel.add(new Option(name, name)); });
+  }
+  choices("body", d.bodies);
+  choices("source", d.sources);
+}, function () {});
+run(false);
 renderMe(document.getElementById("me"), false);
 </script>
 </body>

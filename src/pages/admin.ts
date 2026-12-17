@@ -147,11 +147,15 @@ ${ADMIN_HEADER}
 <main id="t-captures" class="two" hidden>
   <div>
     <section>
-      <h2 id="formtitle">Schedule a meeting</h2>
+      <h2 id="formtitle">Schedule a recording</h2>
       <form id="form" autocomplete="off">
         <label for="link">Meeting link (Zoom, YouTube or a Granicus video) or Zoom ID</label>
         <input id="link" name="link" required placeholder="https://us06web.zoom.us/j/123456789?pwd=... or https://www.youtube.com/watch?v=...">
-        <small>Only a Zoom ID and passcode? Use https://zoom.us/j/ID?pwd=PASSCODE. A YouTube or Granicus video is recorded from its stream, not a browser. A Granicus <b>clip</b> (an archived meeting, <code>.../player/clip/123</code>) is imported at once: give the meeting's own date as the start.</small>
+        <details class="moreopts">
+          <summary>Which link should I use?</summary>
+          <small>For Zoom, paste the invitation link with its passcode. For YouTube or Granicus, use the stream link.
+          An archived Granicus clip imports immediately. Enter the original meeting date below.</small>
+        </details>
         <label for="start">Start time <small id="tzlabel"></small></label>
         <input id="start" name="start" type="datetime-local" required>
         <details id="moreopts" class="moreopts"><summary>More options</summary>
@@ -164,7 +168,7 @@ ${ADMIN_HEADER}
           <label class="check" id="clearemailrow" hidden><input type="checkbox" id="clearemail" name="clearemail"> Remove the saved email</label>
         </details>
         <div class="actions">
-          <button class="primary" type="submit" id="submitbtn">Schedule capture</button>
+          <button class="primary" type="submit" id="submitbtn">Schedule recording</button>
           <button type="button" id="editcancel" hidden>Cancel edit</button>
         </div>
         <div class="msg" id="formmsg" role="status"></div>
@@ -494,8 +498,8 @@ function setMode(job) {
   var f = document.getElementById("form");
   editing = job ? { id: job.id, start: localInput(job.start), slug: job.slug, name: job.name, hasEmail: job.hasEmail } : null;
   document.getElementById("moreopts").open = !!job;   // an edit shows every field
-  document.getElementById("formtitle").textContent = job ? "Edit " + job.slug : "Schedule a meeting";
-  document.getElementById("submitbtn").textContent = job ? "Save changes" : "Schedule capture";
+  document.getElementById("formtitle").textContent = job ? "Edit " + job.slug : "Schedule a recording";
+  document.getElementById("submitbtn").textContent = job ? "Save changes" : "Schedule recording";
   document.getElementById("editcancel").hidden = !job;
   f.link.required = !job;
   f.link.placeholder = job ? "Leave blank to keep meeting " + job.meetingId : "https://us06web.zoom.us/j/123456789?pwd=... or a YouTube link";
@@ -964,7 +968,7 @@ function renderOverview() {
       el("a", { href: "/admin/flags", text: "Review" })));
   }
   if (sessionNow && (sessionNow.checking || sessionNow.state === "unchecked"))
-    attn.push(line(pill("queued"), sessionNow.checking ? "Checking Zoom sign-in" : "Zoom sign-in has not been checked", "", el("a", { href: "#signins", text: "Sign-ins" })));
+    attn.push(line(el("span", { "class": "pill s-stopping", text: "login" }), sessionNow.checking ? "Checking Zoom sign-in" : "Zoom sign-in has not been checked", "", el("a", { href: "#signins", text: "Sign-ins" })));
   else if (sessionNow && (sessionNow.state === "expired" || sessionNow.state === "missing" || sessionNow.state === "error"))
     attn.push(line(el("span", { "class": "pill s-failed", text: "login" }), "Zoom login " + (LOGIN_TEXT[sessionNow.state] || sessionNow.state), sessionNow.detail || ""));
   lastJobs.filter(function (j) { return (j.status === "failed" || (j.outcome && ["blocked", "invalid_link", "email_required", "not_started", "failed"].indexOf(j.outcome) >= 0)) && new Date(j.endedAt || j.start).getTime() > week; })

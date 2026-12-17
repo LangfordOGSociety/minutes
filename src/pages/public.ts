@@ -31,6 +31,8 @@ ${PUBLIC_CSS}
 .hsearch input { background: transparent; border: none; padding: 10px 14px; border-radius: 999px; }
 .hsearch button.primary { width: auto; margin: 0; }
 main.home { padding-top: 0; display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 28px 48px; align-items: start; }
+main.home:has(#chips[hidden]) { padding-top: 28px; }
+.hero:has(+ main #chips[hidden]) { padding-bottom: 32px; }
 .chips, #livenow, .side { grid-column: 1 / -1; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px; margin-top: -34px;
   background: var(--panel); box-shadow: var(--shadow); border: 1px solid var(--line); border-radius: 18px; }
@@ -192,7 +194,7 @@ function loadUpcoming() {
     fill.apply(null, [live].concat(now.map(meetingCard)));
     upList = next;
     drawUpcoming();
-  }, function (e) { if (request === upRequest) offline(box, e); });
+  }, function (e) { if (request === upRequest) { document.getElementById("upager").hidden = true; offline(box, e); } });
 }
 
 var haveBodies = false, haveSources = false;
@@ -222,7 +224,7 @@ function loadPast(offset) {
     d.meetings.forEach(function (m) { box.appendChild(meetingCard(m)); });
     pastOffset = offset; pastTotal = d.total;
     drawPager("ppager", offset, d.meetings.length, d.total, function (dir) { loadPast(Math.max(0, offset + dir * PAGE)); });
-  }, function (e) { if (request === pastRequest) offline(box, e); });
+  }, function (e) { if (request === pastRequest) { document.getElementById("ppager").hidden = true; offline(box, e); } });
 }
 
 // What a reader wants from the news: a meeting announced, moved, cancelled, a transcript ready. A meeting's documents arriving become
