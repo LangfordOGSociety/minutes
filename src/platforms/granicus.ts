@@ -12,17 +12,22 @@
  * (RecorderInput.once). That path is verified against a real Saanich clip:
  * the page's playlist records as h264 720p + aac.
  *
- * Events are the live path and are NOT verified live (no meeting was
- * streaming when this was built). The page of a live event is expected to
- * carry a playlist that isn't under /OnDemand/; before it starts, none. An
- * event whose playlist IS under /OnDemand/ has been archived and is treated
- * like a clip. Check this against the first real live Granicus meeting.
+ * Events are the live path. Seen live on Saanich's special council meeting
+ * of 14 Dec 2026 (event 1397), recorded by hand with ffmpeg, not yet through
+ * this code: while live the page had a protocol-relative playlist on
+ * Granicus's Wowza CDN (`video_url="//cdn3.wowza.com/5/<key>/saanich/<stream>/
+ * playlist.m3u8"`, h264 720p + aac, accepted our User-Agent); before and after
+ * the meeting, `video_url=""`. An event that was live and then shows no video
+ * on two looks in a row has ENDED (one empty page could be a hiccup). An
+ * event whose playlist is under /OnDemand/ has been archived and is treated
+ * like a clip (assumed, not seen).
  *
  * Granicus's CDN refuses requests whose User-Agent looks like a tool (curl,
  * ffmpeg's own): it returns 403. The conventional "Mozilla/5.0 (compatible;
  * name; +url)" form, which says who we are, is accepted, so that is what the
  * page fetch and ffmpeg send. The playlist URL from the page must be https on
- * a granicus.com host before ffmpeg is given it.
+ * a granicus.com host or Granicus's Wowza CDN (cdnN.wowza.com) before ffmpeg
+ * is given it.
  */
 import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -34,6 +39,8 @@ const log = logger("granicus");
 
 export const UA = "Mozilla/5.0 (compatible; minutes/0.2; +https://github.com/LangfordOGSociety/minutes)";
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.granicus\.com$/i;
+/** Where Granicus serves live events from (Wowza Streaming Cloud). Only for the playlist, never the page. */
+const CDN_RE = /^cdn\d{0,3}\.wowza\.com$/i;
 
 export interface Ref { host: string; kind: "clip" | "event"; id: string }
 
@@ -59,12 +66,14 @@ const canonical = (r: Ref) => `https://${r.host}/player/${r.kind}/${r.id}`;
 /** The HLS playlist the player page plays, if it names one. */
 export function playlistOf(html: string): string | null {
   const direct = /\bvideo_url\s*=\s*"([^"]+)"/.exec(html)?.[1];
-  const any = direct ?? /https?:(?:\\?\/){2}[^"'\s<>\\]+(?:\\\/[^"'\s<>\\]*)*?\.m3u8[^"'\s<>]*/.exec(html)?.[0]?.replace(/\\\//g, "/");
+  const any = (direct?.startsWith("//") ? "https:" + direct : direct) ?? /https?:(?:\\?\/){2}[^"'\s<>\\]+(?:\\\/[^"'\s<>\\]*)*?\.m3u8[^"'\s<>]*/.exec(html)?.[0]?.replace(/\\\//g, "/");
   return any && /^https?:\/\//.test(any) ? any : null;
 }
 
-/** May ffmpeg be given this? https on a granicus.com host. */
-export const safePlaylist = (url: string): boolean => { try { const u = new URL(url); return u.protocol === "https:" && HOST_RE.test(u.hostname) && !u.username && !u.password; } catch { return false; } };
+/** May ffmpeg be given this? https on a granicus.com host or Granicus's Wowza CDN, no credentials or port. */
+export const safePlaylist = (url: string): boolean => {
+  try { const u = new URL(url); return u.protocol === "https:" && (HOST_RE.test(u.hostname) || CDN_RE.test(u.hostname)) && !u.username && !u.password && !u.port; } catch { return false; }
+};
 
 const isArchiveUrl = (url: string) => /\/OnDemand\//i.test(url);
 
@@ -88,6 +97,7 @@ export class GranicusSession implements CaptureSession {
   private st: State = State.LOADING;
   private playlist: string | null = null;
   private lastAt = -Infinity;
+  private emptyLooks = 0;   // looks in a row at a once-live event's page with no video
   private closed = false;
 
   constructor(private ref: Ref, private o: { fetchPage?: FetchPage; now?: () => number } = {}) {}
@@ -115,9 +125,11 @@ export class GranicusSession implements CaptureSession {
         let host = ""; try { host = new URL(page.url).hostname.toLowerCase(); } catch { /* keep "" */ }
         const url = playlistOf(page.body);
         if (!HOST_RE.test(host)) this.st = State.INVALID;                                  // redirected off Granicus
-        else if (url && safePlaylist(url)) { this.playlist = url; this.st = State.IN_MEETING; }
+        else if (url && safePlaylist(url)) { this.playlist = url; this.st = State.IN_MEETING; this.emptyLooks = 0; }
         else if (url) this.st = State.INVALID;                                             // a playlist we won't hand to ffmpeg
-        else this.st = this.ref.kind === "event" ? State.WAITING : State.INVALID;          // an event that hasn't started; a clip with no video
+        else if (this.ref.kind === "clip") this.st = State.INVALID;                         // a clip with no video
+        else if (!this.playlist) this.st = State.WAITING;                                  // an event that hasn't started
+        else if (++this.emptyLooks >= 2) this.st = State.ENDED;                            // it was live and the video is gone: over
       }
     } catch (e) {
       log.warn(`${this.ref.host} ${this.ref.kind} ${this.ref.id}: ${(e as Error).message}`);
@@ -141,7 +153,8 @@ export class GranicusSession implements CaptureSession {
   async dump(dir: string, label: string): Promise<void> {
     try {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, `${label}.granicus.json`), JSON.stringify({ state: this.st, ref: this.ref, hasPlaylist: !!this.playlist, archive: this.playlist ? isArchiveUrl(this.playlist) : null }, null, 2));
+      const cdn = this.playlist ? new URL(this.playlist).hostname : null;
+      writeFileSync(path.join(dir, `${label}.granicus.json`), JSON.stringify({ state: this.st, ref: this.ref, hasPlaylist: !!this.playlist, cdn, archive: this.playlist ? isArchiveUrl(this.playlist) : null }, null, 2));
     } catch { /* a debug aid */ }
   }
 }

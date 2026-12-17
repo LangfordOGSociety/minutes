@@ -22,6 +22,7 @@ import { need, tmpDir } from "./helpers.js";
 const FIX = path.resolve("test/fixtures/granicus");
 const page = (f: string) => readFileSync(path.join(FIX, f), "utf8");
 const CLIP = "https://saanich.ca.granicus.com/player/clip/1356";
+const WOWZA = "https://cdn3.wowza.com/5/ZTlneWRUTERHWGww/saanich/C0061_003/playlist.m3u8";
 const PLAYLIST = "https://archive-stream.ca.granicus.com/OnDemand/_definst_/mp4:archive/gstore/saanich/saanich_7117e972-de9d-4e7a-9b5f-e4ccd45e4f54.mp4/playlist.m3u8";
 
 describe("Granicus links", () => {
@@ -68,9 +69,15 @@ describe("the player page", () => {
     assert.equal(playlistOf(page("player-clip-1356.html").replace(/<script>video_url[^]*?<\/script>/, "")), PLAYLIST);        // from the escaped JSON alone
     assert.equal(playlistOf(page("player-event-waiting.html")), null);
     assert.equal(playlistOf(page("player-event-live-GUESSED.html")), "https://live-stream.ca.granicus.com/live/_definst_/saanich_live/playlist.m3u8");
+    assert.equal(playlistOf(page("player-event-live-1397.html")), WOWZA);                                      // real, protocol-relative
+    assert.equal(playlistOf(page("player-event-over-1397.html")), null);
     assert.equal(playlistOf('<script>video_url="javascript:alert(1)"</script>'), null);
     assert.equal(safePlaylist(PLAYLIST), true);
-    for (const bad of ["http://archive-stream.ca.granicus.com/x.m3u8", "https://evil.example/x.m3u8", "file:///etc/passwd", "https://granicus.com.evil.example/x.m3u8", "https://u:p@a.granicus.com/x.m3u8", "nope", "https://granicus.com/x.m3u8"]) {
+    assert.equal(safePlaylist(WOWZA), true);
+    assert.equal(safePlaylist("https://cdn.wowza.com/x/playlist.m3u8"), true);
+    for (const bad of ["http://archive-stream.ca.granicus.com/x.m3u8", "https://evil.example/x.m3u8", "file:///etc/passwd", "https://granicus.com.evil.example/x.m3u8", "https://u:p@a.granicus.com/x.m3u8", "nope", "https://granicus.com/x.m3u8",
+      "http://cdn3.wowza.com/x.m3u8", "https://wowza.com/x.m3u8", "https://evil.wowza.com/x.m3u8", "https://cdn3.wowza.com.evil.example/x.m3u8", "https://cdn3.wowza.com:8443/x.m3u8",
+      "https://u:p@cdn3.wowza.com/x.m3u8", "https://a.cdn3.wowza.com/x.m3u8", "https://a.granicus.com:8443/x.m3u8"]) {
       assert.equal(safePlaylist(bad), false, bad);
     }
   });
@@ -131,6 +138,24 @@ describe("the session", () => {
     await s.state();
     const archived = s.input();
     assert.ok(archived.kind === "stream" && archived.once === true);                                              // /OnDemand/: the meeting is archived
+  });
+
+  it("a live event on the Wowza CDN (Saanich 1397): recorded from there, ended once the page has no video twice; one empty look is a hiccup", async () => {
+    const f = fetcher([ok(page("player-event-over-1397.html")), ok(page("player-event-live-1397.html")), ok(page("player-event-over-1397.html")),
+      ok(page("player-event-live-1397.html")), ok(page("player-event-over-1397.html")), ok(page("player-event-over-1397.html"))]);
+    let t = 0;
+    const s = new GranicusSession(refOf("https://saanich.ca.granicus.com/player/event/1397")!, { fetchPage: f.fn, now: () => t });
+    await s.open();
+    assert.equal(await s.state(), State.WAITING);                                                                 // before: video_url=""
+    t += 31_000;
+    assert.equal(await s.state(), State.IN_MEETING);
+    const live = s.input();
+    assert.ok(live.kind === "stream" && live.once === false && live.eofEnds === true);
+    assert.equal(live.args.at(-1), WOWZA);
+    t += 61_000; assert.equal(await s.state(), State.IN_MEETING);                                                 // one empty page: still live
+    t += 61_000; assert.equal(await s.state(), State.IN_MEETING);                                                 // and back
+    t += 61_000; assert.equal(await s.state(), State.IN_MEETING);
+    t += 61_000; assert.equal(await s.state(), State.ENDED);                                                      // two in a row: over
   });
 
   it("not found, off-Granicus redirects, unsafe playlists are INVALID; hiccups keep the state; a clip without video is INVALID", async () => {

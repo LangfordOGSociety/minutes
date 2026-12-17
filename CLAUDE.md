@@ -45,11 +45,19 @@ token), applied by hand; who holds which key: `../ACCESS-PLAN.md`.
   ffmpeg reads it to the end (exit 0 -> "ended" after one part; a failed
   read is discarded and retried, 3 tries then outcome `archive_failed`).
   VERIFIED on a real Saanich clip (clip 1326, 3 min: 19 s, h264 720p +
-  aac). EVENTS (live) are NOT verified live: assumed a playlist not under
-  /OnDemand/ while live, none before; under /OnDemand/ = archived. The CDN
+  aac). EVENTS (live): seen live on Saanich 14 Dec 2026 (event 1397,
+  recorded by hand, not yet through the app): the page's playlist was
+  protocol-relative on Granicus's Wowza CDN (`//cdn3.wowza.com/5/<key>/
+  saanich/<stream>/playlist.m3u8`, h264 720p + aac), `video_url=""` before
+  and after; a once-live event with no video on two looks in a row is
+  ENDED; under /OnDemand/ = archived (assumed). The CDN
   403s tool-like User-Agents (curl, ffmpeg's own) but accepts
   `Mozilla/5.0 (compatible; minutes/0.2; +url)`, which page fetch and
-  ffmpeg both send; the playlist must be https on granicus.com. Sync:
+  ffmpeg both send; the playlist must be https, no port, on granicus.com
+  or `cdnN.wowza.com` (`safePlaylist`). Saanich's chamber video is ONLY on
+  Granicus (the Teams meeting shows remote participants), but the primegov
+  feed still makes the Teams link the capture link (Granicus event = its
+  streamUrl only). Sync:
   a meeting that's over but has an archive link and no recording is
   imported if within 45 days (`archiveOk`; per policy: auto schedules,
   review queues it (the review view lists past archives), list_only only
