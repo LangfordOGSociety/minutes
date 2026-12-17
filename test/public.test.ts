@@ -26,6 +26,13 @@ describe("public vs admin", () => {
   });
   after(async () => { for (const f of cleanups.reverse()) await f(); });
 
+  it("serves the local Inter font to anonymous readers", async () => {
+    const font = await fetch(base + "/assets/inter-latin.woff2");
+    assert.equal(font.headers.get("content-type"), "font/woff2");
+    assert.equal(Buffer.from(await font.arrayBuffer()).toString("ascii", 0, 4), "wOF2");
+    assert.match((await new Client(base).get("/")).headers.get("content-security-policy")!, /font-src 'self';/);
+  });
+
   it("lists only published recordings, with public fields only", async () => {
     const r = await new Client(base).get("/api/recordings");
     assert.deepEqual(r.json.map((x: { slug: string }) => x.slug).sort(), ["council-a", "live-e"]);

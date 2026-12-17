@@ -4,6 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "imports": { "#inter": "./assets/inter-latin.woff2" },
   "description": "Records online meetings start to finish and turns them into one chaptered video with a transcript.",
   "scripts": {
     "build": "tsc",

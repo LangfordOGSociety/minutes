@@ -29,10 +29,6 @@ export const EMBED_PAGE = String.raw`<!doctype html>
 <style>
 ${BASE_CSS}
 ${PUBLIC_CSS}
-:root[data-theme="light"] { --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1da;
-  --accent: #2f5bd3; --ok: #1f7a4d; --warn: #a35a00; --live: #c2185b; color-scheme: light; }
-:root[data-theme="dark"] { --bg: #141413; --panel: #1d1d1b; --ink: #ecebe7; --muted: #9a978f; --line: #2e2d2a;
-  --accent: #7c9cff; --ok: #5cc28f; --warn: #e0a24a; --live: #ff6fa8; color-scheme: dark; }
 html, body { margin: 0; height: 100%; }
 body { display: flex; flex-direction: column; }
 #box { flex: 1; min-height: 0; display: flex; flex-direction: column; }

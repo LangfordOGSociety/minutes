@@ -98,6 +98,7 @@ ENV ICU_TIMEZONE_FILES_DIR=/usr/share/icu-tz
 # --link: these layers don't need the ones below them unpacked, so a code
 # change doesn't pull or rebuild Chromium and friends.
 COPY --link --from=build /app/dist ./dist
+COPY --link assets ./assets
 COPY --link package.json entrypoint.sh ./
 
 USER pwuser

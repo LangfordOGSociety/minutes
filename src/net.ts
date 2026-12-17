@@ -83,6 +83,7 @@ export function pageCsp(html: string, frameAncestors = "'none'", frameSrc = ""):
     `script-src ${hashes.join(" ") || "'none'"}`,
     "style-src 'unsafe-inline'",   // inline <style> and per-speaker colour attributes
     "img-src 'self' blob: data:",
+    "font-src 'self'",
     "media-src 'self'",
     "connect-src 'self'",
     "base-uri 'none'",

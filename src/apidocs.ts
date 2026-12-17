@@ -1,3 +1,5 @@
+import { THEME_CSS } from "./pages/theme.js";
+
 /**
  * The API's description (#19): an OpenAPI 3.1 document at
  * /api/v1/openapi.json and a short human page at /api/docs. Hand-written;
@@ -154,9 +156,7 @@ export const API_DOCS_PAGE = `<!doctype html>
 <meta name="description" content="Read public meetings, recordings and transcripts programmatically.">
 <link rel="icon" href="data:,">
 <style>
-:root { --bg: #f6f5f2; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1da; --accent: #2f5bd3; --code: #ffffff; color-scheme: light; }
-@media (prefers-color-scheme: dark) { :root { --bg: #141413; --ink: #ecebe7; --muted: #9a978f; --line: #2e2d2a; --accent: #7c9cff; --code: #1d1d1b; color-scheme: dark; } }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+${THEME_CSS}
 main { max-width: 760px; margin: 0 auto; padding: 24px 16px 56px; }
 h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 28px 0 6px; }
 p, li { overflow-wrap: anywhere; } a { color: var(--accent); }
