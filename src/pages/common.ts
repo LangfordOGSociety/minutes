@@ -7,26 +7,15 @@
  * via textContent (el/fill), never innerHTML.
  */
 
-export const BASE_CSS = String.raw`
-:root {
-  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1da;
-  --accent: #2f5bd3; --accent-ink: #ffffff; --ok: #1f7a4d; --warn: #a35a00; --bad: #b3261e; --live: #c2185b;
-  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141413; --panel: #1d1d1b; --ink: #ecebe7; --muted: #9a978f; --line: #2e2d2a;
-    --accent: #7c9cff; --accent-ink: #0d0d0c; --ok: #5cc28f; --warn: #e0a24a; --bad: #ff7b72; --live: #ff6fa8;
-    --shadow: none; color-scheme: dark;
-  }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+import { THEME_CSS } from "./theme.js";
+
+export const SHELL_CSS = String.raw`
+${THEME_CSS}
 header { display: flex; align-items: center; gap: 6px 22px; flex-wrap: wrap; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-header h1 { font-size: 18px; margin: 0; letter-spacing: -.01em; }
-header h1 a { color: inherit; text-decoration: none; }
+header h1, header .brand { font-size: 22px; margin: 0; letter-spacing: -.04em; font-weight: 900; }
+header h1 a, header .brand { display: inline-flex; align-items: center; gap: 9px; vertical-align: middle; color: inherit; text-decoration: none; text-transform: capitalize; }
+header h1 a::before, header .brand::before { content: ""; width: 32px; height: 32px; border-radius: 8px;
+  background: #00747a center / 20px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 9L12 3L22 9Z M5 12v6m5-6v6m4-6v6m5-6v6M2 21h20' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 header .meta { color: var(--muted); font-size: 13px; }
 header .me { margin-left: auto; color: var(--muted); font-size: 13px; position: relative; }
 .ume { position: relative; display: inline-block; text-align: left; }
@@ -44,24 +33,24 @@ header .me { margin-left: auto; color: var(--muted); font-size: 13px; position: 
 #sitefoot { border-top: 1px solid var(--line); margin-top: 32px; padding: 20px 24px 28px; color: var(--muted); font-size: 13px; }
 #sitefoot .foot { max-width: 1050px; margin: 0 auto; } #sitefoot p { margin: 0 0 6px; max-width: 70ch; }
 nav.site { display: flex; gap: 4px; flex-wrap: wrap; }
-nav.site a { color: var(--ink); text-decoration: none; padding: 5px 10px; border-radius: 7px; font-size: 14px; }
+nav.site a { color: var(--muted); text-decoration: none; padding: 8px 14px; border-radius: 999px; font-size: 14px; font-weight: 700; }
 nav.site a:hover { background: var(--bg); }
-nav.site a[aria-current] { background: var(--bg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); border-radius: 7px 7px 0 0; }
+nav.site a[aria-current] { background: var(--ink); color: var(--panel); }
 /* Narrow displays: the brand and the sign-in on one row, the navigation on its own row below (it scrolls sideways if it must). */
-@media (max-width: 900px) { header { padding: 8px 16px; } header h1 { order: 1; } header .me { order: 2; flex: 1 1 auto; margin-left: auto; text-align: right; } nav.site { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; } nav.site a { white-space: nowrap; } }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+@media (max-width: 900px) { header { padding: 8px 16px; } header h1, header .brand { order: 1; } header .me { order: 2; flex: 1 1 auto; margin-left: auto; text-align: right; } nav.site { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; } nav.site a { white-space: nowrap; } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: clamp(16px, 2vw, 24px); min-width: 0; }
 section + section { margin-top: 20px; }
-h2 { font-size: 16px; color: var(--ink); margin: 0 0 12px; font-weight: 650; }
+h2 { font-size: 22px; color: var(--ink); margin: 0 0 16px; }
 label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
 label small { font-weight: 400; color: var(--muted); }
 input, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-button { font: inherit; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; cursor: pointer; }
-button:hover { border-color: var(--muted); }
-button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; padding: 9px 14px; margin-top: 14px; width: 100%; }
+button.primary { padding: 10px 16px; margin-top: 14px; width: 100%; }
 button.danger { color: var(--bad); }
 .msg { font-size: 13px; margin-top: 10px; min-height: 1em; }
 .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+`;
+
+export const BASE_CSS = SHELL_CSS + String.raw`
 .list { display: flex; flex-direction: column; gap: 8px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; align-items: center; }
 .row.selected { border-color: var(--accent); }
@@ -91,7 +80,6 @@ select.quality { margin-top: 8px; font-size: 13px; max-width: 100%; }
 .chapters button { font-size: 13px; }
 pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; line-height: 1.4;
   max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; }
-a { color: var(--accent); }
 .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
 .links { font-size: 14px; }
 .transcript { margin-top: 14px; }
@@ -242,6 +230,8 @@ function icon(name) {
     var c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
     c.setAttribute("cx", "12"); c.setAttribute("cy", "8"); c.setAttribute("r", "3.1"); s.appendChild(c);
     path("M5.2 19.2v-.8c0-2.5 2.7-4.4 6.8-4.4s6.8 1.9 6.8 4.4v.8");
+  } else if (name === "calendar") {
+    path("M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 15h2m4 0h2");
   } else if (name === "horn") {
     path("M14 7v10l-8.4-3.2v-3.6z");
     path("M16.2 8.6a3.2 3.2 0 0 1 0 6.8");
@@ -278,8 +268,18 @@ function api(method, url, body, signIn) {
 // Site nav (same on every page) in a <nav> placed before the box; the box
 // holds who is signed in and the account links.
 var NAV = [["Meetings", "/", function (p) { return p === "/" || p.indexOf("/m/") === 0; }],
-  ["Search", "/search", function (p) { return p === "/search"; }],
-  ["For developers", "/developers", function (p) { return p === "/developers"; }]];
+  ["Search", "/search", function (p) { return p === "/search"; }]];
+function syncPublicLinks() {
+  var params = new URLSearchParams(location.search);
+  var city = location.pathname === "/" ? params.get("m") : location.pathname === "/search" ? params.get("source") : "";
+  document.querySelectorAll("#sitenav a, #sitefoot a").forEach(function (a) {
+    if (a.origin !== location.origin) return;
+    if (a.pathname === "/search") a.search = city ? "?source=" + encodeURIComponent(city) : "";
+    if (a.pathname === "/") a.search = city ? "?m=" + encodeURIComponent(city) : "";
+  });
+  var signin = document.querySelector("#me a[href^='/login?']");
+  if (signin) signin.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+}
 function siteNav(box, extra) {
   var nav = document.getElementById("sitenav");
   if (!nav) { nav = el("nav", { "class": "site", id: "sitenav", "aria-label": "Site" }); box.parentNode.insertBefore(nav, box); }
@@ -295,21 +295,20 @@ function renderFooter() {
   var nav = el("div", { "class": "footlinks" });
   links.forEach(function (a, i) { if (i) nav.appendChild(document.createTextNode(" · ")); nav.appendChild(a); });
   document.body.appendChild(el("footer", { id: "sitefoot" },
-    el("div", { "class": "foot" }, el("p", { text: "Public meetings of the municipalities listed here, recorded and transcribed automatically. Transcripts can contain mistakes: check the video before quoting." }), nav)));
+    el("div", { "class": "foot" }, el("p", { text: "Minutes is a project of the Langford Open Governance Society, independent of municipal government. Transcripts can contain mistakes: check the video before quoting." }), nav)));
 }
 // Who may edit speakers in place (set by renderMe once it knows who is signed in; the transcript waits for it, see speakerEditor).
 var EDIT = { ok: false, hooks: [] };
 function whenEditing(fn) { if (EDIT.ok) fn(); else EDIT.hooks.push(fn); }
 function allowEditing() { if (EDIT.ok) return; EDIT.ok = true; EDIT.hooks.splice(0).forEach(function (h) { h(); }); }
 function renderMe(box, admin) {
-  siteNav(box);
-  if (!admin) renderFooter();
+  if (!admin) { siteNav(box); renderFooter(); syncPublicLinks(); }
   api("GET", "/api/me").then(function (d) {
     var u = d.user;
     var isAdmin = !!u && u.caps.indexOf("admin.view") >= 0;
     if (u && u.caps.indexOf("admin.manage") >= 0) allowEditing();   // the speaker editing in the transcript: admins only
-    if (isAdmin) siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]);
-    if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname), text: "Sign in" })); return; }
+    if (isAdmin && !admin) { siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]); syncPublicLinks(); }
+    if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname + location.search), text: "Sign in" })); return; }
     var menu = el("div", { "class": "usermenu", role: "menu" }, el("div", { "class": "who", text: u.email }));
     menu.hidden = true;
     if (!u.verified && d.signup) menu.appendChild(el("a", { href: "/account", role: "menuitem", text: "Confirm your email" }));
@@ -1263,7 +1262,7 @@ function meetingCard(m) {
   var sub = [whenOf(m.start), m.body && m.body !== m.title ? m.body : null, m.duration ? lenOf(m.duration) : null].filter(Boolean).join(" · ");
   var quiet = m.stage === "cancelled" || m.stage === "not_recorded" || m.stage === "failed";
   return el("a", { "class": "mcard" + (quiet ? " quiet" : ""), href: "/m/" + encodeURIComponent(m.id) },
-    m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : el("span", { "class": "p ph", "aria-hidden": "true" }, icon("film")),
+    m.poster ? el("img", { "class": "p", src: m.poster, alt: "", loading: "lazy", width: "128", height: "72" }) : el("span", { "class": "p ph", "aria-hidden": "true" }, icon(m.hasVideo ? "film" : "calendar")),
     el("div", { "class": "b" },
       el("div", { "class": "mh" }, m.source ? muniBadge(m) : null, stagePill(m.stage)),
       el("div", { "class": "t", text: m.title }), el("div", { "class": "s", text: sub })));

@@ -6,6 +6,7 @@
  *
  * Same rules as the other pages: String.raw (no backticks or dollar-brace in the script), data only via textContent, listeners in the script.
  */
+import { ADMIN_HEADER, ADMIN_CSS, ADMIN_JS } from "./adminNav.js";
 import { BASE_CSS, BASE_JS } from "./common.js";
 
 export const TRAINING_PAGE = String.raw`<!doctype html>
@@ -17,13 +18,9 @@ export const TRAINING_PAGE = String.raw`<!doctype html>
 <link rel="icon" href="data:,">
 <style>
 ${BASE_CSS}
+${ADMIN_CSS}
 main { padding: 16px 24px 40px; max-width: 1000px; margin: 0 auto; }
 @media (max-width: 900px) { main { padding: 12px 16px 32px; } }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; } .tabs a { white-space: nowrap; } }
 .filters { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: flex-end; margin: 10px 0 14px; }
 .filters label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
 .filters input, .filters select { width: auto; min-width: 9em; }
@@ -44,22 +41,7 @@ main { padding: 16px 24px 40px; max-width: 1000px; margin: 0 auto; }
 </style>
 </head>
 <body>
-<header>
-  <h1><a href="/admin">minutes</a> <small class="meta">admin</small></h1>
-  <span class="me" id="me"></span>
-</header>
-<nav class="tabs" id="tabs" aria-label="Admin">
-  <a href="/admin#overview">Overview</a>
-  <a href="/admin#captures">Captures</a>
-  <a href="/admin#recordings">Recordings</a>
-  <a href="/admin#people">People &amp; access</a>
-  <a href="/admin#signins">Sign-ins</a>
-  <a href="/admin#audit">Audit log</a>
-  <a href="/admin/feeds">Feeds</a>
-  <a href="/admin/flags">Reports</a>
-  <a href="/admin/training" aria-current="page">Training</a>
-  <a href="/admin/words">Words</a>
-</nav>
+${ADMIN_HEADER}
 <main>
   <h2>Training lines</h2>
   <p class="hint">Each time a name is given to a transcript line, that line's audio is added to the person's voice. The clips are here to check: play one, and remove any that is the wrong person or has no real speech. A clip made from named lines that you remove is not added again. Hand-taught clips are listed too.</p>
@@ -80,6 +62,7 @@ main { padding: 16px 24px 40px; max-width: 1000px; margin: 0 auto; }
 "use strict";
 var TZ = __TZ__;
 ${BASE_JS}
+${ADMIN_JS}
 function aapi(method, url, body) { return api(method, url, body, true); }
 function $(id) { return document.getElementById(id); }
 var PAGE = 30, items = [], total = 0, loadedAt = 0;

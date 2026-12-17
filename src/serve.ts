@@ -584,6 +584,7 @@ export function createApp(o: ServeOpts, entry: string): App {
     log.warn("no BACKUP_DIR: nightly backups are off");
   }
 
+  const inter = readFileSync(new URL(import.meta.resolve("#inter")));
   const pages = Object.fromEntries(Object.entries({ public: PUBLIC_PAGE, admin: ADMIN_PAGE, login: LOGIN_PAGE, feeds: FEEDS_PAGE, flags: FLAGS_PAGE, training: TRAINING_PAGE, words: WORDS_PAGE, meeting: MEETING_PAGE, embed: EMBED_PAGE, embedlist: EMBED_LIST_PAGE, search: SEARCH_PAGE, developers: DEVELOPERS_PAGE, stop: STOP_PAGE }).map(([k, html]) => {
     const body = html.replace("__TZ__", JSON.stringify(o.tz)).replace("__CONTACT__", () => JSON.stringify(o.contactUrl ?? "").replace(/</g, "\\u003c"));
     // The account page previews the embeds it builds, in a frame of our own /embed pages.
@@ -1109,6 +1110,9 @@ export function createApp(o: ServeOpts, entry: string): App {
       }
 
       // --- pages ---
+      if (read && url.pathname === "/assets/inter-latin.woff2") {
+        return send(res, 200, inter, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=604800" });
+      }
       if (read && url.pathname === "/api/docs") {
         const page = API_DOCS_PAGE.replace(/https:\/\/YOUR-SITE/g, () => esc(base() || "https://YOUR-SITE"));
         return send(res, 200, page, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": pageCsp(page), "Cache-Control": "no-cache" });

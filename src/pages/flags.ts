@@ -1,11 +1,12 @@
 /**
- * /admin/flags: reports readers made on transcript lines. Each line with open reports is a card: where it is (a link to the moment),
+ * /admin/flags: reports readers made on transcript lines. Show one reported line at a time: where it is (a link to the moment),
  * what it says, the reports (reason, comment), and what to do: correct the words (kept beside the transcript, edits.ts), say it was fixed
  * some other way (a speaker renamed in the transcript), or dismiss it. Handled ones can be reopened.
  *
  * Same rules as the other pages: String.raw, so no backticks or dollar-brace in the script; data only via textContent; listeners in
  * the script (CSP). The list is only reloaded after an action, never on a timer: a reload would close the form someone is typing in.
  */
+import { ADMIN_HEADER, ADMIN_CSS, ADMIN_JS } from "./adminNav.js";
 import { BASE_CSS, BASE_JS } from "./common.js";
 
 export const FLAGS_PAGE = String.raw`<!doctype html>
@@ -17,18 +18,20 @@ export const FLAGS_PAGE = String.raw`<!doctype html>
 <link rel="icon" href="data:,">
 <style>
 ${BASE_CSS}
+${ADMIN_CSS}
 main { padding: 16px 24px 40px; max-width: 1000px; margin: 0 auto; }
 @media (max-width: 900px) { main { padding: 12px 16px 32px; } }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
-.tabs .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--live); color: #fff; font-size: 11px; text-align: center; }
-.tabs .badge.bad { background: var(--bad); }
-.tabs .badge[hidden] { display: none; }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; } .tabs a { white-space: nowrap; } }
 .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0 14px; }
-.filters select { width: auto; }
+.filters select { width: auto; max-width: 100%; }
+#f-meeting { flex: 1 1 240px; min-width: 0; }
+#queue { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+#queue[hidden] { display: none; }
+#position { margin-right: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+#line-picker { min-width: 0; flex: 1 1 260px; }
+#queue button, #queue select, .acts button { min-height: 44px; }
+main h1 { margin: 0; font-size: 26px; }
+#sugsec { margin-top: 24px; }
+@media (max-width: 640px) { #line-picker { flex-basis: 100%; order: 2; } }
 .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; background: var(--panel); }
 .card.urgent { border-color: var(--bad); }
 .card .head { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: baseline; }
@@ -48,53 +51,40 @@ textarea { width: 100%; min-height: 70px; padding: 8px 10px; border: 1px solid v
 </style>
 </head>
 <body>
-<header>
-  <h1><a href="/admin">minutes</a> <small class="meta">admin</small></h1>
-  <span class="me" id="me"></span>
-</header>
-<nav class="tabs" id="tabs" aria-label="Admin">
-  <a href="/admin#overview">Overview</a>
-  <a href="/admin#captures">Captures</a>
-  <a href="/admin#recordings">Recordings</a>
-  <a href="/admin#people">People &amp; access</a>
-  <a href="/admin#signins">Sign-ins</a>
-  <a href="/admin#audit">Audit log</a>
-  <a href="/admin/feeds">Feeds</a>
-  <a href="/admin/flags" aria-current="page">Reports<span class="badge" id="b-flags" hidden></span></a>
-  <a href="/admin/training">Training</a>
-  <a href="/admin/words">Words</a>
-</nav>
+${ADMIN_HEADER}
 <main>
+  <h1>Transcript reports</h1>
+  <span class="hint" id="count" role="status"></span>
+  <div class="filters">
+    <label for="f-status" class="hint">Show</label>
+    <select id="f-status"><option value="open">Open</option><option value="resolved">Fixed</option><option value="dismissed">Dismissed</option><option value="all">All</option></select>
+    <select id="f-reason" aria-label="Reason"><option value="">Any reason</option></select>
+    <select id="f-meeting" aria-label="Meeting"><option value="">All meetings</option></select>
+  </div>
+  <div id="queue" hidden>
+    <span id="position" role="status"></span>
+    <select id="line-picker" aria-label="Reported line"></select>
+    <button id="prev-line">Previous</button>
+    <button id="next-line">Next</button>
+  </div>
+  <div id="result" role="status"></div>
+  <div id="list"><div class="empty">Loading...</div></div>
+  <button id="more-reports" hidden>Load more reports</button>
   <section id="sugsec" hidden>
     <h2>Suggested speaker names</h2>
     <p class="hint">Readers suggested who a voice is. Accept a name (you can fix its spelling first) and it becomes the voice's name everywhere, as if you had typed it in the transcript; reject one that is wrong. Nothing a reader suggests is shown until you accept it.</p>
     <div id="suggestions"></div>
   </section>
-  <h2>Reports on transcripts</h2>
-  <p class="hint">Readers flag a transcript line they think is wrong. Correct the words (shown on the public page, in search and in downloads straight away, and kept beside the transcript so a re-run doesn't lose them), say it was fixed another way, or dismiss it. Readers never see these reports.</p>
-  <div class="filters">
-    <label for="f-status" class="hint">Show</label>
-    <select id="f-status"><option value="open">Open</option><option value="resolved">Fixed</option><option value="dismissed">Dismissed</option><option value="all">All</option></select>
-    <select id="f-reason" aria-label="Reason"><option value="">Any reason</option></select>
-    <span class="hint" id="count" role="status"></span>
-  </div>
-  <div id="list"><div class="empty">Loading...</div></div>
 </main>
 <script>
 "use strict";
 var TZ = __TZ__;
 ${BASE_JS}
+${ADMIN_JS}
 function aapi(method, url, body) { return api(method, url, body, true); }
 function $(id) { return document.getElementById(id); }
-var REASONS = {}, COUNTS = null;
-
-function setBadge(c) {
-  var b = $("b-flags"), n = c.open + (c.suggestions || 0);
-  b.hidden = !n;
-  b.textContent = String(n);
-  b.className = "badge" + (c.private ? " bad" : "");
-  b.title = c.private ? c.private + " report(s) of private information" : "";
-}
+var queue = [], rows = [], position = 0, requestId = 0;
+var drafts = new Map();
 
 // One card per line: the reports of a line, and what can be done with them together.
 function groups(flags) {
@@ -123,7 +113,17 @@ function card(g) {
   var c = el("div", { "class": "card" + (hot && open ? " urgent" : "") }, head, el("div", { "class": "quote", text: f.text }));
   reps.forEach(function (r) { c.appendChild(r); });
   var msg = el("div", { "class": "msg", role: "status" });
-  function done(p) { return p.then(function () { load(); }, function (e) { msg.className = "msg err"; msg.textContent = e.message; }); }
+  function done(p) {
+    c.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+    return p.then(function () {
+      drafts.delete(f.id);
+      $("result").textContent = "Updated " + f.meetingTitle + " at " + hms(f.start) + ".";
+      return load(false, true);
+    }, function (e) {
+      c.querySelectorAll("button").forEach(function (b) { b.disabled = false; });
+      msg.className = "msg err"; msg.textContent = e.message;
+    });
+  }
   if (!open) {
     c.appendChild(el("div", { "class": "done", text: (f.note || "Handled") + (f.resolvedBy ? " · " + f.resolvedBy : "") + (f.resolvedAt ? " · " + ago(f.resolvedAt) : "") }));
     c.appendChild(el("div", { "class": "acts" }, el("button", { type: "button", text: "Reopen", on: { click: function () { done(aapi("POST", "/api/admin/flags/" + f.id + "/reopen", {})); } } }), msg));
@@ -133,22 +133,31 @@ function card(g) {
   var text = el("textarea", { "aria-label": "Corrected words", maxlength: "1000" });
   text.value = f.text;
   var note = el("input", { type: "text", maxlength: "500", placeholder: "Note (optional)", "aria-label": "Note" });
-  var corr = el("div", { "class": "panel", hidden: "hidden" }, el("div", { "class": "hint", text: "The words of this line, as they should read. Replaces the line's text everywhere it is shown; the transcriber's own file is not changed." }), text, note,
+  var corr = el("div", { "class": "panel", hidden: "hidden" }, el("div", { "class": "hint", text: "Saving updates this line on the public page, in search and in downloads." }), text, note,
     el("div", { "class": "acts" }, el("button", { type: "button", "class": "primary", text: "Save the correction", on: { click: function () {
       msg.className = "msg"; msg.textContent = "Saving...";
       done(aapi("POST", "/api/admin/flags/" + f.id + "/resolve", { action: "corrected", text: text.value, note: note.value }));
-    } } }), el("button", { type: "button", text: "Cancel", on: { click: function () { corr.hidden = true; } } })));
+    } } }), el("button", { type: "button", text: "Cancel", on: { click: function () { corr.hidden = true; text.value = f.text; note.value = ""; drafts.delete(f.id); } } })));
   var dnote = el("input", { type: "text", maxlength: "500", placeholder: "Why (optional)", "aria-label": "Why dismissed" });
   var dis = el("div", { "class": "panel", hidden: "hidden" }, dnote,
     el("div", { "class": "acts" }, el("button", { type: "button", "class": "danger", text: "Dismiss the report", on: { click: function () {
       done(aapi("POST", "/api/admin/flags/" + f.id + "/resolve", { action: "dismissed", note: dnote.value }));
-    } } }), el("button", { type: "button", text: "Cancel", on: { click: function () { dis.hidden = true; } } })));
+    } } }), el("button", { type: "button", text: "Cancel", on: { click: function () { dis.hidden = true; dnote.value = ""; drafts.delete(f.id); } } })));
   var speakerHint = g.reports.some(function (r) { return r.reason === "speaker"; });
   var acts = el("div", { "class": "acts" },
-    el("button", { type: "button", text: "Correct the words", on: { click: function () { corr.hidden = false; dis.hidden = true; text.focus(); } } }),
-    speakerHint ? el("a", { href: "/m/" + encodeURIComponent(f.meetingSlug) + "?t=" + Math.floor(f.start) + "#speakers", target: "_blank", rel: "noopener", text: "Rename the voice in the transcript" }) : null,
+    speakerHint ? el("a", { "class": "action primary", href: "/m/" + encodeURIComponent(f.meetingSlug) + "?t=" + Math.floor(f.start) + "#speakers", target: "_blank", rel: "noopener", text: "Rename the voice in the transcript" }) : null,
+    el("button", { type: "button", "class": speakerHint ? null : "primary", text: "Correct the words", on: { click: function () { corr.hidden = false; dis.hidden = true; text.focus(); } } }),
     el("button", { type: "button", text: "Mark fixed", title: "Dealt with another way (a speaker renamed, the clip re-checked)", on: { click: function () { done(aapi("POST", "/api/admin/flags/" + f.id + "/resolve", { action: "fixed" })); } } }),
     el("button", { type: "button", text: "Dismiss", on: { click: function () { dis.hidden = false; corr.hidden = true; dnote.focus(); } } }));
+  c.appendChild(el("div", { "class": "hint", text: "A decision applies to every open report on this line." }));
+  var draft = drafts.get(f.id);
+  if (draft) {
+    text.value = draft.text; note.value = draft.note; dnote.value = draft.dismiss;
+    corr.hidden = draft.correcting === false; dis.hidden = !corr.hidden;
+  }
+  c.addEventListener("input", function () {
+    drafts.set(f.id, { text: text.value, note: note.value, dismiss: dnote.value, correcting: !corr.hidden });
+  });
   c.appendChild(acts); c.appendChild(corr); c.appendChild(dis); c.appendChild(msg);
   return c;
 }
@@ -189,20 +198,90 @@ function loadSuggestions() {
   }, function () {});
 }
 
-function load() {
-  var q = "?status=" + encodeURIComponent($("f-status").value) + ($("f-reason").value ? "&reason=" + encodeURIComponent($("f-reason").value) : "");
-  return aapi("GET", "/api/admin/flags" + q).then(function (d) {
-    COUNTS = d.counts; setBadge(d.counts);
-    if (!$("f-reason").options[1]) Object.keys(d.reasons).forEach(function (k) { $("f-reason").appendChild(el("option", { value: k, text: d.reasons[k] })); });
-    var gs = groups(d.flags), box = $("list");
-    $("count").textContent = d.counts.open + " open · " + d.counts.resolved + " fixed · " + d.counts.dismissed + " dismissed";
-    fill(box);
-    if (!gs.length) box.appendChild(el("div", { "class": "empty", text: $("f-status").value === "open" ? "Nothing to review. Reports readers make on transcript lines appear here." : "Nothing here." }));
-    gs.forEach(function (g) { box.appendChild(card(g)); });
-  }, function (e) { fill($("list"), el("div", { "class": "msg err", text: "Can't show the reports: " + e.message })); });
+function selectLine(index) {
+  position = Math.max(0, Math.min(index, queue.length - 1));
+  $("queue").hidden = !queue.length;
+  if (!queue.length) {
+    var empty = rows.length ? "No lines match these filters." : $("f-status").value === "open" ? "Nothing to review. Reader reports will appear here." : "Nothing here.";
+    fill($("list"), el("div", { "class": "empty", text: empty }));
+    return;
+  }
+  $("line-picker").selectedIndex = position;
+  $("position").textContent = "Line " + (position + 1) + " of " + queue.length;
+  $("prev-line").disabled = position === 0;
+  $("next-line").disabled = position === queue.length - 1;
+  fill($("list"), card(queue[position]));
 }
-$("f-status").addEventListener("change", load);
-$("f-reason").addEventListener("change", load);
+
+// Filter groups, not individual reports. Resolving a line also resolves reports with other reasons.
+function filterLines(index) {
+  var reason = $("f-reason").value, meeting = $("f-meeting").value;
+  queue = groups(rows).filter(function (g) {
+    return (!meeting || meeting === g.first.meetingSlug) && (!reason || g.reports.some(function (r) { return r.reason === reason; }));
+  });
+  fill($("line-picker"));
+  queue.forEach(function (g, i) {
+    var f = g.first;
+    var reasons = Array.from(new Set(g.reports.map(function (r) { return r.reasonLabel; })));
+    $("line-picker").appendChild(el("option", { value: String(i), text: hms(f.start) + " · " + reasons.join(", ") + " · " + f.meetingTitle }));
+  });
+  selectLine(index);
+}
+
+function load(more, focus) {
+  var seq = ++requestId;
+  var status = $("f-status").value;
+  // After resolving a line, refresh as many pages as the reviewer had loaded.
+  var pages = more ? 1 : Math.max(1, Math.ceil(rows.length / 200));
+  var offset = more ? rows.length : 0;
+  $("more-reports").disabled = true;
+  function batch(start, left) {
+    return aapi("GET", "/api/admin/flags?status=" + encodeURIComponent(status) + "&limit=200&offset=" + start).then(function (d) {
+      if (seq !== requestId || left === 1 || d.flags.length < 200) return d;
+      return batch(start + 200, left - 1).then(function (rest) {
+        d.flags = d.flags.concat(rest.flags);
+        return d;
+      });
+    });
+  }
+  return batch(offset, pages).then(function (d) {
+    if (seq !== requestId) return;
+    setBadge(d.counts);
+    if (!$("f-reason").options[1]) Object.keys(d.reasons).forEach(function (k) { $("f-reason").appendChild(el("option", { value: k, text: d.reasons[k] })); });
+    rows = more ? rows.concat(d.flags) : d.flags;
+    var meetings = new Map(), selected = $("f-meeting").value;
+    rows.forEach(function (r) { meetings.set(r.meetingSlug, r.meetingTitle); });
+    fill($("f-meeting"), el("option", { value: "", text: "All meetings" }));
+    meetings.forEach(function (title, slug) { $("f-meeting").appendChild(el("option", { value: slug, text: title })); });
+    if (meetings.has(selected)) $("f-meeting").value = selected;
+    var total = status === "all" ? d.counts.open + d.counts.resolved + d.counts.dismissed : d.counts[status];
+    $("more-reports").hidden = rows.length >= total;
+    $("more-reports").disabled = false;
+    $("count").textContent = d.counts.open + " open · " + d.counts.resolved + " fixed · " + d.counts.dismissed + " dismissed" +
+      (rows.length < total ? " · Filtering the first " + rows.length + " reports" : "");
+    filterLines(position);
+    if (focus) $(queue.length ? "line-picker" : "f-status").focus();
+  }, function (e) {
+    if (seq !== requestId) return;
+    rows = []; queue = [];
+    $("queue").hidden = $("more-reports").hidden = true;
+    fill($("list"), el("div", { "class": "msg err", text: "Couldn’t load reports. " + e.message }),
+      el("button", { text: "Retry", on: { click: function () { load(); } } }));
+  });
+}
+$("prev-line").addEventListener("click", function () { selectLine(position - 1); });
+$("next-line").addEventListener("click", function () { selectLine(position + 1); });
+$("line-picker").addEventListener("change", function () { selectLine(this.selectedIndex); });
+$("f-status").addEventListener("change", function () {
+  position = 0; rows = []; queue = [];
+  $("queue").hidden = true;
+  $("result").textContent = "";
+  fill($("list"), el("div", { "class": "empty", text: "Loading…" }));
+  load();
+});
+$("f-reason").addEventListener("change", function () { filterLines(0); });
+$("f-meeting").addEventListener("change", function () { filterLines(0); });
+$("more-reports").addEventListener("click", function () { load(true); });
 renderMe($("me"), true);
 load();
 loadSuggestions();

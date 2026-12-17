@@ -7,6 +7,8 @@
  * not use backticks or dollar-brace; server data only via textContent; no
  * inline handlers (the CSP allows only this script, by hash).
  */
+import { SHELL_CSS } from "./common.js";
+
 export const LOGIN_PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -15,39 +17,15 @@ export const LOGIN_PAGE = String.raw`<!doctype html>
 <title>Sign in · minutes</title>
 <link rel="icon" href="data:,">
 <style>
-:root {
-  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1da;
-  --accent: #2f5bd3; --accent-ink: #ffffff; --ok: #1f7a4d; --bad: #b3261e;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #141413; --panel: #1d1d1b; --ink: #ecebe7; --muted: #9a978f; --line: #2e2d2a;
-    --accent: #7c9cff; --accent-ink: #0d0d0c; --ok: #5cc28f; --bad: #ff7b72; color-scheme: dark; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 380px; margin: 10vh auto 40px; padding: 0 16px; }
-h1 { font-size: 18px; margin: 0 0 16px; }
-h1 a { color: inherit; text-decoration: none; }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
-section + section { margin-top: 16px; }
-section[hidden], form[hidden], p[hidden], label[hidden], input[hidden] { display: none; }
-h2 { font-size: 16px; color: var(--ink); margin: 0 0 8px; font-weight: 650; }
-label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
-input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; }
-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+${SHELL_CSS}
+main { max-width: 440px; margin: 8vh auto 40px; padding: 0 16px; }
 input.code { font-size: 22px; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
-button { font: inherit; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 8px 12px; cursor: pointer; }
-button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; width: 100%; margin-top: 16px; padding: 10px 14px; }
 button.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; }
-.msg { font-size: 13px; margin-top: 10px; min-height: 1em; }
-.msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
 .hint { color: var(--muted); font-size: 13px; }
 .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .alt { margin-top: 14px; font-size: 13px; display: flex; gap: 14px; flex-wrap: wrap; }
 /* The field people never see; bots fill it. */
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
-a { color: var(--accent); }
 code { font-size: 12px; }
 select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; }
 label.check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
@@ -59,23 +37,6 @@ label.check input { width: auto; }
 .newtok { border: 1px solid var(--ok); border-radius: 8px; padding: 10px; margin-top: 12px; }
 .newtok input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 main.wide { max-width: 760px; margin-top: 4vh; }
-header.site { display: flex; align-items: center; gap: 6px 22px; flex-wrap: wrap; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-header.site h1 { margin: 0; }
-header.site .me { margin-left: auto; color: var(--muted); font-size: 13px; position: relative; }
-.ume { position: relative; display: inline-block; text-align: left; }
-.userbtn { width: 34px; height: 34px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; }
-.userbtn .ico { width: 18px; height: 18px; }
-.usermenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 220px; max-width: 280px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
-.usermenu[hidden] { display: none; }
-.usermenu .who { padding: 6px 10px 8px; color: var(--ink); font-size: 13px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.usermenu a { display: block; padding: 7px 10px; border-radius: 7px; text-decoration: none; color: var(--ink); }
-.usermenu a:hover { background: var(--bg); }
-.ico { width: 18px; height: 18px; display: block; }
-nav.site { display: flex; gap: 4px; flex-wrap: wrap; }
-nav.site a { color: var(--ink); text-decoration: none; padding: 5px 10px; border-radius: 7px; font-size: 14px; }
-nav.site a:hover { background: var(--bg); }
-nav.site a[aria-current] { background: var(--bg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); border-radius: 7px 7px 0 0; }
-@media (max-width: 900px) { header.site { padding: 8px 16px; } header.site .me { flex-basis: 100%; margin-left: 0; } }
 .tabs { display: flex; gap: 4px; margin: 16px 0 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tabs[hidden] { display: none; }
 .tabs a { padding: 8px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -91,7 +52,7 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
 </head>
 <body>
 <header class="site">
-  <h1><a href="/">minutes</a></h1>
+  <a class="brand" href="/">Minutes</a>
   <nav class="site" id="sitenav" aria-label="Site"></nav>
   <span class="me" id="me"></span>
 </header>
@@ -269,6 +230,7 @@ pre.snip { background: var(--bg); border: 1px solid var(--line); border-radius: 
     </form>
   </section>
 </main>
+<footer id="sitefoot"><div class="foot"><a href="/developers">For developers</a> · <a href="/api/docs">API documentation</a></div></footer>
 <script>
 "use strict";
 var params = new URLSearchParams(location.search);
@@ -404,7 +366,7 @@ function userIcon() {
   return s;
 }
 function drawHeader(user) {
-  var items = [["Meetings", "/"], ["Search", "/search"], ["For developers", "/developers"]];
+  var items = [["Meetings", "/"], ["Search", "/search"]];
   if (user && user.caps.indexOf("admin.view") >= 0) items.push(["Admin", "/admin"]);
   var nav = $("sitenav"); nav.replaceChildren();
   items.forEach(function (x) {
@@ -526,7 +488,7 @@ function availableTabs(user, onAccount) {
   if (!onAccount || user.mustChangePassword) return t;
   if (user.caps.indexOf("tokens.own") >= 0) t.push(["keys", "API keys"]);
   t.push(["embed", "Embed"]);
-  if (signupOpen && user.caps.indexOf("alerts.own") >= 0) t.push(["alerts", "Alerts"]);
+  if (signupOpen && user.caps.indexOf("alerts.own") >= 0) t.unshift(["alerts", "Email alerts"]);
   t.push(["password", "Password"]);
   return t;
 }

@@ -8,6 +8,7 @@
  * Same rules as the other pages: String.raw, so no backticks or dollar-brace
  * in the script; data only via textContent; listeners in the script (CSP).
  */
+import { ADMIN_HEADER, ADMIN_CSS, ADMIN_JS } from "./adminNav.js";
 import { BASE_CSS, BASE_JS } from "./common.js";
 
 export const FEEDS_PAGE = String.raw`<!doctype html>
@@ -19,16 +20,10 @@ export const FEEDS_PAGE = String.raw`<!doctype html>
 <link rel="icon" href="data:,">
 <style>
 ${BASE_CSS}
+${ADMIN_CSS}
 main { padding: 16px 24px 40px; max-width: 1200px; margin: 0 auto; }
 main > section + section { margin-top: 20px; }
 @media (max-width: 900px) { main { padding: 12px 16px 32px; } }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
-.tabs .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--live); color: #fff; font-size: 11px; text-align: center; }
-.tabs .badge[hidden] { display: none; }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; } .tabs a { white-space: nowrap; } }
 .sechead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .sechead h2 { margin-bottom: 12px; }
 #formbox { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; max-width: 640px; background: var(--bg); }
@@ -57,25 +52,11 @@ table.list th { color: var(--muted); font-weight: 600; }
 </style>
 </head>
 <body>
-<header>
-  <h1><a href="/admin">minutes</a> <small class="meta">admin</small></h1>
-  <span class="me" id="me"></span>
-</header>
-<nav class="tabs" id="tabs" aria-label="Admin">
-  <a href="/admin#overview">Overview</a>
-  <a href="/admin#captures">Captures</a>
-  <a href="/admin#recordings">Recordings</a>
-  <a href="/admin#people">People &amp; access</a>
-  <a href="/admin#signins">Sign-ins</a>
-  <a href="/admin#audit">Audit log</a>
-  <a href="/admin/feeds" aria-current="page">Feeds<span class="badge" id="b-review" hidden></span></a>
-  <a href="/admin/flags">Reports<span class="badge" id="b-flags" hidden></span></a>
-  <a href="/admin/training">Training</a>
-  <a href="/admin/words">Words</a>
-</nav>
+${ADMIN_HEADER}
 <main>
-    <section>
-      <div class="sechead"><h2>Feeds</h2><button type="button" id="addbtn">Add a feed</button></div>
+    <div id="effect" role="status"></div>
+    <section id="sources" hidden>
+      <div class="sechead"><h2>Meeting sources</h2><button type="button" id="addbtn">Add a feed</button></div>
       <div id="formbox" hidden>
       <h3 id="formtitle">Add a feed</h3>
       <form id="form" autocomplete="off">
@@ -114,12 +95,15 @@ table.list th { color: var(--muted); font-weight: 600; }
       </div>
       <div class="list" id="feeds"><div class="empty">Loading...</div></div>
     </section>
-    <section>
-      <h2>Review queue</h2>
+    <section id="approvals" hidden>
+      <h2>Meeting approvals</h2>
+      <p class="hint">After approval, check the recording status in <a href="#upcoming">Upcoming</a>.</p>
       <div class="list" id="review"><div class="empty">Loading...</div></div>
     </section>
-    <section>
+    <section id="calendar" hidden>
       <h2>Upcoming meetings</h2>
+      <p id="coverage" role="status"></p>
+      <p class="hint">Meetings awaiting <a href="#review">approval</a> are listed separately.</p>
       <div class="list" id="meetings"><div class="empty">Loading...</div></div>
     </section>
     <section id="preview" hidden>
@@ -135,6 +119,7 @@ table.list th { color: var(--muted); font-weight: 600; }
 "use strict";
 var TZ = __TZ__;
 ${BASE_JS}
+${ADMIN_JS}
 var PARSERS = [], FEEDS = [], editing = null;
 function aapi(method, url, body) { return api(method, url, body, true); }
 function $(id) { return document.getElementById(id); }
@@ -313,7 +298,7 @@ function meetingRow(m, inQueue) {
   var actions = el("div", { "class": "actions" });
   function act(name, body) {
     return function () {
-      aapi("POST", "/api/admin/meetings/" + m.id + "/" + name, body || {}).then(function (d) { loadMeetings(); msgFor(m, d.effect); },
+      aapi("POST", "/api/admin/meetings/" + m.id + "/" + name, body || {}).then(function (d) { loadMeetings(); $("effect").textContent = m.title + " · " + d.effect; },
         function (e) { alert(e.message); });
     };
   }
@@ -373,23 +358,31 @@ function linksLine(m) {
   return line;
 }
 
-function msgFor(m, text) {
-  var r = document.getElementById("m-" + m.id) || document.getElementById("q-" + m.id);
-  if (r) r.appendChild(el("div", { "class": "sub msg ok", text: text }));
-}
+var meetingRequest = 0;
 function loadMeetings() {
-  return Promise.all([aapi("GET", "/api/admin/meetings?view=upcoming"), aapi("GET", "/api/admin/meetings?view=review")]).then(function (d) {
-    MEETINGS = d[0];   // every upcoming meeting, for "Merge into..."
-    var box = $("meetings"), q = $("review");
-    fill(box); fill(q);
-    if (!d[1].length) q.appendChild(el("div", { "class": "empty", text: "Nothing waiting for review." }));
-    d[1].forEach(function (m) { q.appendChild(meetingRow(m, true)); });
-    var badge = $("b-review"); badge.hidden = !d[1].length; badge.textContent = String(d[1].length);
-    // A meeting waiting for review is in the review queue above: it is not listed a second time here.
-    var listed = MEETINGS.filter(function (m) { return m.review !== "pending"; });
-    if (!listed.length) box.appendChild(el("div", { "class": "empty", text: "No other upcoming meetings." }));
-    listed.forEach(function (m) { box.appendChild(meetingRow(m, false)); });
-  }).catch(function (e) { fill($("meetings"), el("div", { "class": "msg err", text: "Can't show meetings: " + e.message })); });
+  var seq = ++meetingRequest;
+  var approvals = location.hash === "#review";
+  var box = $(approvals ? "review" : "meetings");
+  var upcoming = aapi("GET", "/api/admin/meetings?view=upcoming");
+  // Approval rows need the upcoming list for the Merge menu.
+  return Promise.all([upcoming, approvals ? aapi("GET", "/api/admin/meetings?view=review") : []]).then(function (d) {
+    if (seq !== meetingRequest) return;
+    MEETINGS = d[0];
+    fill(box);
+    var listed = approvals ? d[1] : MEETINGS.filter(function (m) { return m.review !== "pending"; });
+    if (approvals) {
+      $("b-review").hidden = !listed.length;
+      $("b-review").textContent = String(listed.length);
+    } else {
+      var scheduled = listed.filter(function (m) { return m.capture && ["scheduled", "queued"].includes(m.capture.status); });
+      var missing = listed.filter(function (m) { return !m.joinLink; });
+      $("coverage").textContent = listed.length + " listed · " + scheduled.length + " scheduled or queued · " + missing.length + " without a join link";
+    }
+    if (!listed.length) box.appendChild(el("div", { "class": "empty", text: approvals ? "Nothing waiting for review." : "No other upcoming meetings." }));
+    listed.forEach(function (m) { box.appendChild(meetingRow(m, approvals)); });
+  }).catch(function (e) {
+    if (seq === meetingRequest) fill(box, el("div", { "class": "msg err", text: "Can't show meetings. " + e.message }));
+  });
 }
 
 function showRuns(f) {
@@ -405,7 +398,7 @@ function showRuns(f) {
   }, function (e) { fill($("runsbody"), el("div", { "class": "msg err", text: e.message })); });
 }
 
-function load(skipMeetings) {
+function load() {
   return aapi("GET", "/api/admin/feeds").then(function (d) {
     var first = !PARSERS.length;
     PARSERS = d.parsers; FEEDS = d.feeds;
@@ -416,7 +409,6 @@ function load(skipMeetings) {
       if (!editing) setMode(null);
     }
     render();
-    if (!skipMeetings) loadMeetings();
   }, function (e) { fill($("feeds"), el("div", { "class": "empty", text: "Can't load feeds: " + e.message })); });
 }
 
@@ -438,10 +430,18 @@ $("form").addEventListener("submit", function (ev) {
 });
 
 renderMe($("me"), true);
-load();
-aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) { var b = $("b-flags"), n = d.counts.open + (d.counts.suggestions || 0); b.hidden = !n; b.textContent = String(n); }, function () {});
-// Feeds only: a refresh of the meeting lists would close open histories.
-setInterval(function () { if (!document.hidden) load(true); }, 15000);
+function showFeedView() {
+  var view = location.hash === "#review" ? "approvals" : location.hash === "#upcoming" ? "calendar" : "sources";
+  ["sources", "approvals", "calendar"].forEach(function (id) { $(id).hidden = id !== view; });
+  $("runsbox").hidden = $("preview").hidden = true;
+  $("effect").textContent = $("coverage").textContent = "";
+  if (view === "sources") load();
+  else loadMeetings();
+}
+window.addEventListener("hashchange", showFeedView);
+showFeedView();
+// A refresh of the meeting lists would close open histories.
+setInterval(function () { if (!document.hidden && !$("sources").hidden) load(); }, 15000);
 </script>
 </body>
 </html>

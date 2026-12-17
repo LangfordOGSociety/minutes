@@ -5,6 +5,7 @@
  *
  * Same rules as the other pages: String.raw (no backticks or dollar-brace in the script), data only via textContent, listeners in the script.
  */
+import { ADMIN_HEADER, ADMIN_CSS, ADMIN_JS } from "./adminNav.js";
 import { BASE_CSS, BASE_JS } from "./common.js";
 
 export const WORDS_PAGE = String.raw`<!doctype html>
@@ -16,13 +17,9 @@ export const WORDS_PAGE = String.raw`<!doctype html>
 <link rel="icon" href="data:,">
 <style>
 ${BASE_CSS}
+${ADMIN_CSS}
 main { padding: 16px 24px 40px; max-width: 800px; margin: 0 auto; }
 @media (max-width: 900px) { main { padding: 12px 16px 32px; } }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; } .tabs a { white-space: nowrap; } }
 .addrow { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: flex-end; margin: 12px 0 6px; }
 .addrow label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
 .addrow input, .addrow select { width: auto; min-width: 11em; }
@@ -33,22 +30,7 @@ main { padding: 16px 24px 40px; max-width: 800px; margin: 0 auto; }
 </style>
 </head>
 <body>
-<header>
-  <h1><a href="/admin">minutes</a> <small class="meta">admin</small></h1>
-  <span class="me" id="me"></span>
-</header>
-<nav class="tabs" id="tabs" aria-label="Admin">
-  <a href="/admin#overview">Overview</a>
-  <a href="/admin#captures">Captures</a>
-  <a href="/admin#recordings">Recordings</a>
-  <a href="/admin#people">People &amp; access</a>
-  <a href="/admin#signins">Sign-ins</a>
-  <a href="/admin#audit">Audit log</a>
-  <a href="/admin/feeds">Feeds</a>
-  <a href="/admin/flags">Reports</a>
-  <a href="/admin/training">Training</a>
-  <a href="/admin/words" aria-current="page">Words</a>
-</nav>
+${ADMIN_HEADER}
 <main>
   <h2>Word corrections</h2>
   <p class="hint">A word the transcriber keeps getting wrong, for example "Lankford" for "Langford", is replaced with the right one wherever the transcript is shown: the meeting page, search, and the downloads. Only whole words match, capitals don't matter ("Lankford's" becomes "Langford's"), and speaker names are left alone. The transcripts themselves aren't changed, so removing a correction brings the original words back. Each municipality has its own list.</p>
@@ -68,6 +50,7 @@ main { padding: 16px 24px 40px; max-width: 800px; margin: 0 auto; }
 "use strict";
 var TZ = __TZ__;
 ${BASE_JS}
+${ADMIN_JS}
 function aapi(method, url, body) { return api(method, url, body, true); }
 function $(id) { return document.getElementById(id); }
 var scopes = [];

@@ -956,6 +956,8 @@ Still untested live:
 ## Run
 
     npm ci && npm run build
+    npm run dev          # local web server on 127.0.0.1:8080 against ./data (scripts/dev.sh), in the background
+    npm run dev:stop     # also dev:status, dev:logs
     docker build -t minutes .
     docker run --rm --shm-size=1g -v "$PWD/recordings:/recordings" minutes \
       --link "https://zoom.us/j/87093163922" --start 2026-11-16T19:00 \

@@ -26,6 +26,13 @@ describe("public vs admin", () => {
   });
   after(async () => { for (const f of cleanups.reverse()) await f(); });
 
+  it("serves the local Inter font to anonymous readers", async () => {
+    const font = await fetch(base + "/assets/inter-latin.woff2");
+    assert.equal(font.headers.get("content-type"), "font/woff2");
+    assert.equal(Buffer.from(await font.arrayBuffer()).toString("ascii", 0, 4), "wOF2");
+    assert.match((await new Client(base).get("/")).headers.get("content-security-policy")!, /font-src 'self';/);
+  });
+
   it("lists only published recordings, with public fields only", async () => {
     const r = await new Client(base).get("/api/recordings");
     assert.deepEqual(r.json.map((x: { slug: string }) => x.slug).sort(), ["council-a", "live-e"]);
@@ -78,8 +85,8 @@ describe("public vs admin", () => {
 
   it("the public page carries none of the admin page", async () => {
     const pub = (await new Client(base).get("/")).text;
-    assert.doesNotMatch(pub, /api\/admin|\/jobs|screen|session\/check|Schedule a meeting/);
-    assert.match((await admin.get("/admin")).text, /Schedule a meeting/);
+    assert.doesNotMatch(pub, /api\/admin|\/jobs|screen|session\/check|Schedule a recording/);
+    assert.match((await admin.get("/admin")).text, /Schedule a recording/);
   });
 
   it("security headers and a hash-only script CSP on every page", async () => {

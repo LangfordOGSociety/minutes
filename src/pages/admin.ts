@@ -8,6 +8,7 @@
  * backticks or dollar-brace: it lives inside a template literal. Server
  * data only via textContent. __TZ__ is replaced with the server's timezone.
  */
+import { ADMIN_HEADER, ADMIN_CSS, ADMIN_JS } from "./adminNav.js";
 import { BASE_CSS, BASE_JS, PLAYER_JS, SPEAKER_JS } from "./common.js";
 
 export const ADMIN_PAGE = String.raw`<!doctype html>
@@ -19,21 +20,19 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
 <link rel="icon" href="data:,">
 <style>
 ${BASE_CSS}
+${ADMIN_CSS}
 main { padding: 16px 24px 40px; max-width: 1200px; margin: 0 auto; }
 main[hidden] { display: none !important; }
-main.two { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 20px; align-items: start; }
+main.two { display: grid; grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); gap: 20px; align-items: start; }
 main.two > div > section + section { margin-top: 20px; }
-main.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+main.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 main.cols > div > section + section { margin-top: 20px; }
-@media (max-width: 900px) { main, main.two, main.cols { grid-template-columns: 1fr; padding: 12px 16px 32px; } main.two > div:first-child { order: 2; } }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
-.tabs .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 11px; text-align: center; }
-.tabs .badge.n { background: var(--live); }
-.tabs .badge[hidden] { display: none; }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); } .tabs::after { content: ""; flex: 0 0 28px; } .tabs a { white-space: nowrap; } }
+@media (max-width: 900px) { main, main.two, main.cols { grid-template-columns: 1fr; padding: 12px 16px 32px; } }
+.settings-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); }
+.settings-grid a { padding: 14px 0; display: block; border-top: 1px solid var(--line); font-weight: 600; }
+.settings-grid h2 { margin-bottom: 14px; }
+.today { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.today h1 { margin: 0; font-size: 28px; }
 .ov { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 .ov > div > section + section { margin-top: 20px; }
 .row .sub.small { font-size: 12px; opacity: .85; }
@@ -46,7 +45,7 @@ details.moreopts > summary { cursor: pointer; font-size: 14px; color: var(--mute
 @media (max-width: 900px) {
   .ov { grid-template-columns: 1fr; }
   /* One column on a phone, in the order that matters: what needs a person, what is happening, what is next. */
-  .ov > div:not(.ovmeta) { display: contents; }   /* not the settings line: it is one flex row, ordered last */
+  .ov > div:not(.ovmeta, .today) { display: contents; }   /* not the settings line: it is one flex row, ordered last */
   .ov > div > section + section { margin-top: 0; }
   .ov .o-attn { order: 1; } .ov .o-now { order: 2; } .ov .o-next { order: 3; } .ov .o-feeds { order: 4; } .ov .o-recent { order: 5; } .ovmeta { order: 6; }
 }
@@ -71,7 +70,7 @@ label.check { display: flex; align-items: center; gap: 8px; font-weight: normal;
 label.check input { width: auto; margin: 0; }
 label.check[hidden] { display: none; }
 .hint code { font-size: 12px; }
-.auditf { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.auditf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 1fr; gap: 6px; margin-bottom: 10px; }
 @media (max-width: 600px) { .auditf { grid-template-columns: 1fr; } }
 .change { font-size: 13px; overflow-wrap: anywhere; }
 .change b { font-weight: 600; }
@@ -79,24 +78,30 @@ label.check[hidden] { display: none; }
 </style>
 </head>
 <body>
-<header>
-  <h1><a href="/admin">minutes</a> <small class="meta">admin</small></h1>
-  <span class="me" id="me"></span>
-</header>
-<nav class="tabs" id="tabs" aria-label="Admin">
-  <a href="#overview">Overview<span class="badge" id="b-over" hidden></span></a>
-  <a href="#captures">Captures</a>
-  <a href="#recordings">Recordings</a>
-  <a href="#people">People &amp; access</a>
-  <a href="#signins">Sign-ins<span class="badge n" id="b-sign" hidden></span></a>
-  <a href="#webhooks">Webhooks</a>
-  <a href="#audit">Audit log</a>
-  <a href="/admin/feeds">Feeds<span class="badge n" id="b-review" hidden></span></a>
-  <a href="/admin/flags">Reports<span class="badge n" id="b-flags" hidden></span></a>
-  <a href="/admin/training">Training</a>
-  <a href="/admin/words">Words</a>
-</nav>
+${ADMIN_HEADER}
 <div id="login" role="status"></div>
+
+<main id="t-settings" hidden>
+  <h1>Settings</h1>
+  <div class="settings-grid">
+    <section>
+      <h2>Recording</h2>
+      <a href="/admin/feeds">Meeting sources</a>
+      <a href="#signins">Recorder sign-ins <span class="badge" id="b-sign" hidden></span></a>
+    </section>
+    <section>
+      <h2>Access and activity</h2>
+      <a href="#people">People and API keys</a>
+      <a href="#webhooks">Webhooks</a>
+      <a href="#audit">Audit log</a>
+    </section>
+    <section>
+      <h2>Transcription</h2>
+      <a href="/admin/training">Speaker training</a>
+      <a href="/admin/words">Word corrections</a>
+    </section>
+  </div>
+</main>
 
 <main id="t-signins" hidden>
   <section>
@@ -107,6 +112,7 @@ label.check[hidden] { display: none; }
 </main>
 
 <main id="t-overview" class="ov">
+  <div class="today"><h1>Today</h1><a class="action primary" href="#captures">Schedule a recording</a></div>
   <div>
     <section class="o-now">
       <h2>Right now</h2>
@@ -114,13 +120,14 @@ label.check[hidden] { display: none; }
       <div class="list" id="now"><div class="empty">Loading...</div></div>
     </section>
     <section class="o-next">
-      <h2>Coming up</h2>
+      <h2>Next recordings</h2>
+      <p class="hint"><a href="/admin/feeds#upcoming">View upcoming meetings and link availability</a></p>
       <div class="list" id="next"><div class="empty">Loading...</div></div>
     </section>
     <section class="o-feeds">
       <h2>Feeds</h2>
       <div class="list" id="feedsum"><div class="empty">Loading...</div></div>
-      <p class="hint"><a href="/admin/feeds">Manage feeds and review new meetings</a></p>
+      <p class="hint"><a href="/admin/feeds">Manage meeting sources</a></p>
     </section>
   </div>
   <div>
@@ -140,11 +147,15 @@ label.check[hidden] { display: none; }
 <main id="t-captures" class="two" hidden>
   <div>
     <section>
-      <h2 id="formtitle">Schedule a meeting</h2>
+      <h2 id="formtitle">Schedule a recording</h2>
       <form id="form" autocomplete="off">
         <label for="link">Meeting link (Zoom, YouTube or a Granicus video) or Zoom ID</label>
         <input id="link" name="link" required placeholder="https://us06web.zoom.us/j/123456789?pwd=... or https://www.youtube.com/watch?v=...">
-        <small>Only a Zoom ID and passcode? Use https://zoom.us/j/ID?pwd=PASSCODE. A YouTube or Granicus video is recorded from its stream, not a browser. A Granicus <b>clip</b> (an archived meeting, <code>.../player/clip/123</code>) is imported at once: give the meeting's own date as the start.</small>
+        <details class="moreopts">
+          <summary>Which link should I use?</summary>
+          <small>For Zoom, paste the invitation link with its passcode. For YouTube or Granicus, use the stream link.
+          An archived Granicus clip imports immediately. Enter the original meeting date below.</small>
+        </details>
         <label for="start">Start time <small id="tzlabel"></small></label>
         <input id="start" name="start" type="datetime-local" required>
         <details id="moreopts" class="moreopts"><summary>More options</summary>
@@ -157,7 +168,7 @@ label.check[hidden] { display: none; }
           <label class="check" id="clearemailrow" hidden><input type="checkbox" id="clearemail" name="clearemail"> Remove the saved email</label>
         </details>
         <div class="actions">
-          <button class="primary" type="submit" id="submitbtn">Schedule capture</button>
+          <button class="primary" type="submit" id="submitbtn">Schedule recording</button>
           <button type="button" id="editcancel" hidden>Cancel edit</button>
         </div>
         <div class="msg" id="formmsg" role="status"></div>
@@ -241,6 +252,7 @@ label.check[hidden] { display: none; }
 "use strict";
 var TZ = __TZ__;
 ${BASE_JS}
+${ADMIN_JS}
 ${PLAYER_JS}
 ${SPEAKER_JS}
 var selectedRec = null, watching = null, liveTimer = null, stopLive = null, lastJobs = [];
@@ -280,6 +292,8 @@ function renderJobs(jobs) {
   var past = jobs.filter(function (j) { return !(j.status in ACTIVE); })
     .sort(function (a, b) { return (b.endedAt || b.start).localeCompare(a.endedAt || a.start); }).slice(0, 10);
   if (!active.length && !past.length) { box.appendChild(el("div", { "class": "empty", text: "Nothing scheduled yet." })); return; }
+  var target = jobs.find(function (j) { return "job-" + j.id === rowTarget; });
+  if (target && !active.includes(target) && !past.includes(target)) past.push(target);
   active.concat(past).forEach(function (j) {
     var actions = el("div", { "class": "actions" });
     if (j.status === "running") {
@@ -304,7 +318,7 @@ function renderJobs(jobs) {
     if (j.outcome) sub += " · " + (OUTCOME_TEXT[j.outcome] || j.outcome.replace(/_/g, " "));
     if (j.error) sub += " · " + j.error;
     var small = "Meeting " + groupId(j.meetingId) + " · joins as “" + j.name + "”" + (j.hasEmail ? " · email set" : "") + " · folder " + j.slug;
-    box.appendChild(el("div", { "class": "row" + (watching === j.id || (editing && editing.id === j.id) ? " selected" : "") },
+    box.appendChild(el("div", { id: "job-" + j.id, tabindex: "-1", "class": "row" + (rowTarget === "job-" + j.id || watching === j.id || (editing && editing.id === j.id) ? " selected" : "") },
       el("div", { "class": "title", title: j.slug }, pill(j.status), jobName(j)), actions, el("div", { "class": "sub", text: sub }), el("div", { "class": "sub small", text: small })));
   });
 }
@@ -332,7 +346,7 @@ function renderRecs(recs) {
         aapi("POST", "/api/admin/recordings/" + encodeURIComponent(r.slug) + "/retranscribe", {}).then(function () { refresh(); }, function (e) { alert(e.message); });
       } } }) : null,
       r.public ? el("a", { href: "/m/" + encodeURIComponent(r.slug), target: "_blank", rel: "noopener", text: "Public page" }) : null);
-    box.appendChild(el("div", { "class": "row" + (selectedRec === r.slug ? " selected" : "") },
+    box.appendChild(el("div", { id: "rec-" + r.slug, tabindex: "-1", "class": "row" + (rowTarget === "rec-" + r.slug || selectedRec === r.slug ? " selected" : "") },
       el("div", { "class": "title", title: r.slug }, statusPill, recName(r)), actions, el("div", { "class": "sub", text: sub }), el("div", { "class": "sub small", text: "Folder " + r.slug })));
   });
   if (recTotal > recs.length) {
@@ -400,6 +414,7 @@ function stopWatching() {
 var LOGIN_TEXT = { ok: "signed in", expired: "EXPIRED", missing: "MISSING", error: "couldn't check", unchecked: "not checked yet" };
 function renderLogin(s) {
   sessionNow = s;
+  checked("Recorder", true);
   var box = document.getElementById("login");
   var bad = s.state === "expired" || s.state === "missing" || s.state === "error";
   box.className = bad ? "bad" : "";
@@ -415,7 +430,7 @@ function renderLogin(s) {
       ? ". Scheduled captures will fail until you run: minutes login --auth auth/zoom-auth.json" : "") }) : null,
     btn);
 }
-function refreshLogin() { return aapi("GET", "/api/admin/session").then(renderLogin, function () {}); }
+function refreshLogin() { return aapi("GET", "/api/admin/session").then(renderLogin, function () { checked("Recorder", false); }); }
 
 function cancel(id) { aapi("DELETE", "/api/admin/jobs/" + id).then(refresh, function (e) { alert(e.message); }); }
 
@@ -438,10 +453,33 @@ function openWatch() {
   wantWatch = null;
   if (j) watch(j.id);
 }
+var rowTarget = "", focusRow = false;
+function revealRow(tab, id) {
+  rowTarget = id;
+  focusRow = true;
+  goTab(tab);
+}
 function refresh() {
   return Promise.all([aapi("GET", "/api/admin/jobs?limit=20"), listApi("/api/admin/recordings?limit=" + recLimit)])
-    .then(function (d) { lastRecs = d[1].rows; recTotal = d[1].total; renderJobs(d[0]); renderRecs(d[1].rows); renderOverview(); refreshLogin(); if (!auditOlder) loadAudit(); openWatch(); })
-    .catch(function (e) { fill(document.getElementById("jobs"), el("div", { "class": "empty", text: "Can't reach the server: " + e.message })); });
+    .then(function (d) {
+      lastJobs = d[0]; lastRecs = d[1].rows; recTotal = d[1].total;
+      if (curTab() === "captures") renderJobs(lastJobs);
+      if (curTab() === "recordings") renderRecs(lastRecs);
+      if (focusRow && curTab() !== "overview") {
+        var row = document.getElementById(rowTarget);
+        if (row) { row.focus(); row.scrollIntoView({ block: "center" }); }
+        focusRow = false;
+      }
+      checked("Recordings", true);
+      if (curTab() !== "recordings") refreshLogin();
+      openWatch();
+    })
+    .catch(function (e) {
+      checked("Recordings", false);
+      ["jobs", "recs", "now", "next"].forEach(function (id) {
+        fill(document.getElementById(id), el("div", { "class": "empty", text: "Can't load recordings. " + e.message }));
+      });
+    });
 }
 
 // "2026-11-09T19:00" for a datetime-local input, in the server's timezone.
@@ -460,8 +498,8 @@ function setMode(job) {
   var f = document.getElementById("form");
   editing = job ? { id: job.id, start: localInput(job.start), slug: job.slug, name: job.name, hasEmail: job.hasEmail } : null;
   document.getElementById("moreopts").open = !!job;   // an edit shows every field
-  document.getElementById("formtitle").textContent = job ? "Edit " + job.slug : "Schedule a meeting";
-  document.getElementById("submitbtn").textContent = job ? "Save changes" : "Schedule capture";
+  document.getElementById("formtitle").textContent = job ? "Edit " + job.slug : "Schedule a recording";
+  document.getElementById("submitbtn").textContent = job ? "Save changes" : "Schedule recording";
   document.getElementById("editcancel").hidden = !job;
   f.link.required = !job;
   f.link.placeholder = job ? "Leave blank to keep meeting " + job.meetingId : "https://us06web.zoom.us/j/123456789?pwd=... or a YouTube link";
@@ -537,10 +575,9 @@ function renderUsers(users) {
 }
 function loadUsers() { return aapi("GET", "/api/admin/users").then(renderUsers, function () {}); }
 function updateUser(u, ch) {
-  aapi("PATCH", "/api/admin/users/" + u.id, ch).then(function () { loadUsers(); loadAudit(); }, function (e) { alert(e.message); });
+  aapi("PATCH", "/api/admin/users/" + u.id, ch).then(function () { loadUsers(); }, function (e) { alert(e.message); });
 }
-loadUsers();
-setInterval(function () { if (!document.hidden) loadUsers(); }, 30000);
+setInterval(function () { if (!document.hidden && curTab() === "people") loadUsers(); }, 30000);
 
 // --- API tokens and usage (#16, #18) ---
 function gb(n) { return n < 1048576 ? Math.round(n / 1024) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB"; }
@@ -573,8 +610,7 @@ function loadTokens() {
       (use.files.length ? ". Most downloaded: " + use.files.slice(0, 3).map(function (f) { return f.file + " (" + f.requests + "x)"; }).join(", ") : "") + "." : "No API use in the last 30 days.";
   }, function () {});
 }
-loadTokens();
-setInterval(function () { if (!document.hidden) loadTokens(); }, 60000);
+setInterval(function () { if (!document.hidden && curTab() === "people") loadTokens(); }, 60000);
 
 // --- audit log ---
 var auditOlder = false, auditTimer = null;
@@ -769,18 +805,20 @@ document.getElementById("whform").addEventListener("submit", function (ev) {
 });
 
 // --- tabs: #overview (default), #captures, #recordings, #people, #webhooks, #audit ---
-var TABS = ["overview", "captures", "recordings", "people", "signins", "webhooks", "audit"];
+var TABS = ["settings", "overview", "captures", "recordings", "people", "signins", "webhooks", "audit"];
 function curTab() { var h = location.hash.slice(1); return TABS.indexOf(h) >= 0 ? h : "overview"; }
 function showTab() {
   var cur = curTab();
+  if (cur === "overview") { rowTarget = ""; focusRow = false; }
   TABS.forEach(function (t) { document.getElementById("t-" + t).hidden = t !== cur; });
-  [].forEach.call(document.querySelectorAll("#tabs a[href^='#']"), function (a) {
-    if (a.getAttribute("href") === "#" + cur) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-  });
-  document.getElementById("login").hidden = cur !== "overview" && cur !== "captures";   // the Zoom login matters where captures are
-  if (cur === "audit" && !document.getElementById("audit").childNodes.length) loadAudit();
+  document.getElementById("login").hidden = cur !== "overview" && cur !== "captures";
+  if (cur === "overview") loadOverviewExtra();
+  else loadFlagBadge().catch(function () {});
+  if (showingRecordings()) refresh();
+  if (cur === "people") { loadUsers(); loadTokens(); }
+  if (cur === "audit" && !auditOlder) loadAudit();
   if (cur === "webhooks") loadWebhooks();
-  if (cur === "signins") loadSignins();
+  if (cur === "signins" || cur === "settings") loadSignins();
 }
 // --- sign-ins: Zoom and Teams. Validity, check now, replace with the file the minutes login command saved, remove ---
 var SIGN_STATE = { ok: "Signed in", expired: "Expired", missing: "Not set up", error: "Couldn't check", unchecked: "Not checked yet" };
@@ -872,10 +910,15 @@ function loadSignins() {
 }
 function goTab(t) { if (location.hash !== "#" + t) location.hash = "#" + t; else showTab(); }
 window.addEventListener("hashchange", showTab);
-showTab();
 
 // --- overview: what the app is doing now, what needs a person, what's next ---
 var lastRecs = [], feedsNow = [], reviewCount = 0, sessionNow = null;
+var reports = null;
+var checks = { Recorder: null, Recordings: null, Reports: null, Sources: null, Approvals: null };
+function checked(name, ok) {
+  checks[name] = ok;
+  if (curTab() === "overview") renderOverview();
+}
 function line(pillEl, title, sub, actions, pct) {
   return el("div", { "class": "row" }, el("div", { "class": "title" }, pillEl, title), actions || el("div", null),
     sub ? el("div", { "class": "sub", text: sub }) : null,
@@ -883,6 +926,9 @@ function line(pillEl, title, sub, actions, pct) {
 }
 function renderOverview() {
   var now = [], next = [], attn = [];
+  function statusFor(key) {
+    return el("div", { "class": "empty", text: checks[key] === null ? "Loading…" : "Unable to load. Retrying automatically." });
+  }
   var live = lastJobs.filter(function (j) { return j.status === "running" || j.status === "stopping"; });
   live.forEach(function (j) {
     var r = lastRecs.filter(function (x) { return x.slug === j.slug; })[0];
@@ -903,58 +949,61 @@ function renderOverview() {
   });
   var feedBusy = feedsNow.filter(function (f) { return f.running; });
   feedBusy.forEach(function (f) { now.push(line(el("span", { "class": "pill s-running", text: "feed" }), f.name, "Checking for meetings")); });
-  fill.apply(null, [document.getElementById("now")].concat(now.length ? now : [el("div", { "class": "empty", text: "Idle. Nothing is being captured or transcribed." })]));
+  fill.apply(null, [document.getElementById("now")].concat(!checks.Recordings ? [statusFor("Recordings")] : now.length ? now : [el("div", { "class": "empty", text: "Idle. Nothing is being captured or transcribed." })]));
 
   lastJobs.filter(function (j) { return j.status === "scheduled" || j.status === "queued"; })
     .sort(function (a, b) { return a.start.localeCompare(b.start); }).slice(0, 6).forEach(function (j) {
       next.push(line(pill(j.status), jobName(j), fmt(j.start) + " · meeting " + j.meetingId, el("div", { "class": "actions" },
         el("button", { text: "Edit", on: { click: function () { goTab("captures"); startEdit(j); } } }))));
     });
-  fill.apply(null, [document.getElementById("next")].concat(next.length ? next : [el("div", { "class": "empty", text: "No captures scheduled." })]));
+  fill.apply(null, [document.getElementById("next")].concat(!checks.Recordings ? [statusFor("Recordings")] : next.length ? next : [el("div", { "class": "empty", text: "No captures scheduled." })]));
 
   var week = Date.now() - 3 * 86400000;
-  if (sessionNow && (sessionNow.state === "expired" || sessionNow.state === "missing" || sessionNow.state === "error"))
+  if (reports && (reports.open || reports.suggestions)) {
+    var summary = [];
+    if (reports.open) summary.push(reports.open + (reports.open === 1 ? " open report" : " open reports"));
+    if (reports.suggestions) summary.push(reports.suggestions + (reports.suggestions === 1 ? " speaker suggestion" : " speaker suggestions"));
+    attn.push(line(el("span", { "class": "pill " + (reports.private ? "s-failed" : "s-queued"), text: reports.private ? "privacy" : "review" }),
+      summary.join(" · "), reports.private ? reports.private + " about private information" : "",
+      el("a", { href: "/admin/flags", text: "Review" })));
+  }
+  if (sessionNow && (sessionNow.checking || sessionNow.state === "unchecked"))
+    attn.push(line(el("span", { "class": "pill s-stopping", text: "login" }), sessionNow.checking ? "Checking Zoom sign-in" : "Zoom sign-in has not been checked", "", el("a", { href: "#signins", text: "Sign-ins" })));
+  else if (sessionNow && (sessionNow.state === "expired" || sessionNow.state === "missing" || sessionNow.state === "error"))
     attn.push(line(el("span", { "class": "pill s-failed", text: "login" }), "Zoom login " + (LOGIN_TEXT[sessionNow.state] || sessionNow.state), sessionNow.detail || ""));
   lastJobs.filter(function (j) { return (j.status === "failed" || (j.outcome && ["blocked", "invalid_link", "email_required", "not_started", "failed"].indexOf(j.outcome) >= 0)) && new Date(j.endedAt || j.start).getTime() > week; })
     .forEach(function (j) {
       attn.push(line(pill(j.outcome || j.status), jobName(j), (j.error || "") + (j.error ? " · " : "") + fmt(j.endedAt || j.start), el("div", { "class": "actions" },
-        el("button", { text: "Open", on: { click: function () { goTab("captures"); } } }))));
+        el("button", { text: "Find recording", on: { click: function () { revealRow("captures", "job-" + j.id); } } }))));
     });
   lastRecs.forEach(function (r) {
     if (r.transcript && r.transcript.status === "failed") attn.push(line(el("span", { "class": "pill s-failed", text: "transcript" }), recName(r), r.transcript.error || "Transcription failed", el("div", { "class": "actions" },
-      el("button", { text: "Recordings", on: { click: function () { goTab("recordings"); } } }))));
+      el("button", { text: "Find transcript", on: { click: function () { revealRow("recordings", "rec-" + r.slug); } } }))));
   });
   feedsNow.filter(function (f) { return f.health === "failing" || f.health === "unhealthy"; }).forEach(function (f) {
     attn.push(line(el("span", { "class": "pill s-" + (f.health === "unhealthy" ? "failed" : "stopping"), text: "feed" }), f.name, "Failing" + (f.health === "unhealthy" ? " for over 24 h" : ""), el("div", { "class": "actions" },
       el("a", { href: "/admin/feeds", text: "Feeds" }))));
   });
   if (reviewCount) attn.push(line(el("span", { "class": "pill s-queued", text: "review" }), reviewCount + (reviewCount === 1 ? " meeting" : " meetings") + " waiting for approval", "", el("div", { "class": "actions" },
-    el("a", { href: "/admin/feeds", text: "Review" }))));
-  fill.apply(null, [document.getElementById("attn")].concat(attn.length ? attn : [el("div", { "class": "ok-line", text: "All clear." })]));
+    el("a", { href: "/admin/feeds#review", text: "Review" }))));
+  var unavailable = Object.keys(checks).filter(function (k) { return checks[k] === false; });
+  if (unavailable.length) attn.push(el("div", { "class": "msg err", text: "Couldn’t refresh " + unavailable.join(", ") + ". Retrying automatically." }));
+  if (Object.values(checks).includes(null)) attn.push(el("div", { "class": "hint", text: "Checking outstanding work…" }));
+  fill.apply(null, [document.getElementById("attn")].concat(attn.length ? attn : [el("div", { "class": "ok-line", text: "No outstanding reports, approvals or recent failures." })]));
   var HEALTH_PILL = { ok: ["healthy", "done"], failing: ["failing", "stopping"], unhealthy: ["failing for over a day", "failed"], "new": ["not run yet", "stopped"], disabled: ["off", "stopped"] };
   var fs = feedsNow.map(function (f) {
     var h = HEALTH_PILL[f.health] || [f.health, "stopped"];
     return line(el("span", { "class": "pill s-" + h[1], text: h[0] }), f.name, f.parserLabel + (f.lastRunAt ? " · checked " + ago(f.lastRunAt) : " · never checked"));
   });
   var anyOff = feedsNow.some(function (f) { return f.health === "disabled"; });
-  fill.apply(null, [document.getElementById("feedsum")].concat(fs.length ? fs : [el("div", { "class": "empty", text: "No feeds yet. Add one on the Feeds page." })],
+  fill.apply(null, [document.getElementById("feedsum")].concat(!checks.Sources ? [statusFor("Sources")] : fs.length ? fs : [el("div", { "class": "empty", text: "No feeds yet. Add one on the Feeds page." })],
     anyOff ? [el("div", { "class": "hint", text: "A feed that is off isn't checked. Meetings it found earlier stay on the site, but nothing new or changed comes from it." })] : []));
-  var b = document.getElementById("b-over");
-  b.hidden = !attn.length; b.textContent = String(attn.length);
   var br = document.getElementById("b-review");
   br.hidden = !reviewCount; br.textContent = String(reviewCount);
 }
-function loadFlagBadge() {
-  aapi("GET", "/api/admin/flags?status=open&limit=1").then(function (d) {
-    var b = document.getElementById("b-flags");
-    var n = d.counts.open + (d.counts.suggestions || 0);
-    b.hidden = !n; b.textContent = String(n);
-    b.className = "badge" + (d.counts.private ? "" : " n");
-  }, function () {});
-}
 function loadOverviewExtra() {
-  loadFlagBadge();
-  aapi("GET", "/api/admin/feeds").then(function (d) { feedsNow = Array.isArray(d) ? d : (d.feeds || []); renderOverview(); }, function () {});
+  loadFlagBadge().then(function (c) { reports = c; checked("Reports", true); }, function () { checked("Reports", false); });
+  aapi("GET", "/api/admin/feeds").then(function (d) { feedsNow = Array.isArray(d) ? d : (d.feeds || []); checked("Sources", true); }, function () { checked("Sources", false); });
   aapi("GET", "/api/admin/backlog").then(function (b) {
     var parts = [];
     if (b.transcripts.working) parts.push(b.transcripts.working + (b.transcripts.working === 1 ? " transcript being made" : " transcripts being made"));
@@ -963,7 +1012,7 @@ function loadOverviewExtra() {
     if (b.transcripts.failed) parts.push(b.transcripts.failed + " transcript " + (b.transcripts.failed === 1 ? "failed" : "failures"));
     fill(document.getElementById("backlog"), el("span", null, parts.length ? "Backlog: " + parts.join(" · ") : "Nothing waiting for the transcriber or the encoder."));
   }, function () {});
-  aapi("GET", "/api/admin/meetings?view=review").then(function (d) { reviewCount = (Array.isArray(d) ? d : (d.meetings || [])).length; renderOverview(); }, function () {});
+  aapi("GET", "/api/admin/meetings?view=review").then(function (d) { reviewCount = (Array.isArray(d) ? d : (d.meetings || [])).length; checked("Approvals", true); }, function () { checked("Approvals", false); });
   aapi("GET", "/api/admin/audit?limit=8").then(function (d) {
     fill.apply(null, [document.getElementById("recent")].concat(d.entries.length ? d.entries.map(function (e) {
       return el("div", { "class": "row" }, el("div", { "class": "title", text: describeAudit(e) }),
@@ -971,10 +1020,18 @@ function loadOverviewExtra() {
     }) : [el("div", { "class": "empty", text: "Nothing yet." })]));
   }, function () {});
 }
-loadOverviewExtra();
-setInterval(function () { if (!document.hidden) loadOverviewExtra(); }, 15000);
-refresh();
-setInterval(function () { if (!document.hidden) refresh(); }, 5000);
+function showingRecordings() { return ["overview", "captures", "recordings"].includes(curTab()); }
+showTab();
+setInterval(function () {
+  if (document.hidden) return;
+  if (curTab() === "overview") loadOverviewExtra();
+  else loadFlagBadge().catch(function () {});
+}, 15000);
+setInterval(function () {
+  if (document.hidden) return;
+  if (showingRecordings()) refresh();
+  if (curTab() === "audit" && !auditOlder) loadAudit();
+}, 5000);
 </script>
 </body>
 </html>

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en-CA">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Minutes admin preview</title>
+<style>
+:root{--z:#18181b;--m:#52525b;--b:#e4e4e7;--t:#00747a;--p:#edfafa;--deep:#00484d;--a:#fef3c7}
+*{box-sizing:border-box}
+body{margin:0;background:#fafafa;font:16px/1.5 Inter,system-ui,sans-serif;color:var(--z);font-variant-numeric:tabular-nums}
+.wrap{width:min(1160px,92%);margin:auto}
+a{font-weight:700;color:var(--t);text-decoration:none}
+a:hover{color:#005e64;text-decoration:underline}
+:focus-visible{outline:2px solid #009398;outline-offset:2px}
+header{background:#fffffffa;backdrop-filter:blur(10px);border-bottom:1px solid var(--b);position:sticky;top:0;z-index:2}
+.bar,.flex,.between,nav,.brand,.row,.line{display:flex;align-items:center;gap:12px}
+.bar,.between{justify-content:space-between}.bar{min-height:76px}.flex,.between{flex-wrap:wrap}
+.brand{font-weight:900;letter-spacing:-.04em;font-size:22px;gap:9px;color:var(--z)}
+.brand span{font-size:14px;letter-spacing:0;color:var(--m);font-weight:500;border-left:1px solid var(--b);padding-left:10px}
+svg{height:20px;width:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.logo,.chip{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:50%;background:var(--p);color:var(--t)}
+.logo{background:var(--t);color:white;border-radius:8px;width:35px;height:35px}
+nav{gap:3px}button,input,select,textarea{font:inherit;color:inherit}
+button,.btn,nav a{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;min-height:42px;border-radius:999px;font-size:14px;line-height:1.25;font-weight:700;background:white;border:1px solid var(--b);padding:9px 16px;text-align:center}
+nav a{border:none;color:var(--m)}
+button:hover,.btn:hover,nav a:hover{background:#f4f4f5;text-decoration:none;color:var(--z)}
+.dark,nav a[aria-current],.btn[aria-current]{background:var(--z);color:white;border-color:var(--z)}
+.dark:hover,nav a[aria-current]:hover,.btn[aria-current]:hover{color:white;background:#27272a}
+.count{background:#fcd34d;color:var(--z);border-radius:30px;font-size:12px;padding:2px 6px;font-weight:800}
+.small,small,footer,.caption{font-size:14px;color:var(--m);font-weight:400}
+small{display:block;margin-top:4px}
+button.link{color:var(--t);border:0;background:transparent;padding:0 3px}
+button.link:hover{text-decoration:underline}
+main{min-height:68vh;padding-bottom:40px}main:focus{outline:none}
+main,.card,.grow,.layout>*,.tiles>*,.row>*,form{min-width:0}
+.grow{flex:1;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font-weight:900;letter-spacing:-.025em;line-height:1.12;overflow-wrap:anywhere}
+h1{font-size:clamp(32px,4vw,44px);margin:7px 0}
+h2{font-size:23px}h3{font-size:18px}
+p{max-width:70ch;color:var(--m);margin:9px 0}
+.eyebrow,.tag{color:var(--t);font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.tag{display:inline-block;background:var(--p);color:var(--deep);border-radius:999px;padding:4px 10px;letter-spacing:.025em;font-size:12px}
+.amber{color:#593910;background:var(--a)}.quiet{color:var(--m);background:#f4f4f5}
+.title{margin:34px 0 26px}.title a:not(.btn){font-size:14px}
+.layout{display:grid;grid-template-columns:1.42fr 1fr;gap:24px;align-items:start}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.stack{display:grid;gap:20px;align-content:start}
+.card{padding:24px;background:white;border:1px solid var(--b);border-radius:18px;overflow-wrap:anywhere}
+.card>h2,.card>.between:first-child{margin-bottom:16px}
+.row{gap:16px;padding:16px 0;border-top:1px solid var(--b);color:var(--z);font-weight:400}
+.row:last-child{padding-bottom:0}
+a.row:hover,a.card:hover{text-decoration:none;color:var(--t);border-color:var(--t)}
+.row strong{font-weight:750;line-height:1.28;display:block}
+.row>svg,.line>svg{color:var(--t)}
+.focus{border-radius:22px;background:linear-gradient(110deg,#005e64,#003539 60%,#002023);color:white;padding:26px}
+.focus p,.focus .eyebrow{color:#d8f5f4}.focus h2{font-size:28px;margin:12px 0}
+.focus .btn{color:var(--deep);margin-top:12px}
+.focus p{font-size:15px}
+.label{display:inline-flex;align-items:center;gap:8px}
+figure{margin:16px 0 0}
+.meter{height:9px;display:flex;gap:3px;margin:12px 0 20px;overflow:hidden;border-radius:10px;background:var(--b)}
+.meter span{background:var(--t)}
+.day{display:grid;text-align:center;min-width:46px;color:var(--deep);font-weight:900;font-size:21px;line-height:1.15}
+.day b{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--t)}
+.filters{margin:0 0 20px;gap:7px}.filters .btn{padding:8px 14px}
+input,select,textarea{width:100%;max-width:100%;padding:11px;border:1px solid #a1a1aa;background:white;border-radius:10px;color:var(--z);margin:6px 0}
+label{display:block;font-size:14px;font-weight:700;margin:14px 0}
+label input,label select,label textarea{font-size:16px;font-weight:400}
+summary{cursor:pointer;font-weight:700;color:var(--t);padding:10px 0}
+details{border-top:1px solid var(--b);margin-top:14px}
+.note,blockquote{background:var(--p);padding:16px;border-radius:14px;color:var(--deep);margin:14px 0}
+blockquote{font-size:18px;line-height:1.65}
+aside .line{padding-block:12px;border-bottom:1px solid var(--b)}
+footer{border-top:1px solid var(--b);padding:16px 0 28px}
+.center{max-width:760px;margin:auto}
+.preview{font-size:12px;font-weight:700;color:var(--m)}
+.skip{position:fixed;z-index:4;top:-120px;padding:8px;background:white}.skip:focus{top:0}
+[hidden]{display:none!important}
+@media(max-width:940px){
+ nav svg{display:none}.layout{grid-template-columns:1fr}.bar{flex-wrap:wrap;gap:7px;padding:10px 0}
+ .stack{gap:16px}.layout{gap:16px}
+}
+@media(max-width:780px){
+ nav{order:3;width:100%;justify-content:space-between}nav a{flex:1;padding:9px 6px}
+ .tiles{grid-template-columns:1fr}.card,.focus{padding:18px}.title{margin:21px 0 18px}
+ .row{gap:10px}.wrap{width:calc(100% - 30px)}.row .small,small{font-size:13px}
+ .brand{font-size:20px}.logo{height:30px;width:30px}.row .chip{width:34px;height:34px}
+ .focus h2{font-size:24px}.filters .btn{font-size:13px;padding:8px 11px}
+ .row .tag{font-size:11px;letter-spacing:0;max-width:102px;text-align:center}
+ .bar .small{font-size:13px}.row .day{min-width:35px}
+}
+@media(max-width:440px){
+ .preview{display:none}.bar{gap:6px}nav a{font-size:13px;padding:8px 3px;min-height:38px;gap:4px}
+ .count{padding:2px 5px}.row{gap:8px}.card{padding:16px}
+ h2{font-size:21px}.title .btn{padding:9px 12px}
+}
+@media(max-width:359px){nav a{font-size:12px}.row .chip{display:none}.wrap{width:calc(100% - 22px)}}
+</style>
+<a href="#main" class="skip">Skip to content</a>
+<header><div class="wrap bar">
+<a class="brand" href="#today"><i class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9 12 3l10 6H2ZM5 12v6m5-6v6m4-6v6m5-6v6M2 21h20"/></svg></i>Minutes <span>Admin</span></a>
+<nav aria-label="Administration"></nav>
+<div class="flex"><span class="preview">Preview</span><a href="minutes-proposal.html" style="font-size:14px">Public view ↗</a></div></div></header>
+<main class="wrap" id="main" tabindex="-1"></main>
+<footer><div class="wrap between"><span>Design preview · Simulated data and actions · All times Pacific</span><button class="link" data-act="reset">Reset preview</button></div></footer>
+<script>
+const paths={
+ today:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ meetings:'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 15h2m4 0h2',
+ review:'M4 4h16v16H4zM8 12l3 3 5-6',
+ settings:'M3 6h7m4 0h7M3 18h11m4 0h3M3 12h3m4 0h11M10 4h4v4h-4zM6 10h4v4H6zM14 16h4v4h-4z',
+ next:'m9 6 6 6-6 6',plus:'M12 5v14M5 12h14',ok:'M3 12l6 6L21 6',
+ feeds:'M4 19h1M4 12a8 8 0 0 1 8 8M4 5a15 15 0 0 1 15 15',
+ people:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M16 4a4 4 0 0 1 0 7m2 4q4 1 4 6',
+ video:'M3 6h12v12H3zM15 10l6-4v12l-6-4',
+ words:'M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4',
+ integrations:'m8 8-4 4 4 4m8-8 4 4-4 4M14 4l-4 16',audit:'M3 12a9 9 0 1 0 9-9 10 10 0 0 0-8 4M3 3v5h5m4 0v5l3 2'
+};
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const tag=(s,c='')=>'<span class="tag '+c+'">'+s+'</span>';
+const chip=k=>'<i class="chip">'+icon(k)+'</i>';
+const action=(k,t,c='')=>'<button class="'+c+'" data-act="'+k+'">'+t+'</button>';
+const link=(k,t,c='')=>'<a class="btn '+c+'" href="#'+k+'">'+t+'</a>';
+const row=(k,title,sub='',lead='',end='')=>`<${k?'a href="#'+k+'"':'div'} class="row">${lead}<span class="grow"><strong>${title}</strong><small>${sub}</small></span>${end}${k?icon('next'):''}</${k?'a':'div'}>`;
+const head=(t,sub='',parent='',right='')=>`<div class="title between"><div>${parent?'<a href="#'+parent[0]+'">← '+parent[1]+'</a>':'<div class="eyebrow">Wednesday, December 16, 2026</div>'}<h1>${t}</h1><div class="small">${sub}</div></div>${right}</div>`;
+const main=document.querySelector('main');
+const schedule=link('new',icon('plus')+' Schedule recording','dark');
+const types=['Speaker','Words','Other'];
+const titles=['Council meeting','Special council meeting','Committee of the whole'];
+const day=(date)=>'<span class="day"><b>'+date.toLocaleString('en-CA',{month:'short'})+'</b>'+date.getDate()+'</span>';
+const friendly=date=>date.toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric',year:'numeric'})+' · '+date.toLocaleTimeString('en-CA',{hour:'numeric',minute:'2-digit',hour12:true});
+let data,tasks,events,feedOK,retried,wordRule,access,hook,notice='',route,part,more;
+function init(){
+ data=[...['01-12','02-02','02-16'].map(d=>({date:new Date('2027-'+d+'T18:00'),city:'Langford',title:titles[0],state:'Scheduled',provider:'Zoom'})),
+ ...Array.from({length:21},(_,i)=>({date:new Date(2027,0,11+i*14,18,30),city:'Colwood',title:titles[0],state:'Awaiting link',provider:'Calendar'})),
+ ...Array.from({length:13},(_,i)=>({date:new Date(2026,11,14-i,18,0),city:['Saanich','Colwood','Langford'][i%3],title:titles[(i+1)%3],state:i===6?'Hidden':'Recorded',provider:'Archive'}))];
+ tasks=Array.from({length:19},(_,i)=>({type:i<9?0:i<13?1:2,time:(4+i*5)+':'+String(11+i*7%49).padStart(2,'0'),status:'Open',text:['We will hear the next delegation.','Do we have a seconder?','The next item is the park entrance.','Can we see the revised plan?','We have one more question.','Thank you for coming tonight.','I would like to move the motion.','The committee will report back in May.','Are there any further comments?','The next item is the Lankford trail project.','Please turn to page fort teen.','The estimate covers both sighs of the road.','We need a new pedestrian signal hear.','The chair called for a recess.','The meeting resumed.','The item was deferred.','The question was repeated.','There was a pause in the presentation.','The chair closed the meeting.'][i],speaker:'Speaker '+(i%4+1)}));
+ events=['Removed expired working files','Finished processing a recording','Updated the meeting calendar'];feedOK=false;retried=false;wordRule=false;access=false;hook=false;notice='';
+}
+init();
+const open=()=>tasks.filter(x=>x.status==='Open');
+const future=()=>data.filter(m=>m.state==='Scheduled'||m.state==='Awaiting link').sort((a,b)=>a.date-b.date);
+const scheduled=()=>future().filter(m=>m.state==='Scheduled');
+const dest=m=>'meeting/'+data.indexOf(m);
+const mrow=m=>row(dest(m),esc(m.city)+' · '+esc(m.title),friendly(m.date),day(m.date),tag(m.state,m.state==='Scheduled'?'':m.state==='Hidden'?'amber':'quiet'));
+function today(){
+ const n=open().length,waiting=future().length-scheduled().length;
+ return head('Today','Preview · 9:15 p.m. Pacific','',schedule)+`
+ <div class="layout"><div class="stack">
+ <section class="focus"><div class="eyebrow">Transcript review</div>
+ <h2>${n?n+' open report'+(n===1?'':'s')+' on one meeting':'No open reports'}</h2>
+ <p>${n?'Langford · Council meeting · Dec 12':'All reported lines have been reviewed.'}</p>
+ <div class="flex">${types.map((t,i)=>'<span style="color:#d8f5f4;font-size:14px">'+t+' · '+open().filter(x=>x.type===i).length+'</span>').join('')}</div>
+ ${link('review',n?'Review reports '+icon('next'):'View decisions')}</section>
+ <section class="card"><h2>Recording schedule</h2>
+ <figure><figcaption class="between"><b>${future().length} upcoming meetings</b><a href="#meetings">View all →</a></figcaption>
+ <div class="meter"><span style="width:${100*scheduled().length/future().length}%"></span></div></figure>
+ ${row('meetings/scheduled',scheduled().length+' scheduled','Ready for the recorder',chip('video'))}
+ ${row('meetings/waiting',waiting+' awaiting a link','Listed on a calendar. No recording scheduled.',chip('feeds'))}
+ </section></div>
+ <aside class="stack"><section class="card"><h2>Recorder status</h2>
+ ${row('settings/accounts','No recording in progress','Zoom and Teams signed in',chip('ok'))}
+ ${row('settings/sources','3 meeting sources healthy','Latest calendar checks succeeded',chip('feeds'))}
+ ${row('meeting/29',retried?'Smaller video ready':'1 smaller video missing',retried?'Processing complete':'Dec 9 meeting · Check availability',chip('video'),retried?'':tag('Check','amber'))}</section>
+ <section class="card"><div class="between"><h2>Next recordings</h2><a href="#meetings/scheduled">Schedule →</a></div>
+ ${scheduled().slice(0,3).map(m=>row(dest(m),esc(m.city)+' · '+esc(m.title),friendly(m.date),day(m.date))).join('')||'No recordings scheduled.'}</section></aside></div>`
+}
+const filters=(base,items,active)=>'<div class="flex filters">'+items.map(([k,t])=>'<a class="btn" href="#'+base+'/'+k+'" '+(k===active?'aria-current="page"':'')+'>'+t+'</a>').join('')+'</div>';
+function meetings(){
+ const state=part||'upcoming',lists={upcoming:future(),scheduled:scheduled(),waiting:future().filter(m=>m.state==='Awaiting link'),past:data.filter(m=>['Recorded','Hidden'].includes(m.state)),cancelled:data.filter(m=>m.state==='Cancelled')};
+ const valid=Object.hasOwn(lists,state)?state:'upcoming';
+ return head('Meetings','', '',schedule)+
+ filters('meetings',Object.entries(lists).filter(([k,v])=>v.length||k===valid).map(([k,v],i)=>[k,['Upcoming','Scheduled','Awaiting link','Recordings','Cancelled'][Object.keys(lists).indexOf(k)]+' · '+v.length]),valid)+
+ '<section class="card"><label style="margin-top:0">Find a meeting<input type="search" id="find" placeholder="Municipality, title or date"></label><div role="status" class="small" id="num">'+lists[valid].length+' meetings</div>'+lists[valid].map(m=>mrow(m).replace(dest(m)+'"',dest(m)+'/'+valid+'"')).join('')+'</section>';
+}
+function detail(m){
+ const id=data.indexOf(m),done=['Recorded','Hidden'].includes(m.state),waiting=m.state==='Awaiting link',cancelled=m.state==='Cancelled';
+ const prev=['scheduled','waiting','past','upcoming','cancelled'].includes(more)?more:done?'past':cancelled?'cancelled':'upcoming';
+ return head(esc(m.city)+' · '+esc(m.title),friendly(m.date)+' Pacific',['meetings/'+prev,'Meetings'])+`
+ <div class="layout"><div class="stack"><section class="card"><div class="between"><h2>Recording</h2>${tag(m.state)}</div>
+ ${done?`<p>Video and transcript available. The original recording is preserved.</p>
+ ${id===29?'<div class="note">'+(retried?'Smaller copy ready.':'The original video is available. No smaller copy has been detected yet.')+'</div>'+(!retried?action('process','Simulate completion','dark'):''):''}
+ ${id===26?link('review','Review transcript · '+open().length+' open','dark'):''}
+ <details><summary>Recording history</summary><p>Attempt 1 · Video saved</p><p>Transcript generated · Captions available</p></details>`:
+ waiting?'<p>The calendar has no joining link. No recording has been scheduled.</p>'+link('new/'+id,'Add a recording link','dark'):
+ cancelled?'<p>The recorder will not join.</p>'+link('new/'+id,'Schedule again','dark'):
+ '<p>'+esc(m.provider)+' · Ready to join at the scheduled time.</p><p class="small">Calendar dates follow the meeting source. Edit manually added dates in the schedule.</p>'+link('new/'+id,'Edit recording','dark')+'<details><summary>Cancel recording</summary><p>Stop the planned recording. The public meeting listing stays in place.</p>'+action('cancel','Confirm cancellation')+'</details>'}
+ </section></div><aside class="card"><h2>Public listing</h2><p>${m.state==='Hidden'?'Only administrators can see this meeting.':'Residents can see this meeting.'}</p>
+ ${done?action('visibility',m.state==='Hidden'?'Show publicly':'Hide from public view'):link('settings/sources','Meeting sources')}
+ <details><summary>Activity</summary>${(m.history||[]).map(x=>'<p>'+esc(x)+'</p>').join('')}<p>${m.manual?'Added manually':'Imported from calendar'}</p></details></aside></div>`
+}
+function form(m){
+ const date=m?.date||new Date(2027,0,19,18);
+ const stamp=new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+ return head(m?'Edit recording':'Schedule recording','Preview only. Use the example link.',['meetings','Meetings'])+`
+ <form class="card center" id="schedule"><h2>Meeting details</h2>
+ <label>Meeting link<input type="url" required name="source" value="https://example.org/meeting" autocomplete="off"></label>
+ <label>Municipality<input name="city" required maxlength="60" value="${esc(m?.city||'Langford')}" ${m?'readonly':''}></label>
+ <label>Meeting title<input name="title" required maxlength="120" value="${esc(m?.title||'Committee meeting')}" ${m?'readonly':''}></label>
+ <label>Start time, Pacific<input type="datetime-local" name="date" min="2026-12-16T21:16" required value="${stamp}" ${m&&!m.manual?'readonly':''}></label>
+ ${m&&!m.manual?'<p class="small">The calendar controls this date.</p>':''}
+ <p class="note">This example adds a scheduled recording. No real recorder will join.</p><div class="flex"><button class="dark">${m?'Save recording':'Schedule recording'}</button>${link(m?dest(m):'meetings','Cancel')}</div></form>`
+}
+function review(){
+ const tab=['approvals','speaker','words','other','closed'].includes(part)?part:'open';
+ const matching=tasks.filter(t=>tab==='closed'?t.status!=='Open':t.status==='Open'&&(tab==='open'||types[t.type].toLowerCase()===tab));
+ return head('Review','Work through one meeting at a time.')+
+ filters('review',[['open','Open reports · '+open().length],...types.map((s,i)=>[s.toLowerCase(),s+' · '+open().filter(t=>t.type===i).length]),['closed','Resolved · '+(tasks.length-open().length)],['approvals','Approvals · 0']],tab)+
+ (tab==='approvals'?`<section class="card"><h2>Meeting approvals</h2><p>No meetings are waiting for approval. A missing link alone does not require approval.</p>${link('approval',approval?'View example approval':'Try an example approval')}</section>`:
+ `<section class="card"><div class="between"><div><div class="eyebrow">Dec 12 · Langford</div><h2>Council meeting</h2></div>${matching.length&&tab!=='closed'?link('line/'+tasks.indexOf(matching[0])+'/'+tab,'Start review','dark'):''}</div>
+ ${matching.map(t=>row('line/'+tasks.indexOf(t)+'/'+tab,esc(t.text),esc(t.speaker)+' · '+(t.status==='Open'?'1 report':t.status),'<b style="color:var(--t)">'+t.time+'</b>',tag(types[t.type]))).join('')||'<p>No reports in this view.</p>'}</section>`);
+}
+function editor(t){
+ const tab=['approvals','speaker','words','other','closed'].includes(more)?more:'open';
+ const index=tasks.indexOf(t),speaker=t.type===0,closed=t.status!=='Open';
+ return head(types[t.type]+' report','Langford · Council meeting · Dec 12 · '+t.time,['review/'+tab,'Review'])+`
+ <div class="layout"><section class="card"><div class="between"><h2>Transcript context</h2>${tag(t.status)}</div>
+ <p class="small">Example transcript · No audio in this preview</p>
+ <p>Thank you. We can continue with the agenda.</p>
+ <blockquote><strong>${t.time} · ${esc(t.speaker)}</strong><br>${esc(t.text)}</blockquote>
+ <p>Are there any questions before we move on?</p>
+ <details><summary>Report details</summary><p>${['Check who is speaking at this time.','The place name sounds incorrect.','Please check the timing of this line.'][t.type]}</p></details>
+ </section><form class="card" id="resolve"><h2>${closed?'Decision':speaker?'Correct the speaker':t.type===1?'Correct the words':'Review the issue'}</h2>
+ ${closed?'<p>'+t.status+'</p>'+action('reopen','Reopen report'):
+ t.type===2?'<p>Verify the timing in the recording before marking this fixed.</p>':speaker?`<label>Speaker for this line<input name="correction" required maxlength="60" value="${esc(t.speaker)}"></label><p class="small">Applies to this line only. Naming a line may add its audio to speaker training.</p>`:`<label>Corrected text<textarea rows="4" name="correction" required maxlength="1000">${esc(t.text)}</textarea></label><p class="small">Updates the public transcript, search and downloads for this line.</p>`}
+ ${closed?'':`<div class="flex" style="margin-top:18px">${t.type!==2?'<button class="dark">Save and continue</button>':''}${action('fixed','Mark fixed',t.type===2?'dark':'')}${action('dismiss','Dismiss')}</div>`}
+ <hr style="border:0;border-top:1px solid var(--b);margin:22px 0">
+ <div class="between">${link('meeting/26','Meeting details')}<small>${open().length} open in this meeting</small></div></form></div>`
+}
+const options=[
+ ['sources','Meeting sources','Calendars, recording policies and last runs','feeds'],
+ ['accounts','Recorder accounts','Zoom and Microsoft Teams sign-ins','video'],
+ ['transcripts','Transcript tools','Speaker training and word corrections','words'],
+ ['people','People and access','Users, roles and API keys','people'],
+ ['integrations','Integrations','Webhooks and delivery status','integrations'],
+ ['audit','Audit log','Operator and system activity','audit']
+];
+function settings(){
+ const page=options.find(a=>a[0]===part);
+ if(!page)return head('Settings','Manage how meetings are found, recorded and published.')+'<div class="tiles">'+options.map(([key,title,desc,ico])=>`<a class="card line" href="#settings/${key}">${chip(ico)}<div class="grow"><h3>${title}</h3><small>${desc}</small></div>${icon('next')}</a>`).join('')+'</div>';
+ let body='';
+ if(part==='sources')body=['Colwood','Langford','Saanich'].map((city,i)=>`<details><summary>${city} · Healthy</summary><p>${['CivicWeb','eScribe','PrimeGov'][i]} · Checked hourly · ${i===0?'Review before recording':'Record automatically when eligible'}</p><p>Last run completed. No changes detected.</p>${link('meetings','Browse all meetings')}</details>`).join('')+link('approval','Preview a new meeting');
+ if(part==='accounts')body=['Zoom','Microsoft Teams'].map((s,i)=>row('',s,i?'Optional · Guest access available':'Used by '+scheduled().filter(m=>m.provider==='Zoom').length+' scheduled recordings',chip('ok'),tag('Signed in'))).join('')+'<p class="note">'+(feedOK?'Both checks completed in this example.':'Last checked 6 hours ago.')+'</p>'+action('check','Simulate status check','dark');
+ if(part==='transcripts')body=`<h2>Word corrections</h2><p>Langford · Applies to all meetings from this source.</p><blockquote>${wordRule?'Langford':'Lankford'} trail project</blockquote>${action('rule',wordRule?'Remove example rule':'Replace Lankford with Langford')}<details><summary>Speaker training · 4 clips</summary>${[1,2,3,4].map(i=>row('meeting/26','Training clip '+i,'Council meeting · Named lines · '+(i+2)+' seconds')).join('')}</details>`;
+ if(part==='people')body='<h2>Users</h2>'+row('','Operator · You','Administrator',chip('people'))+row('','Second operator','Administrator',chip('people'))+row('','Example reader',access?'Disabled':'Reader',chip('people'))+'<details><summary>Manage example reader</summary><p>Disabling signs the person out of all devices.</p>'+action('access',access?'Enable example reader':'Disable example reader')+'</details><details><summary>API keys · 2 active</summary><p>Archive · Download access</p><p>Search · Read access</p></details>';
+ if(part==='integrations')body=hook?row('','Meeting notifications','Transcript ready · No deliveries yet',chip('integrations'),tag('Enabled')):'<h2>No webhooks</h2><p>Send updates to another service when a recording or transcript is ready.</p><details><summary>Add a webhook</summary><p>Example destination · Meeting notifications</p><p>Event · Transcript ready</p>'+action('hook','Create example webhook','dark')+'</details>';
+ if(part==='audit')body='<label>Filter activity<input type="search" id="find" placeholder="Action or meeting"></label><div id="num" class="small" role="status">'+events.length+' example entries</div>'+events.map((e,i)=>row('',esc(e),i<events.length-3?'You · This preview':'System · Earlier',chip('audit'))).join('');
+ return head(page[1],page[2],['settings','Settings'])+'<section class="card center">'+body+'</section>'
+}
+let approval=null;
+function outcome(message,to){
+ events.unshift(message);notice=message;
+ if(to&&location.hash!=='#'+to)location.hash=to;else render();
+}
+function finish(status){
+ const t=tasks[Number(part)];
+ t.status=status;
+ const next=tasks.findIndex(r=>r.status==='Open'&&(more==='open'||types[r.type].toLowerCase()===more));
+ outcome(t.time+' · '+status,next<0?'review':'line/'+next+'/'+more);
+}
+function render(){
+ [route,part,more]=location.hash.slice(1).split('/');
+ const current=['settings','meetings','review'].includes(route)?route:['line','approval'].includes(route)?'review':['new','meeting'].includes(route)?'meetings':'today';
+ document.querySelector('nav').innerHTML=['today','meetings','review','settings'].map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${icon(k)}${k[0].toUpperCase()+k.slice(1)}${k==='review'&&open().length?'<span class="count">'+open().length+'</span>':''}</a>`).join('');
+ const id=Number(part),m=data[id];
+ let body=route==='meetings'?meetings():route==='meeting'&&m?detail(m):route==='new'?form(m):route==='review'?review():route==='line'&&tasks[id]?editor(tasks[id]):route==='settings'?settings():route==='approval'?head('Meeting approval','Fictional example',['review','Review'])+
+ '<section class="card center"><h2>Example council meeting</h2><p>Jan 19, 2027 · 6 p.m. Pacific · Zoom link available</p>'+(approval?link(dest(approval),'View approved meeting'):'<p>Approval lists this meeting and schedules a recording.</p>'+action('approve','Approve and schedule','dark'))+'</section>':today();
+ main.innerHTML=(notice?'<div class="note" role="status">'+esc(notice)+'</div>':'')+body;
+ notice='';document.title=main.querySelector('h1').textContent+' | Minutes admin preview';main.focus({preventScroll:true});scrollTo(0,0);
+}
+document.addEventListener('input',e=>{
+ if(e.target.id==='find'){
+ const all=[...main.querySelectorAll('.row')];
+ for(const r of all)r.hidden=!r.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase());
+ document.getElementById('num').textContent=all.filter(r=>!r.hidden).length+' of '+all.length+' shown';
+ }
+ if(e.target.name==='correction')e.target.setCustomValidity('');
+});
+document.addEventListener('submit',e=>{
+ e.preventDefault();const f=e.target,v=new FormData(f);
+ if(f.id==='schedule'){
+ const m=data[Number(part)]||{manual:true};
+ Object.assign(m,{date:new Date(v.get('date')),city:v.get('city'),title:v.get('title'),state:'Scheduled',provider:m.provider==='Zoom'?'Zoom':'Example link'});
+ if(!data.includes(m))data.push(m);
+ (m.history||=[]).unshift('Recording scheduled');
+ outcome('Recording scheduled · '+m.city,dest(m));
+ }else if(f.id==='resolve'){
+ const t=tasks[Number(part)],key=t.type===0?'speaker':'text',val=v.get('correction')?.trim();
+ if(!val||val===t[key]){if(f.elements.correction){f.elements.correction.setCustomValidity('Enter a change or choose Mark fixed.');f.reportValidity()}return}
+ t[key]=val;finish('Corrected')
+ }
+});
+document.addEventListener('click',e=>{
+ if(e.target.closest('.skip')){e.preventDefault();main.focus();return}
+ const b=e.target.closest('[data-act]');if(!b)return;e.preventDefault();
+ const m=data[Number(part)];
+ switch(b.dataset.act){
+ case 'reset':init();approval=null;location.hash='today';render();break;
+ case 'cancel':m.state='Cancelled';(m.history||=[]).unshift('Recording cancelled');outcome('Recording cancelled · '+m.city,dest(m));break;
+ case 'visibility':m.state=m.state==='Hidden'?'Recorded':'Hidden';outcome(m.state==='Hidden'?'Meeting hidden':'Meeting visible');break;
+ case 'process':retried=true;outcome('Smaller copy completed');break;
+ case 'fixed':finish('Fixed');break;
+ case 'dismiss':finish('Dismissed');break;
+ case 'reopen':tasks[Number(part)].status='Open';outcome('Report reopened','review');break;
+ case 'approve':approval={date:new Date(2027,0,19,18),city:'Example',title:'Council meeting',state:'Scheduled',provider:'Zoom'};data.push(approval);outcome('Meeting approved and scheduled',dest(approval));break;
+ case 'check':feedOK=true;outcome('Example recorder check complete');break;
+ case 'access':access=!access;outcome(access?'Example reader disabled':'Example reader enabled');break;
+ case 'rule':wordRule=!wordRule;outcome(wordRule?'Example rule added':'Example rule removed');break;
+ case 'hook':hook=true;outcome('Example webhook created');break;
+ }
+});
+window.addEventListener('hashchange',render);render();
+</script>
+</html>
