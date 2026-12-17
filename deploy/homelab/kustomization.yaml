@@ -18,8 +18,8 @@ patches:
   - path: env.yaml
 images:
   - name: ghcr.io/langfordogsociety/minutes
-    newTag: sha-a98939e9c6c1e8a4d76ea88748ae13f3b5c276e3
+    newTag: sha-1f5673dd7e0fa0c65207258f40d3850e0a537383
   - name: ghcr.io/langfordogsociety/minutes-transcriber-rocm
-    newTag: sha-a98939e9c6c1e8a4d76ea88748ae13f3b5c276e3
+    newTag: sha-1f5673dd7e0fa0c65207258f40d3850e0a537383
   - name: ghcr.io/langfordogsociety/minutes-encoder
-    newTag: sha-a98939e9c6c1e8a4d76ea88748ae13f3b5c276e3
+    newTag: sha-1f5673dd7e0fa0c65207258f40d3850e0a537383
