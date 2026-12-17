@@ -1478,6 +1478,43 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.match(await page.textContent("#me") ?? "", /plain@example\.com/);
   });
 
+  it("Review shows one line at a time, keeps related reports together and advances after a decision", async () => {
+    await app.accounts.create({ email: "queue@example.com", role: "admin", password: "queue password 1", verified: true });
+    const report = (start: number, reason: string, slug = "council-a") => app.flags.create({
+      recSlug: slug, meetingSlug: slug, meetingTitle: slug, index: start, start, text: "Line at " + start,
+      speaker: null, reason, comment: "Check " + reason, userId: null,
+    });
+    report(4, "speaker");
+    report(4, "transcription");
+    report(8, "speaker");
+    report(12, "private", "other-meeting");
+    const page = await signIn("queue@example.com", "queue password 1", "/admin/flags");
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForSelector("#list .urgent");
+    assert.equal(await page.innerText("#position"), "Line 1 of 3");
+    assert.equal(await page.locator("#list .card").count(), 1);
+    await page.selectOption("#f-meeting", "council-a");
+    await page.selectOption("#f-reason", "speaker");
+    assert.equal(await page.innerText("#position"), "Line 1 of 2");
+    assert.equal(await page.locator("#list .rep").count(), 2);
+    assert.match(await page.innerText("#list .acts .primary"), /Rename/);
+    await page.click("#list button:has-text('Correct the words')");
+    await page.fill("#list textarea", "Unsaved edit");
+    await page.click("#next-line");
+    assert.equal(await page.innerText("#list .quote"), "Line at 8");
+    await page.click("#prev-line");
+    assert.equal(await page.inputValue("#list textarea"), "Unsaved edit");
+    await page.click("#list button:has-text('Cancel'):visible");
+    await page.click("#list button:has-text('Mark fixed')");
+    await page.waitForSelector("#position:has-text('Line 1 of 1')");
+    assert.equal(await page.innerText("#list .quote"), "Line at 8");
+    assert.equal(await page.inputValue("#f-meeting"), "council-a");
+    assert.equal(await page.inputValue("#f-reason"), "speaker");
+    assert.equal(await page.innerText("#b-flags"), "2");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.close();
+  });
+
   it("Today shows open work, flags unavailable checks and defers unrelated admin data", async () => {
     await app.accounts.create({ email: "today@example.com", role: "admin", password: "today password 1", verified: true });
     const page = await signIn("today@example.com", "today password 1", "/account");

@@ -127,7 +127,7 @@ describe("reporting a line through the server", () => {
     assert.equal(list.flags.length, 3);
     const roll = list.flags.find((f: { comment: string }) => f.comment.includes("role"));
     assert.deepEqual([roll.text, roll.speaker, roll.start, roll.reasonLabel, roll.meetingTitle], ["Roll call.", "Speaker 1", 5, "Incorrect transcription", "council-a"].map((x, i) => (i === 4 ? roll.meetingTitle : x)));
-    assert.match((await admin.get("/admin/flags")).text, /Reports on transcripts/);
+    assert.match((await admin.get("/admin/flags")).text, /<h1>Transcript reports<\/h1>/);
     assert.equal((await pub.get("/admin/flags")).status, 302);
 
     // Nothing public carries a report: not the meeting, its transcript, search or the API.
