@@ -67,7 +67,7 @@ describe("pages in Chromium", { skip: skipReason() }, () => {
     await page.click("#me .userbtn");
     await page.waitForSelector("#me a[href='/account']");
     assert.match(await page.textContent("#me") ?? "", /admin@example.com/);
-    await page.click("#tabs a[href='#captures']");
+    await page.click("#nav-meetings");
     assert.equal(await page.textContent("#formtitle"), "Schedule a meeting");
 
     // The Secure cookie held, and it's HttpOnly.
@@ -85,7 +85,8 @@ describe("pages in Chromium", { skip: skipReason() }, () => {
     await page.fill("#slug", "council-ui");
     await page.click("#submitbtn");
     await page.waitForSelector("#formmsg.ok");
-    await page.click("#tabs a[href='#audit']");
+    await page.click("#nav-settings");
+    await page.click("#t-settings a[href='#audit']");
     await page.waitForSelector("#audit .row:has-text('job.create')");
     const row = await page.textContent("#audit .row:has-text('job.create')") ?? "";
     assert.match(row, /council-ui/);
@@ -630,7 +631,8 @@ describe("public page in Chromium", { skip: skipReason() }, () => {
     assert.match(await pub.textContent("#player .transcript") ?? "", /Some speaker names were added by hand/);
     // The same editor is under Play on the admin page.
     const adm = await signInTo("chair2@example.com", "chair password 22", "/admin");
-    await adm.click("#tabs a[href='#recordings']");
+    await adm.click("#nav-meetings");
+    await adm.click("#meeting-nav a:has-text('Recordings')");
     await adm.click("#recs .row:has-text('council-a') button:has-text('Play')");
     await adm.waitForSelector("#player .tw.editable");
     assert.equal(await adm.locator("#recs button:has-text('Speakers')").count(), 0);                       // the old section is gone
@@ -908,7 +910,8 @@ describe("sign-up and reset in Chromium", { skip: skipReason() }, () => {
     await page.fill("#password", "boss password 1");
     await page.click("#loginform button");
     await page.waitForURL(base + "/admin");
-    await page.click("#tabs a[href='#people']");
+    await page.click("#nav-settings");
+    await page.click("#t-settings a[href='#people']");
     const row = "#users .row:has-text('reader@example.com')";
     await page.waitForSelector(row);
     await page.click(`${row} button:has-text('Make admin')`);
@@ -917,7 +920,8 @@ describe("sign-up and reset in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector(`${row} button:has-text('Enable')`);
     assert.ok(app.accounts.byEmail("reader@example.com")?.disabledAt);
     assert.equal(await page.isVisible("#users .row:has-text('boss@example.com') button"), false);   // not yourself
-    await page.click("#tabs a[href='#audit']");
+    await page.click("#nav-settings");
+    await page.click("#t-settings a[href='#audit']");
     await page.waitForSelector("#audit .row:has-text('user.update')");
   });
   it("alerts: made from a search, listed and deleted on the account page, stopped from the email's link", async () => {
@@ -1012,10 +1016,13 @@ describe("feeds page in Chromium", { skip: skipReason() }, () => {
     await page.waitForSelector("#feeds .row:has-text('healthy')");
 
     // Review policy by default: the meeting waits in the queue; Approve schedules it.
-    await page.reload();
+    await page.click("#nav-review");
+    await page.click("#review-nav a:has-text('Approvals')");
     await page.waitForSelector("#review .row:has-text('Council Meeting') button:has-text('Approve')");
     await page.click("#review .row:has-text('Council Meeting') button:has-text('Approve')");
     await page.waitForSelector("#review .empty");
+    await page.click("#approvals a:has-text('Upcoming')");
+    await page.waitForSelector("#coverage:has-text('1 scheduled')");
     await page.waitForSelector("#meetings .row:has-text('Council Meeting') .pill.s-scheduled");
     const rowText = await page.textContent("#meetings .row:has-text('Council Meeting')") ?? "";
     assert.match(rowText, /capture langford-council-meeting-/);
@@ -1099,12 +1106,14 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.equal(await page.isVisible("#t-overview"), true);
     assert.equal(await page.isHidden("#t-people"), true);
     await page.waitForSelector("#next .row:has-text('live-e')");   // scheduled capture listed under Coming up
-    await page.click("#tabs a[href='#people']");
+    await page.click("#nav-settings");
+    await page.click("#t-settings a[href='#people']");
     await page.waitForSelector("#users .row:has-text('ops@example.com')");
     assert.equal(await page.isHidden("#t-overview"), true);
-    await page.click("#tabs a[href='#audit']");
+    await page.click("#nav-settings");
+    await page.click("#t-settings a[href='#audit']");
     await page.waitForSelector("#t-audit:not([hidden])");
-    assert.match(await page.textContent("#sitenav") ?? "", /Admin/);
+    assert.equal(await page.getAttribute("#nav-settings", "aria-current"), "page");
   });
 
   it("ui review: one nav label, lengths and zones in words, numbers grouped, the embed previewed in the page", async () => {
@@ -1218,6 +1227,7 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     const pending = app.sched.meetings.create({ title: "Parks review", platform: "", link: "", start: new Date(Date.now() + 5 * 86_400_000).toISOString(), slug: "parks-review", review: "pending" });
     await app.accounts.create({ email: "fixer@example.com", role: "admin", password: "fixer password 1", verified: true });
     const admin = await signIn("fixer@example.com", "fixer password 1", "/admin/feeds");
+    await admin.goto(base + "/admin/feeds#review");
     await admin.waitForSelector("#q-" + pending.id);
     assert.equal(await admin.locator("#m-" + pending.id).count(), 0);
     assert.match(await admin.textContent("#q-" + pending.id) ?? "", /Merge into|Approve/);
@@ -1406,17 +1416,19 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.equal(await teams.locator("button:has-text('Use this file')").isDisabled(), true, "nothing chosen yet");
     // The tab bar is the same everywhere.
     await page.goto(base + "/admin/flags");
-    assert.equal(await page.getAttribute("#tabs a:has-text('Sign-ins')", "href"), "/admin#signins");
+    await page.click("#nav-settings");
+    assert.equal(await page.getAttribute("#t-settings a:has-text('sign-ins')", "href"), "#signins");
+    assert.equal(await page.getAttribute("#t-settings a:has-text('Webhooks')", "href"), "#webhooks");
     assert.deepEqual(errors, []);
   });
 
   it("admin: Feeds in the tab shell with the form folded away, readable audit sentences, a tidier overview and people page", async () => {
     const u = await app.accounts.create({ email: "tidy@example.com", role: "admin", password: "tidy password 1", verified: true });
     const page = await signIn("tidy@example.com", "tidy password 1", "/admin/feeds");
-    // Feeds sits in the same tab bar as the other admin pages, current there, with the add form closed.
-    await page.waitForSelector("#tabs a[aria-current='page']:has-text('Feeds')");
-    assert.equal(await page.locator("#tabs a").count(), 10);   // Words is the tenth
-    assert.equal(await page.getAttribute("#tabs a:has-text('Reports')", "href"), "/admin/flags");
+    await page.waitForSelector("#nav-settings[aria-current='page']");
+    assert.deepEqual(await page.locator("#tabs a").allInnerTexts(), ["Today", "Meetings", "Review", "Settings"]);
+    assert.equal(await page.getAttribute("#nav-review", "href"), "/admin/flags");
+    assert.equal(await page.isHidden("#calendar"), true);
     assert.equal(await page.isHidden("#formbox"), true);
     await page.click("#addbtn");
     await page.waitForSelector("#formbox:not([hidden])");
@@ -1466,10 +1478,44 @@ describe("redesigned pages in Chromium", { skip: skipReason() }, () => {
     assert.match(await page.textContent("#me") ?? "", /plain@example\.com/);
   });
 
+  it("Today shows open work, flags unavailable checks and defers unrelated admin data", async () => {
+    await app.accounts.create({ email: "today@example.com", role: "admin", password: "today password 1", verified: true });
+    const page = await signIn("today@example.com", "today password 1", "/account");
+    const calls: string[] = [];
+    page.on("request", req => {
+      const u = new URL(req.url());
+      if (u.pathname.startsWith("/api/admin/")) calls.push(u.pathname + u.search);
+    });
+    await page.route("**/api/admin/flags?*", route => route.fulfill({ json: { counts: { open: 19, private: 1, suggestions: 2 } } }));
+    await page.route("**/api/admin/meetings?view=review", route => route.fulfill({ status: 503, json: { error: "Unavailable" } }));
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto(base + "/admin");
+    await page.waitForSelector("#attn:has-text('19 open reports')");
+    await page.waitForSelector("#attn:has-text('Couldn’t refresh Approvals')");
+    assert.match(await page.innerText("#attn"), /2 speaker suggestions/);
+    assert.doesNotMatch(await page.innerText("#attn"), /All clear|No outstanding/);
+    assert.equal(await page.innerText("#b-flags"), "21");
+    assert.equal(await page.getAttribute("#attn a:has-text('Review')", "href"), "/admin/flags");
+    assert.equal(await page.evaluate(() => document.querySelector("#tabs")!.scrollWidth <= innerWidth), true);
+    assert.deepEqual(calls.filter(c => /users|tokens|usage|audit(?![?]limit=8)/.test(c)), []);
+    assert.equal(await page.locator("#recs .row, #jobs .row").count(), 0);
+    await page.click("#nav-settings");
+    await page.click("#t-settings a[href='#people']");
+    await page.waitForSelector("#users .row");
+    assert.ok(calls.includes("/api/admin/users"));
+    await page.close();
+  });
+
   it("admin on a phone and the leftovers: attention first, optional capture fields folded, plain recording status with a public link", async () => {
     await app.accounts.create({ email: "phone@example.com", role: "admin", password: "phone password 1", verified: true });
     const page = await signIn("phone@example.com", "phone password 1", "/admin");
     await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForSelector("#feedsum");
+    assert.equal(await page.evaluate(() => document.querySelector("#tabs")!.scrollWidth <= innerWidth), true);
+    await page.click(".today .action");
+    await page.waitForSelector("#link");
+    assert.ok((await page.locator("#link").boundingBox())!.y < 600);
+    await page.click("#nav-today");
     await page.waitForSelector("#feedsum");
     const top = (sel: string) => page.evaluate((s) => document.querySelector(s)!.getBoundingClientRect().top, sel);
     const [attn, now, next, feeds, recent] = [await top(".o-attn"), await top(".o-now"), await top(".o-next"), await top(".o-feeds"), await top(".o-recent")];

@@ -6,6 +6,7 @@
  * Same rules as the other pages: String.raw, so no backticks or dollar-brace in the script; data only via textContent; listeners in
  * the script (CSP). The list is only reloaded after an action, never on a timer: a reload would close the form someone is typing in.
  */
+import { ADMIN_HEADER, ADMIN_CSS, ADMIN_JS } from "./adminNav.js";
 import { BASE_CSS, BASE_JS } from "./common.js";
 
 export const FLAGS_PAGE = String.raw`<!doctype html>
@@ -17,16 +18,9 @@ export const FLAGS_PAGE = String.raw`<!doctype html>
 <link rel="icon" href="data:,">
 <style>
 ${BASE_CSS}
+${ADMIN_CSS}
 main { padding: 16px 24px 40px; max-width: 1000px; margin: 0 auto; }
 @media (max-width: 900px) { main { padding: 12px 16px 32px; } }
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
-.tabs .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--live); color: #fff; font-size: 11px; text-align: center; }
-.tabs .badge.bad { background: var(--bad); }
-.tabs .badge[hidden] { display: none; }
-@media (max-width: 900px) { .tabs { padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; } .tabs a { white-space: nowrap; } }
 .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0 14px; }
 .filters select { width: auto; }
 .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; background: var(--panel); }
@@ -48,22 +42,7 @@ textarea { width: 100%; min-height: 70px; padding: 8px 10px; border: 1px solid v
 </style>
 </head>
 <body>
-<header>
-  <h1><a href="/admin">minutes</a> <small class="meta">admin</small></h1>
-  <span class="me" id="me"></span>
-</header>
-<nav class="tabs" id="tabs" aria-label="Admin">
-  <a href="/admin#overview">Overview</a>
-  <a href="/admin#captures">Captures</a>
-  <a href="/admin#recordings">Recordings</a>
-  <a href="/admin#people">People &amp; access</a>
-  <a href="/admin#signins">Sign-ins</a>
-  <a href="/admin#audit">Audit log</a>
-  <a href="/admin/feeds">Feeds</a>
-  <a href="/admin/flags" aria-current="page">Reports<span class="badge" id="b-flags" hidden></span></a>
-  <a href="/admin/training">Training</a>
-  <a href="/admin/words">Words</a>
-</nav>
+${ADMIN_HEADER}
 <main>
   <section id="sugsec" hidden>
     <h2>Suggested speaker names</h2>
@@ -84,17 +63,11 @@ textarea { width: 100%; min-height: 70px; padding: 8px 10px; border: 1px solid v
 "use strict";
 var TZ = __TZ__;
 ${BASE_JS}
+${ADMIN_JS}
 function aapi(method, url, body) { return api(method, url, body, true); }
 function $(id) { return document.getElementById(id); }
 var REASONS = {}, COUNTS = null;
 
-function setBadge(c) {
-  var b = $("b-flags"), n = c.open + (c.suggestions || 0);
-  b.hidden = !n;
-  b.textContent = String(n);
-  b.className = "badge" + (c.private ? " bad" : "");
-  b.title = c.private ? c.private + " report(s) of private information" : "";
-}
 
 // One card per line: the reports of a line, and what can be done with them together.
 function groups(flags) {

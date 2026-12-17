@@ -302,13 +302,12 @@ var EDIT = { ok: false, hooks: [] };
 function whenEditing(fn) { if (EDIT.ok) fn(); else EDIT.hooks.push(fn); }
 function allowEditing() { if (EDIT.ok) return; EDIT.ok = true; EDIT.hooks.splice(0).forEach(function (h) { h(); }); }
 function renderMe(box, admin) {
-  siteNav(box);
-  if (!admin) { renderFooter(); syncPublicLinks(); }
+  if (!admin) { siteNav(box); renderFooter(); syncPublicLinks(); }
   api("GET", "/api/me").then(function (d) {
     var u = d.user;
     var isAdmin = !!u && u.caps.indexOf("admin.view") >= 0;
     if (u && u.caps.indexOf("admin.manage") >= 0) allowEditing();   // the speaker editing in the transcript: admins only
-    if (isAdmin) { siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]); syncPublicLinks(); }
+    if (isAdmin && !admin) { siteNav(box, [["Admin", "/admin", location.pathname.indexOf("/admin") === 0]]); syncPublicLinks(); }
     if (!u) { fill(box, el("a", { href: "/login?next=" + encodeURIComponent(location.pathname + location.search), text: "Sign in" })); return; }
     var menu = el("div", { "class": "usermenu", role: "menu" }, el("div", { "class": "who", text: u.email }));
     menu.hidden = true;
