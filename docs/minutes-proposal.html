@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en-CA">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minutes | Design proposal</title>
+<style>
+:root{--ink:#18181b;--sub:#52525b;--line:#e4e4e7;--teal:#00747a;--dark:#00484d;--tint:#edfafa;--paper:#fafafa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+a{color:var(--teal);font-weight:700;text-decoration:none}
+a:hover{text-decoration:underline;color:#005e64}
+:focus-visible{outline:2px solid #009398;outline-offset:2px}
+.skip{position:absolute;top:-100px;background:white;padding:10px;z-index:5}
+.skip:focus{top:8px}
+button,input,select{font:inherit;color:inherit}
+button,select,summary{cursor:pointer}
+button,.pill,nav a{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:999px;background:white;min-height:44px;padding:8px 18px;font-size:14px;font-weight:700;text-decoration:none}
+button:hover,.pill:hover,nav a:hover{background:#f4f4f5;text-decoration:none}
+.primary,[aria-current=page],[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.primary:hover,[aria-current=page]:hover,[aria-pressed=true]:hover{background:#27272a;color:white}
+.wrap{width:min(1184px,92%);margin:auto}
+header{position:sticky;top:0;z-index:2;background:#fffffff5;backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.flex,nav,.head,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.head{min-height:72px;justify-content:space-between;padding-block:10px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:23px;letter-spacing:-.04em;font-weight:900}
+.brand:hover{text-decoration:none}
+.logo{width:36px;height:36px;background:var(--teal);color:white;border-radius:8px;display:grid;place-items:center}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;flex:none}
+nav{gap:4px}
+nav a{border:0;background:transparent;color:var(--sub)}
+nav [aria-current=page]{background:var(--ink)}
+.demo{font-size:12px;color:var(--sub);font-weight:600}
+h1,h2,h3{font-weight:900;letter-spacing:-.025em;line-height:1.12;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4vw,48px)}
+h2{font-size:clamp(24px,3vw,30px);margin:0 0 20px}
+h3{font-size:21px}
+p{max-width:70ch;margin:10px 0 16px}
+.eyebrow,.tag{display:inline-block;color:var(--teal);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.tag{padding:4px 11px;background:var(--tint);color:var(--dark);border-radius:99px}
+.warn{background:#fef3c7;color:var(--ink)}
+.hero{background:linear-gradient(112deg,#005e64,#003539 54%,#002023);color:white;padding:38px 0 68px}
+.hero .eyebrow{color:#d8f5f4;margin-bottom:10px}
+.hero .wrap{display:grid;grid-template-columns:1fr 1.02fr;gap:24px;align-items:center}
+form{display:flex;background:white;border-radius:999px;padding:5px;align-items:center;gap:8px}
+input{background:white;color:var(--ink);border:none;min-width:0;width:100%;border-radius:999px;padding:10px 16px}
+.panel,.scope{border-radius:18px;background:white;border:1px solid var(--line);padding:24px;min-width:0}
+.scope{margin-top:-34px;padding:12px 20px;display:flex;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 10px 26px #18181b09}
+.scope strong{font-size:14px;margin-right:8px}
+.scope button{min-height:40px}
+.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:clamp(24px,5vw,72px);margin-top:44px}
+.grid>*{min-width:0}
+.jump{display:none}
+#upcoming{scroll-margin-top:88px}
+h1,h2,.passage span{overflow-wrap:anywhere}
+@media(max-width:840px){.jump{display:inline-flex;align-items:center;min-height:36px;font-size:14px;float:right;margin:-5px 0 6px 6px;padding:0 4px}.jump+h2{font-size:22px}}
+@media(max-width:370px){.jump+h2{font-size:20px}.jump{font-size:12px}}
+.row{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:18px;background:white;padding:18px 20px;color:var(--ink);margin-bottom:12px}
+a.row:hover{border-color:var(--teal);text-decoration:none}
+.row .grow{flex:1;min-width:0}
+.row strong{font-weight:800;line-height:1.25;letter-spacing:-.015em;display:block;font-size:18px}
+.small,small{display:block;font-size:14px;line-height:1.5;color:var(--sub);font-weight:400;margin-top:5px}
+.row svg{color:var(--teal)}
+.day{display:grid;min-width:50px;text-align:center;line-height:1.2;font-weight:900;font-size:24px;color:var(--dark)}
+.day span{font-size:12px;letter-spacing:.06em;font-weight:700;text-transform:uppercase;color:var(--teal)}
+.dot{background:var(--tint);color:var(--teal);border-radius:50%;width:44px;height:44px;display:grid;place-items:center;flex:none}
+.row .tag{margin-bottom:7px}
+.top{margin:36px 0 26px}
+.top h1{margin:12px 0}
+.top a{font-size:14px}
+.results{max-width:896px;margin:36px auto}
+.passage{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:16px;border-top:1px solid var(--line);padding:18px 0;color:var(--ink);font-weight:400}
+.passage strong{color:var(--teal)}
+.passage:last-child{padding-bottom:0}
+mark{color:var(--dark);background:#d8f5f4}
+.moment{background:var(--ink);color:white;border-radius:22px;padding:28px;align-self:start}
+.moment p{color:#d4d4d8}
+.moment .eyebrow{color:#83d5d6}
+.moment h2{margin:18px 0}
+.moment a{color:var(--dark)}
+.actions{margin-top:20px}
+footer{margin-top:64px;border-top:1px solid var(--line);padding:24px 0 40px;font-size:14px;color:var(--sub)}
+footer .wrap{display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap}
+footer p{margin:0}
+details{padding:14px 0;border-top:1px solid var(--line)}
+summary{color:var(--teal);font-weight:700}
+.note{font-size:14px;color:var(--sub)}
+#feedback{overflow-wrap:anywhere}
+main:focus{outline:none}
+@media(max-width:840px){
+ .hero .wrap,.grid{grid-template-columns:1fr}
+ .hero{padding:24px 0 54px}.hero .wrap{gap:18px}.grid{margin-top:28px;gap:32px}
+ .scope{gap:6px;padding:10px}.scope strong{width:100%}.scope button{padding:6px 12px}
+ .demo{display:none}.head{min-height:60px}.row{padding:16px;gap:12px}
+ .panel,.moment{padding:18px}.top{margin:24px 0 18px}
+ nav a{padding:8px 12px}.brand{font-size:20px;gap:6px}
+}
+@media(max-width:560px){
+ .wrap{width:calc(100% - 32px)}.brand .logo{width:30px;height:30px}
+ nav a{font-size:13px;padding:8px 9px}.head{gap:4px}
+ .scope button{flex:1;padding:6px 8px;font-size:13px}
+ .row strong{font-size:16px}.dot{width:36px;height:36px}
+ .row .small{font-size:13px}.day{min-width:38px}.panel h2{font-size:22px}
+ form button{padding-inline:14px}input{padding:8px 10px}.passage{gap:10px}
+}
+@media(max-width:380px){.scope button{flex:1 0 42%}.brand .logo{display:none}.head nav{gap:0}.head nav a{padding:6px}.wrap{width:calc(100% - 24px)}}
+</style>
+<a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap head">
+<a class="brand" href="#meetings"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9 12 3l10 6H2ZM5 12v6m5-6v6m4-6v6m5-6v6M2 21h20"/></svg></span>Minutes</a>
+<span class="demo">Design preview · 16 Dec 2026</span>
+<nav aria-label="Preview"></nav></div></header>
+<main id="content" tabindex="-1"></main>
+<footer><div class="wrap"><p><b>Minutes</b> is a project of the <a href="https://opengovlangford.org/">Langford Open Governance Society</a>.<br>Independent of municipal government. Check the video before quoting a transcript.</p>
+<div><a href="https://minutes.opengovlangford.org/developers">For developers</a><br>Design preview · Selected examples only</div></div></footer>
+<script>
+const main=document.querySelector('main'), site='https://minutes.opengovlangford.org';
+const items=[
+ ['Colwood','Council','Dec 14','6:30 p.m.','1 h 51 min','colwood-council-2026-12-14'],
+ ['Saanich','Special council meeting','Dec 14','6 p.m.','5 h 47 min','saanich-special-council-meeting-2026-12-14'],
+ ['Langford','Council meeting','Dec 8','5:30 p.m.','3 h 37 min','langford-council-meeting-2026-12-08'],
+ ['Langford','Special council meeting','Dec 1','5:30 p.m.','No recording here','langford-special-council-meeting-2026-12-01'],
+ ['Langford','Community Advisory Committee','Nov 24','7 p.m.','Cancelled','langford-community-advisory-committee-2026-11-24'],
+ ['Colwood','Council','Jan 11','6:30 p.m.','','colwood-council-2027-01-11'],
+ ['Langford','Council meeting','Jan 12','6 p.m.','','langford-council-meeting-2027-01-12'],
+ ['Colwood','Council','Jan 25','6:30 p.m.','','colwood-council-2027-01-25'],
+ ['Langford','Council meeting','Feb 2','6 p.m.','','langford-council-meeting-2027-02-02']
+];
+const cities=['All','Langford','Colwood','Saanich'];
+const passages=[
+ [2,2654,'44:14','…the city can support additional below-market housing through its inclusionary zoning bylaw…'],
+ [2,5314,'1:28:34','…a housing agreement specifying that certain terms and conditions apply…'],
+ [1,16326,'4:32:06','…households seeking housing in Saanich…']
+];
+const svg=d=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+d+'"/></svg>';
+const arrow=svg('M9 6l6 6-6 6'),play=svg('M7 4v16l13-8Z');
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let city='All',view='',query='';
+function url(page,opts={}){
+ const p=new URLSearchParams({...city==='All'?{}:{city},...opts});
+ return '#'+page+(p.size?'?'+p:'');
+}
+function go(page,opts){location.hash=url(page,opts)}
+const current=b=>b?' aria-current="page"':'';
+const source=()=>city==='All'?'':'&source='+encodeURIComponent(city+' Council');
+function discover(){
+ const title=view==='search'?'Search transcripts':'Public meetings';
+ return `<div class="hero"><div class="wrap"><div><span class="eyebrow">Langford Open Governance Society</span><h1>${title}</h1></div>
+ <form role="search"><input type="search" name="q" aria-label="Search transcripts" placeholder="Search transcripts, e.g. housing" value="${esc(query)}" maxlength="200" required><button class="primary">Search</button></form></div></div>
+ <div class="wrap"><div class="scope" role="group" aria-label="Municipality"><strong>Municipality</strong>${cities.map(c=>`<button data-city="${c}" aria-pressed="${c===city}">${c}</button>`).join('')}</div>
+ ${view==='search'?results():meetings()}</div>`;
+}
+function list(up){
+ return items.map(([c,title,date,time,state],id)=>{
+ if((city!=='All'&&city!==c)||up!==!state)return '';
+ const [mon,num]=date.split(' '), recorded=/^\d/.test(state);
+ const lead=recorded?`<span class="dot">${play}</span>`:`<span class="day"><span>${mon}</span>${num}</span>`;
+ return `<a class="row" href="${url('meeting',{id})}">${lead}<span class="grow">${!up&&!recorded?`<span class="tag ${state==='Cancelled'?'warn':''}">${state}</span>`:''}<strong>${c} · ${title}</strong><span class="small">${recorded?date+', 2026 · ':up?'2027 · ':'2026 · '}${time}${recorded?' · '+state+'<br>Video and transcript':''}</span></span>${arrow}</a>`
+ }).join('')||'<p>No upcoming examples in this preview.</p>';
+}
+function meetings(){
+ return `<div class="grid"><section><a href="#upcoming" class="jump">Upcoming ↓</a><h2>Recent meetings</h2>${list(false)}</section><section><h2 id="upcoming" tabindex="-1">Upcoming</h2>${list(true)}<p class="note">All times are Pacific. Dates can change.</p>
+ <a href="${site}/${city==='All'?'':'?m='+encodeURIComponent(city+' Council')}">See all meetings on the live site ↗</a></section></div>`
+}
+function excerpt(p){return p[3].replace(/housing/gi,'<mark>$&</mark>')}
+function results(){
+ if(!query)return '<div class="results"><h2>Find a topic</h2><p>Search for a word or phrase across recorded meetings.</p><a class="pill" href="'+url('search',{q:'housing'})+'">Try “housing”</a></div>';
+ const show=passages.filter(p=>(city==='All'||items[p[0]][0]===city)&&query.toLowerCase()==='housing');
+ const groups=[...new Set(show.map(p=>p[0]))];
+ return `<section class="results"><h2>${show.length?show.length+' sample '+(show.length===1?'passage':'passages'):'No sample passages'} for “${esc(query)}”</h2>
+ <p class="note">This preview includes excerpts for “housing” in Langford and Saanich. Check the video before quoting.</p>
+ ${groups.map(id=>`<article class="panel" style="margin-bottom:16px"><span class="eyebrow">${items[id][0]} · ${items[id][2]}, 2026</span><h3 style="margin:6px 0 18px">${items[id][1]}</h3>
+ ${show.filter(p=>p[0]===id).map(p=>`<a class="passage" href="${url('meeting',{id,t:p[1],q:query})}"><strong>${p[2]} →</strong><span>${excerpt(p)}</span></a>`).join('')}</article>`).join('')}
+ <a href="${site}/search?q=${encodeURIComponent(query)}${source()}">Search the full archive ↗</a></section>`
+}
+function meeting(params){
+ const id=Number(params.get('id'));
+ if(!Number.isInteger(id)||!items[id])return '<div class="wrap top">Choose a meeting from the list.</div>';
+ const [c,title,date,time,state,slug]=items[id], recorded=/^\d/.test(state);
+ const moments=passages.filter(p=>p[0]===id);
+ const selected=moments.find(p=>p[1]===Number(params.get('t')));
+ const link=site+'/m/'+slug+(selected?'?t='+selected[1]:'');
+ return `<div class="wrap"><div class="top"><a href="${query?url('search',{q:query}):url('meetings')}">← ${query?'Back to results for “'+esc(query)+'”':'Back to meetings'}</a>
+ <h1>${c} · ${title}</h1>${date}, ${state?2026:2027} · ${time} Pacific${recorded?' · '+state:''}</div>
+ <div class="grid"><div><section class="moment"><span class="eyebrow">${recorded?'Recording':state||'Upcoming'}</span>
+ <h2>${selected?'Start at '+selected[2]:recorded?'Watch the meeting':!state?'Plan to attend':state==='Cancelled'?'This meeting was cancelled':'No recording here'}</h2>
+ ${selected?'<p>'+excerpt(selected)+'</p>':''}
+ <a class="pill" href="${link}" target="_blank" rel="noopener">${recorded?play+' Open video on Minutes':'Open meeting details'} ↗</a></section>
+ <div class="actions"><button id="copy">${selected?'Copy link at '+selected[2]:'Copy meeting link'}</button><span role="status" id="feedback"></span></div>
+ <p class="note">This design preview opens the live meeting page in a new tab.</p></div>
+ <div>${id===2?`<section class="panel" style="margin-bottom:24px"><h2>Official documents</h2><div class="flex"><a href="https://pub-langford.escribemeetings.com/FileStream.ashx?DocumentId=19628">Agenda (PDF) ↗</a><a href="https://pub-langford.escribemeetings.com/FileStream.ashx?DocumentId=19651">Minutes (PDF) ↗</a></div></section>`:''}
+ ${moments.length?`<section class="panel"><h2>Transcript excerpts</h2><p class="note">Automatic transcript. Check the video before quoting.</p>${moments.map(p=>`<a class="passage" href="${url('meeting',{id,t:p[1],q:query})}" ${p===selected?'aria-current="time"':''}><strong>${p[2]}</strong><span>${excerpt(p)}</span></a>`).join('')}</section>`:
+ `<div class="panel"><h2>Meeting information</h2><p>${state?'See the live listing for available documents and meeting history.':'Check the latest time, joining instructions and calendar download on the live listing.'}</p></div>`}</div></div></div>`
+}
+function render(){
+ const [key,search]=location.hash.slice(1).split('?'),params=new URLSearchParams(search);
+ if(key==='admin'){location.replace('admin-proposal.html');return}
+ view=['search','meeting'].includes(key)?key:'meetings';
+ city=cities.includes(params.get('city'))?params.get('city'):'All';
+ query=(params.get('q')||'').trim().slice(0,200);
+ document.querySelector('header nav').innerHTML=[['meetings','Meetings'],['search','Search'],['admin','Admin']].map(([k,v])=>`<a href="${k==='admin'?'admin-proposal.html':url(k)}"${current(k===view||(k==='meetings'&&view==='meeting'&&!query)||(k==='search'&&view==='meeting'&&!!query))}>${v}</a>`).join('');
+ const prev=document.activeElement?.dataset?.city;
+ main.innerHTML=view==='meeting'?meeting(params):discover();
+ document.title=main.querySelector('h1')?.textContent+' | Minutes preview';
+ if(prev&&main.querySelector('[data-city]'))main.querySelector('[aria-pressed=true]').focus();
+ else {main.focus({preventScroll:true});window.scrollTo(0,0)}
+}
+document.addEventListener('submit',event=>{
+ event.preventDefault();
+ const q=event.target.elements.q.value.trim();
+ if(q)go('search',{q});
+});
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('button');
+ if(e.target.closest('.jump')){
+  e.preventDefault();
+  const target=document.getElementById('upcoming');
+  target.focus({preventScroll:true});target.scrollIntoView();return
+ }
+ if(e.target.closest('.skip')){e.preventDefault();main.focus();return}
+ if(!b)return;
+ if(b.dataset.city&&b.dataset.city!==city){
+  const draft=main.querySelector('input').value;
+  go(view,{city:b.dataset.city,...query?{q:query}:{}});
+  window.addEventListener('hashchange',()=>{const field=main.querySelector('input');if(field)field.value=draft},{once:true});
+ }
+
+ if(b.id==='copy'){
+ const msg=document.getElementById('feedback'),value=document.querySelector('.moment a').href;
+ try{await navigator.clipboard.writeText(value);msg.textContent='Link copied'}
+ catch{msg.textContent=value}
+ }
+});
+window.addEventListener('hashchange',render);
+render();
+</script>
+</html>
