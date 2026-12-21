@@ -133,6 +133,12 @@ export class SessionKeeper {
     return this.running;
   }
 
+  /** A check that started after now: waits out one already running (it may have read the file before it was replaced). */
+  async checkFresh(reason: string): Promise<SessionStatus> {
+    if (this.running) await this.running.catch(() => {});
+    return this.check(reason);
+  }
+
   private record(r: CheckResult, reason: string): SessionStatus {
     const before = this.status.state;
     const now = new Date().toISOString();
