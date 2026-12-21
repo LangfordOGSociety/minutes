@@ -179,6 +179,37 @@ describe("handing a sign-in over with a one-time code", () => {
     assert.match(audit, /one-time code/); assert.doesNotMatch(audit, /SECRET|google/);
   });
 
+  it("a check slower than the wait answers \"still checking\", never the previous file's state; the check still lands", async (t) => {
+    const cleanups: (() => unknown)[] = [];
+    t.after(async () => { for (const f of cleanups.reverse()) await f(); });
+    const hooks: HasAfter = { after: (fn) => cleanups.push(fn) };
+    const out = path.join(tmpDir(hooks), "rec");
+    mkdirSync(out, { recursive: true });
+    let calls = 0, release!: () => void;
+    const slow = new Promise<void>((r) => { release = r; });
+    // The first check (the old file) says expired; the one of the sent file is slow, then ok.
+    const checker = async (): Promise<CheckResult> => (++calls === 1 ? { state: "expired", detail: "old file" } : (await slow, { state: "ok", detail: "signed in" }));
+    const { app, base } = await startApp(hooks, out, { auth: path.join(tmpDir(hooks), "zoom-auth.json"), uploadCheckWaitMs: 50,
+      session: { refreshMs: 86_400_000, preflightMs: 0, notifyUrl: null, checker } });
+    await app.accounts.create({ email: "admin@example.com", role: "admin", password: "admin password 1" });
+    const admin = new Client(base);
+    await admin.login("admin@example.com", "admin password 1");
+    const old = path.join(tmpDir(hooks), "old.json");
+    writeFileSync(old, JSON.stringify({ cookies: [cookie(".microsoft.com", "old")], origins: [] }));
+    assert.equal((await admin.post("/api/admin/sessions/teams/upload", { state: JSON.parse(readFileSync(old, "utf8")) })).status, 200);
+    const made = await admin.post("/api/admin/sessions/teams/code");
+    const f = path.join(tmpDir(hooks), "new.json");
+    writeFileSync(f, JSON.stringify({ cookies: [cookie(".login.microsoftonline.com", "new")], origins: [] }));
+    const sent = await sendSignIn(base, made.json.code, f);
+    assert.deepEqual([sent.ok, sent.message], [true, "Microsoft Teams sent: saved (still checking it, see the Sign-ins tab)"]);
+    release();
+    for (let i = 0; i < 50 && calls < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 20));
+    const view = (await admin.get("/api/admin/sessions")).json as { id: string; state: string }[] | { sessions: { id: string; state: string }[] };
+    const list = Array.isArray(view) ? view : view.sessions;
+    assert.equal(list.find((x) => x.id === "teams")?.state, "ok");
+  });
+
   it("a wrong code is refused, counted, and locks the address out after ten", async (t) => {
     const { base, teamsFile, file } = await world(t);
     const f = file("x.json");

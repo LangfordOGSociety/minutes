@@ -233,6 +233,8 @@ export interface ServeOpts extends Omit<SchedulerOpts, "entry"> {
   /** Where the optional Teams sign-in is kept (default <out>/.auth/teams-auth.json; env TEAMS_AUTH). */
   teamsAuth?: string;
   session: Omit<KeeperOpts, "auth" | "out" | "leadMs" | "kind">;
+  /** How long `POST /api/sessions/upload` waits for the check of the sign-in it was sent before answering "checking" (default 8 s). */
+  uploadCheckWaitMs?: number;
   /** Nightly backups; null = off. */
   backup: Omit<NightlyOpts, "auth" | "notifyUrl"> | null;
   /** Poll feeds on their schedule (off in tests: they use Run now). */
@@ -1181,10 +1183,14 @@ export function createApp(o: ServeOpts, entry: string): App {
           saveStorageState(file, state);
           loginCodes.burn(body.code);
           audit.record({ id: "code", label: "one-time code", ip }, "login.upload", { type: "login", id: k.id, label: k.label }, null, { cookies: kept, ignored: dropped, via: "one-time code" });
-          // Check it now, but don't keep the command waiting on a slow sign-in page: it answers with what is known after a few seconds.
-          if (!sched.list().some((j) => j.status === "running" || j.status === "stopping")) {
-            await Promise.race([keepers[k.id].check("sent by minutes login"), new Promise((r) => setTimeout(r, 8_000).unref())]);
+          // Check it now, but don't keep the command waiting on a slow sign-in page (a real Teams check took 19 s). Only a check of THIS
+          // file may answer: the keeper's state before it is about the previous file (it said "expired" for a good sign-in, 2026-12-21).
+          if (sched.list().some((j) => j.status === "running" || j.status === "stopping")) {
+            return send(res, 200, { label: k.label, state: "saved", detail: "a capture is running; it will be checked after, see the Sign-ins tab" });
           }
+          const done = await Promise.race([keepers[k.id].checkFresh("sent by minutes login").then(() => true),
+            new Promise<false>((r) => setTimeout(() => r(false), o.uploadCheckWaitMs ?? 8_000).unref())]);
+          if (!done) return send(res, 200, { label: k.label, state: "saved", detail: "still checking it, see the Sign-ins tab" });
           const s = keepers[k.id].get();
           return send(res, 200, { label: k.label, state: s.state, detail: s.detail });
         } catch (e) {
