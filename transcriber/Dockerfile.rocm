@@ -47,10 +47,15 @@ RUN curl -fsSL -o /tmp/ct2.zip \
  && rm -f /tmp/ct2.zip /tmp/*.whl
 
 COPY requirements.txt ./
+# The import check runs only where these wheels can (they need AVX; AVX2 is checked to be safe), and minutes-buildkitd runs on k3s-05
+# (Xeon X5650, no AVX at all), where importing them dies with SIGILL (exit 132, CI 2026-12-21, the first build there with
+# this layer not cached). The image only runs on k3s-07 (Zen 5); elsewhere the check is skipped and says so.
 RUN grep -vE '^(torch|torchaudio|torchvision|ctranslate2|torchcodec|triton|nvidia-[a-z0-9-]+)(==| ;)' requirements.txt > /tmp/req.txt \
  && pip install --no-cache-dir --no-deps -r /tmp/req.txt \
  && pip install --no-cache-dir --no-deps "torchcodec==$TORCHCODEC" \
- && python -c "import ctranslate2, torch, whisperx, pyannote.audio; print('ok', torch.__version__, ctranslate2.__version__)"
+ && if grep -qw avx2 /proc/cpuinfo; then \
+      python -c "import ctranslate2, torch, whisperx, pyannote.audio; print('ok', torch.__version__, ctranslate2.__version__)"; \
+    else echo "import check skipped: this build machine's CPU has no AVX2"; fi
 
 # --link, after every RUN: a code change adds a small layer on top without
 # needing (or pulling) the ~7 GB of ROCm / pip layers below it.
