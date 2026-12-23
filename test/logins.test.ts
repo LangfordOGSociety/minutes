@@ -9,7 +9,7 @@ import { describe, it, type TestContext } from "node:test";
 import { LoginCodes } from "../src/logincodes.js";
 import { sendSignIn, uploadBase } from "../src/loginupload.js";
 import { LoginFileError, describeState, loginKind, sanitizeState, teamsLogin, zoomLogin } from "../src/logins.js";
-import type { CheckResult } from "../src/session.js";
+import { settledUrl, type CheckResult } from "../src/session.js";
 import { tmpDir, type HasAfter } from "./helpers.js";
 import { Client, startApp } from "./server.js";
 
@@ -45,6 +45,34 @@ describe("what a sign-in file may hold", () => {
     assert.equal(teamsLogin.signInHost?.test("teams.microsoft.com"), false);
     assert.equal(loginKind("teams"), teamsLogin);
     assert.equal(loginKind("webex"), undefined);
+  });
+});
+
+describe("where a check settles", () => {
+  // A fake clock and a page whose address changes over time.
+  const page = (steps: [number, string][]) => {
+    let t = 0;
+    const url = () => [...steps].reverse().find(([at]) => t >= at)![1];
+    return { url, o: { now: () => t, wait: async (ms: number) => { t += ms; }, maxMs: 30_000, stepMs: 1_000 }, time: () => t };
+  };
+  const AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x";
+
+  it("a signed-in Teams that bounces through Microsoft's sign-in (seen 2026-12-23) settles back in the app", async () => {
+    const p = page([[0, AUTH], [6_000, "https://teams.microsoft.com/v2/authv2"], [7_000, "https://teams.microsoft.com/v2/"]]);
+    const u = await settledUrl(p.url, teamsLogin, p.o);
+    assert.equal(teamsLogin.signedIn(u), true, u);
+    assert.ok(p.time() < 10_000, "stops looking as soon as it is signed in");
+  });
+
+  it("signed out stays on the sign-in page and is still not signed in after the wait; already in the app = no wait", async () => {
+    const out = page([[0, AUTH]]);
+    assert.equal(teamsLogin.signedIn(await settledUrl(out.url, teamsLogin, out.o)), false);
+    assert.equal(out.time(), 30_000);
+    const zoomOut = page([[0, "https://zoom.us/signin"]]);
+    assert.equal(zoomLogin.signedIn(await settledUrl(zoomOut.url, zoomLogin, zoomOut.o)), false);
+    const inApp = page([[0, "https://teams.microsoft.com/v2/"]]);
+    await settledUrl(inApp.url, teamsLogin, inApp.o);
+    assert.equal(inApp.time(), 0);
   });
 });
 
