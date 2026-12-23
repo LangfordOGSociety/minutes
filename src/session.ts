@@ -38,6 +38,20 @@ export interface SessionStatus {
   checking: boolean;
 }
 
+/**
+ * Where the page settles. A signed-in Teams is NOT there at the first quiet moment: Teams v2 bounces through
+ * login.microsoftonline.com/.../authorize several times (5 on 2026-12-23, after none to speak of on 12-21/22) and comes back to
+ * teams.microsoft.com/v2/ by itself, so a check that read the URL at networkidle called a good sign-in "expired". Keep looking
+ * until it is on a signed-in page or `maxMs` has passed; a signed-out browser stays on the sign-in page and still ends expired.
+ */
+export async function settledUrl(url: () => string, kind: LoginKind, o: { maxMs?: number; stepMs?: number; wait?: (ms: number) => Promise<void>; now?: () => number } = {}): Promise<string> {
+  const now = o.now ?? Date.now, wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const end = now() + (o.maxMs ?? 30_000);
+  let u = url();
+  while (!kind.signedIn(u) && now() < end) { await wait(o.stepMs ?? 1_000); u = url(); }
+  return u;
+}
+
 /** One check. Exported for `minutes check-login`. */
 export async function checkLogin(authFile: string, kind: LoginKind = zoomLogin): Promise<CheckResult> {
   const flag = kind.id === "zoom" ? "" : ` --platform ${kind.id}`;
@@ -55,8 +69,9 @@ export async function checkLogin(authFile: string, kind: LoginKind = zoomLogin):
     await page.goto(kind.checkUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
     // The redirect to sign-in can be client-side.
     await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
-    const u = new URL(page.url());
-    if (!kind.signedIn(page.url())) {
+    const at = await settledUrl(() => page.url(), kind);
+    const u = new URL(at);
+    if (!kind.signedIn(at)) {
       return { state: "expired", detail: `${kind.label} sent the saved login to ${u.host}${u.pathname}: run minutes login${flag}` };
     }
     const st = await withTimeout(ctx.storageState(), 10_000);
